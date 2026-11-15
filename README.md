@@ -1,4 +1,4 @@
-# Smart5 Agent Skills Pack (Dành cho Thành Viên Team Smart5)
+# Agent Skills Pack (Dành cho Thành Viên Team Smart5)
 
 Gói công cụ kỹ năng Agent chuẩn hóa cho dự án **Smart5** (NCKH-Ethostech). Gói này giúp các thành viên (Duy Tân & Tấn Phát) thiết lập toàn bộ kỹ năng Agent và danh tính chỉ với **1 cú click**, tương thích hoàn toàn trên Windows.
 
