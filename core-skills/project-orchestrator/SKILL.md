@@ -20,10 +20,10 @@ Use the user's language for questions and reports. Keep code, APIs, identifiers,
 
 ## Non-negotiable rules
 
-1. Treat the latest explicit user decision as highest priority. Treat `docs/requirements/` as the authoritative product baseline unless a recorded decision supersedes it. Treat repository source and local agent instructions as the technical baseline, verified against actual code.
-2. Read every relevant Markdown file under `docs/requirements/` before planning implementation. Do not rely on filenames, summaries, or chat memory alone.
+1. Treat the latest explicit user decision as highest priority. Treat `smart5-docs/requirements/` as the authoritative product baseline unless a recorded decision supersedes it. Treat repository source and local agent instructions as the technical baseline, verified against actual code. Treat `smart5-kb/` as the curated cross-project knowledge and routing layer (never overriding `smart5-docs` or verified code).
+2. Read `smart5-kb/START_HERE.md`, the Core Pack, relevant domain pack(s) from `smart5-kb/KNOWLEDGE_MAP.json`, and every relevant Markdown file under `smart5-docs/requirements/` before planning implementation. Emit `KB_READ_RECEIPT` before drafting a SPEC or plan, pass bounded context packs to read-only subagents (subagents never write `smart5-kb` or task state), and verify `KB Impact` (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`) before completion.
 3. Reach at least 95 percent confidence in scope, acceptance criteria, affected repositories, security impact, and test strategy before implementation. Ask blocking questions when below this threshold.
-4. Do not implement an epic or feature until its `docs/specs/SPEC-*.md` is explicitly approved by the user. An approval for one spec does not approve another.
+4. Do not implement an epic or feature until its `smart5-docs/specs/SPEC-*.md` is explicitly approved by the user. An approval for one spec does not approve another.
 5. Persist all useful state in the repository. Do not make chat history the only record of tasks, decisions, tests, questions, or next steps.
 6. Never claim a skill, test, build, audit, review, migration, deployment, push, or PR ran unless its actual result was observed.
 7. Inspect scripts before running them. Local tests, lint, type checks, and builds are allowed only when safe and isolated. Dependency installation, data migration, deployment, production access, destructive operations, and external side effects require fresh explicit approval.

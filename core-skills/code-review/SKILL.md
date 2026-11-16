@@ -36,7 +36,7 @@ description: "Read-only high-signal code review of ONE named repository or ALL r
 
 ## v4 project intelligence and deeper discovery
 
-- When `.agent-context/index.generated.md`, `architecture.md`, `knowledge-map.md` and `testing.md` exist, consult them, verify against current HEAD and changed source, and **do not assume they are current**. This is an input to the investigation, not a replacement for reading code.
+- Consult `./smart5-kb/START_HERE.md` and `KNOWLEDGE_MAP.json` first for cross-repo conventions and contracts. When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current** or prioritize it over `smart5-kb/` or `smart5-docs/`.
 - `repo_scope.py` now discovers independent Git repositories up to 12 directory levels by default and reports `discovery_warnings`. Increase `--depth` when necessary and transparently report any limit.
 - For relevant project-specific checks, consult approved `.agents/skills/` instructions but **do not run their commands without inspecting actual side effects**. The global audit/review skill remains read-only; report optional validation separately.
 - Evidence ledger should distinguish `DOCUMENTED`, `CODE_VERIFIED`, `TEST_EXECUTED`, `UNKNOWN` and `CONTRADICTED`; never conflate documentation intent with implementation.

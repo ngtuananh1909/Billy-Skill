@@ -17,13 +17,14 @@
 ## 1. Pre-Implementation Investigation Evidence
 
 ### Documents Consulted
-- [x] `TASKS.md` (Status confirmed, dependencies met)
-- [x] `CURRENT.md` (No concurrent blocking task)
-- [x] `DECISIONS.md` (Relevant architectural decisions reviewed)
-- [x] `QUESTIONS.md` (Confirmed zero open blockers for this task)
-- [x] `HANDOFF.md` (Prior task handoff context integrated)
-- [x] `docs/requirements/...` (Traced requirements verified)
-- [x] `docs/specs/SPEC-E[XX].md` (Governing specification verified)
+- [x] `smart5-kb/START_HERE.md` + Core Pack + Domain Pack (`KB_READ_RECEIPT` emitted)
+- [x] `smart5-docs/agent-work/TASKS.md` (Status confirmed, dependencies met)
+- [x] `smart5-docs/agent-work/CURRENT.md` (No concurrent blocking task)
+- [x] `smart5-docs/agent-work/DECISIONS.md` (Relevant architectural decisions reviewed)
+- [x] `smart5-docs/agent-work/QUESTIONS.md` (Confirmed zero open blockers for this task)
+- [x] `smart5-docs/agent-work/HANDOFF.md` (Prior task handoff context integrated)
+- [x] `smart5-docs/requirements/...` (Traced requirements verified)
+- [x] `smart5-docs/specs/SPEC-E[XX].md` (Governing specification verified)
 
 ### Codebase Entrypoints & Callers Inspected
 - `[repo/path/to/entrypoint:line]` — [Role and relevance]
@@ -36,7 +37,7 @@
 
 ---
 
-## 2. Step-by-Step TDD Implementation Plan
+## 2. Step-by-Step TDD Implementation Plan (with Micro-Reviews)
 
 ### Step 1: Test Scaffolding (Red Phase)
 - **Objective**: Write failing automated tests specifying the desired behavior.
@@ -52,22 +53,48 @@
 - **Logic**:
   - [Describe specific functions, classes, models, or components]
 - **Verification**: `[test command]` passes.
+- **Micro-Review Checkpoint**: Verify contract assertiveness, zero facade tests, strict typing (no `Any`), and clean code.
 
 ### Step 3: Integration & UI States / Contracts (Refactor Phase)
 - **Objective**: Wire up components, verify error envelopes, ensure all UI states (loading, error, empty) and edge cases are handled.
 - **Verification**: Integration test suite passes.
+- **Micro-Review Checkpoint**: Verify architectural layering (`app/api/` vs `app/modules/`), error envelope fidelity (`X-Correlation-ID`), and accessibility.
 
 ---
 
-## 3. Dependencies & Tooling Check
+## 3. Task-Scoped Code Review & Risk Audit Preflight Plan
+
+Before creating the local commit, execute task-scoped review and risk preflight via `task_reviewer.py`:
+- **Scoped Diff Targets**: `[List exact files and repositories to inspect]`
+- **Craftsmanship Invariants**:
+  - [x] Zero AI attribution in code comments or commit messages
+  - [x] Strict typing: zero `Any` in Python / TypeScript
+  - [x] Safe error envelopes (`Smart5ApiError`, `X-Correlation-ID`)
+  - [x] Architectural layering respected
+- **Targeted Audit Domains (Risk Preflight)**:
+  - [e.g. Authentication & Sessions / Frontend UI States / Data & Privacy]
+- **Review Evidence Location**:
+  `smart5-docs/agent-work/reviews/[TASK-ID]/review-attempt-001.md`
+- **Remediation Gate**: Zero open P0, P1, or P2 findings required to achieve `APPROVED_TO_COMMIT`.
+
+---
+
+## 4. Dependencies, Tooling & KB Impact Check
 
 - **New Third-Party Dependencies Required**: [NONE | List of packages]
   - *Note*: If ANY new package is needed, STOP and obtain explicit Billy approval before modifying `pyproject.toml` or `package.json`.
 - **Approved by Billy**: [YES / N/A]
 
+```text
+KB Impact: NONE | VERIFY_ONLY | UPDATE_REQUIRED
+Affected KB IDs/files: <list or none>
+Reason: <why>
+Evidence required: <tests, approved decision, source commit, audit result>
+```
+
 ---
 
-## 4. Local Quality Gates Execution Plan
+## 5. Local Quality Gates Execution Plan
 
 Before creating the local task commit, the following quality gates must pass cleanly:
 ```bash
@@ -88,7 +115,7 @@ docker compose config --quiet
 
 ---
 
-## 5. Commit Specification
+## 6. Commit Specification
 
 - **Target Branch**: `task/<lowercase-task-id>-<short-slug>`
 - **Commit Message Format**:
@@ -97,7 +124,7 @@ docker compose config --quiet
 
 ---
 
-## 6. Plan Approval Record (Mandatory Gate)
+## 7. Plan Approval Record (Mandatory Gate)
 
 > **GATE RULE**: The developer/agent CANNOT edit source code until the human assignee explicitly approves this plan in chat.
 

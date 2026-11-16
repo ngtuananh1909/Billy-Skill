@@ -26,21 +26,21 @@ audit-task <TASK-ID>
 
 Audits evaluate the changes against the comprehensive 22-domain checklist documented in `references/audit-domains.md`:
 
-1. **Requirements & Traceability**: SPEC and plan alignment; acceptance criteria coverage; no scope creep.
+1. **Requirements, Traceability & KB Drift**: SPEC and plan alignment; acceptance criteria coverage; `KB Impact` (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`) verified and KB drift checked against `smart5-kb/`; no scope creep.
 2. **Business Correctness**: State machine transitions, invariants, deadlines, idempotency, retries, concurrency.
 3. **Authentication & Sessions**: OTP entropy, expiry (<= 5m), replay protection, rate limits, token rotation, cookies.
 4. **Authorization & RBAC**: Capability and scope enforcement, IDOR defense, multi-tenant isolation, existence leakage.
 5. **Input & Output Safety**: Pydantic validation, SQLi/XSS/SSRF/path traversal defense, safe generic error envelopes.
-6. **Evidence & File Handling**: Magic byte MIME sniffing, <= 10MB limits, presigned MinIO URLs with TTL, filename sanitization.
-7. **Data & Privacy (PII)**: Student data minimization, masking in logs, 14-day artifact retention, synthetic test fixtures.
+6. **Evidence & File Handling**: Magic byte MIME sniffing, 20 MB/file default (`DEC-011`, 200 MB/application, admin-adjustable to 100 MB with audit), presigned MinIO URLs with TTL, filename sanitization.
+7. **Data & Privacy (PII)**: Student data minimization, masking in logs, current + 2 previous evidence versions + appeal legal hold (`DEC-012`), 14-day chat retention (`DEC-013`), synthetic test fixtures.
 8. **AI & Model Security**: Direct/indirect prompt injection defense, system prompt leakage, model version pinning.
 9. **AI Quality & Governance**: Five-Good Student evaluation rubric calibration, confidence bounds, human override, token budgets.
 10. **RAG & Chatbot Provenance**: Authorized retrieval sources, chunk provenance citations, missing-source refusal.
-11. **API & Contract Compatibility**: Traefik `/api` prefix preservation, response envelope consistency, OpenAPI drift.
+11. **API & Contract Compatibility**: Traefik `/api` prefix preservation, `SPEC-E00` error envelope (`correlation_id` + `X-Correlation-ID`), OpenAPI drift.
 12. **Database & Migrations**: Alembic forward/downgrade migration tests, indexes, constraints, optimistic locking.
-13. **Frontend UI States**: Complete handling of Initial, Loading, Success, Error (with correlation ID), and Empty states; zero `any`.
-14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, neutral palette (slate/neutral), no emoji clutter.
-15. **Performance & Resilience**: Elimination of N+1 queries, pagination on lists, memory management, < 500ms target for 300 users.
+13. **Frontend UI States**: Complete handling of Loading, Empty, Error (with correlation ID), Permission Denied, and Stale Version states; zero `any`.
+14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, Academic Trust palette (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`), no emoji clutter.
+15. **Performance & Resilience**: Elimination of N+1 queries, pagination on lists, memory management, p95 < 2s target for 300 concurrent users (`NFR-PERF-001`).
 16. **Observability & Audit Log**: Correlation ID propagation (`X-Correlation-ID`), structured logging, immutable audit trail.
 17. **Infrastructure & Containers**: Network boundaries (`gateway_net` vs `internal_net`), internal ports unpublished, Traefik syntax.
 18. **CI & Supply Chain**: Least privilege workflow tokens, pinned actions, verified lockfiles (`uv.lock`, `package-lock.json`).

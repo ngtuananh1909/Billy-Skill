@@ -31,7 +31,7 @@
 
 | # | Domain | Status | Key Files / Lines Audited | Findings / Notes |
 |---|---|---|---|---|
-| 1 | Requirements & Traceability | [COVERED \| LIMITED \| N/A] | `[path:lines]` | [Notes] |
+| 1 | Requirements, Traceability & KB Drift | [COVERED \| LIMITED \| N/A] | `[path:lines]` | [SPEC/plan + KB Impact check] |
 | 2 | Business Correctness | [COVERED \| LIMITED \| N/A] | `[path:lines]` | [Notes] |
 | 3 | Authentication & Sessions | [COVERED \| LIMITED \| N/A] | `[path:lines]` | [Notes] |
 | 4 | Authorization & RBAC | [COVERED \| LIMITED \| N/A] | `[path:lines]` | [Notes] |

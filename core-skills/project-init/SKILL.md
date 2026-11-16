@@ -41,7 +41,7 @@ python3 <skill-root>/scripts/personal_context.py --status
    ```
 
 2. Read the returned JSON. `discovery_warnings` and `inventory_truncated` mean coverage is uncertain; expand limits or mark gaps. Inventory is **filenames and Git metadata**, not an architectural analysis.
-3. Identify workspace-level and per-repo knowledge-base sources. Where a standalone `*-knowledge-base` repository covers multiple services, map its ownership and service links from evidence, not name similarity.
+3. Identify workspace-level and per-repo knowledge-base sources. When `smart5-kb/` exists, treat `smart5-kb/START_HERE.md` and `smart5-kb/KNOWLEDGE_MAP.json` as the canonical cross-repo KB entrypoint; keep any existing `.agent-context/` as a secondary historical inventory and never let `.agent-context/` override `smart5-kb/` or `smart5-docs/`. Where a standalone `*-knowledge-base` repository covers multiple services, map its ownership and service links from evidence, not name similarity.
 
 ## Phase 2 — verify project intelligence
 

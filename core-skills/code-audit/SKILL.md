@@ -32,16 +32,16 @@ Investigate the highest-risk paths first using the 22 expanded audit domains (se
 3. **Authentication & Sessions**: OTP entropy/expiry (<= 5m), replay defense, secure cookie attributes, token rotation.
 4. **Authorization & RBAC**: Capability and scope enforcement, IDOR defense, multi-tenant isolation.
 5. **Input & Output Safety**: Schema validation, SQLi/XSS/SSRF/path traversal defense, safe error envelopes.
-6. **Evidence & File Handling**: Magic byte MIME sniffing, <= 10MB limits, presigned URLs with TTL, MinIO isolation.
-7. **Data & Privacy (PII)**: Student PII classification, log masking, 14-day retention rule, synthetic fixtures.
+6. **Evidence & File Handling**: Magic byte MIME sniffing, 20 MB/file default (`DEC-011`, 200 MB/application, admin-adjustable to 100 MB with audit), presigned URLs with TTL, MinIO isolation.
+7. **Data & Privacy (PII)**: Student PII classification, log masking, current + 2 previous evidence versions (`DEC-012`), 14-day chat retention (`DEC-013`), synthetic fixtures.
 8. **AI & Model Security**: Direct/indirect prompt injection defense, system prompt protection, version pinning.
 9. **AI Quality & Governance**: Scoring rubric grounding, confidence boundaries, human override, token budgets.
 10. **RAG & Chatbot Provenance**: Authorized retrieval sources, chunk provenance citations, missing-source refusal.
-11. **API & Contract Compatibility**: Traefik prefix preservation, response envelope consistency, OpenAPI drift.
+11. **API & Contract Compatibility**: Traefik prefix preservation, `SPEC-E00` error envelope (`correlation_id` + `X-Correlation-ID`), OpenAPI drift.
 12. **Database & Migrations**: Alembic forward/downgrade migration tests, constraints, optimistic locking.
-13. **Frontend UI States**: Initial, Loading, Success, Error (with correlation ID), Empty states; zero `any`.
-14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, neutral color palette, no emoji clutter.
-15. **Performance & Resilience**: N+1 queries, list pagination, memory management, < 500ms target for 300 users.
+13. **Frontend UI States**: Loading, Empty, Error (with correlation ID), Permission Denied, Stale Version states; zero `any`.
+14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, Academic Trust palette (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`), no emoji clutter.
+15. **Performance & Resilience**: N+1 queries, list pagination, memory management, p95 < 2s target for 300 users (`NFR-PERF-001`).
 16. **Observability & Audit Log**: Correlation ID propagation (`X-Correlation-ID`), structured logging, immutable audit trail.
 17. **Infrastructure & Containers**: Network boundaries (`gateway_net` vs `internal_net`), internal ports unpublished.
 18. **CI & Supply Chain**: Least privilege workflow tokens, pinned actions, verified lockfiles.
@@ -70,7 +70,7 @@ Read `references/report-template.md` for the required output and `references/aud
 
 ## v4 project intelligence and deeper discovery
 
-- When `.agent-context/index.generated.md`, `architecture.md`, `knowledge-map.md` and `testing.md` exist, consult them, verify against current HEAD and changed source, and **do not assume they are current**. This is an input to the investigation, not a replacement for reading code.
+- Consult `./smart5-kb/START_HERE.md` and `KNOWLEDGE_MAP.json` first as the curated KB entrypoint (never override `smart5-docs` or verified source code). When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current**.
 - `repo_scope.py` now discovers independent Git repositories up to 12 directory levels by default and reports `discovery_warnings`. Increase `--depth` when necessary and transparently report any limit.
 - For relevant project-specific checks, consult approved `.agents/skills/` instructions but **do not run their commands without inspecting actual side effects**. The global audit/review skill remains read-only; report optional validation separately.
 - Evidence ledger should distinguish `DOCUMENTED`, `CODE_VERIFIED`, `TEST_EXECUTED`, `UNKNOWN` and `CONTRADICTED`; never conflate documentation intent with implementation.

@@ -1,0 +1,98 @@
+# Smart5 Jira Configuration Example
+# This template is credential-free. Real authentication is handled via
+# Agent Runtime OAuth (Atlassian MCP) or user CLI profile (Antigravity TWG).
+# All state originates from smart5-docs; Jira is an idempotent mirror.
+
+jira:
+  site_url: "https://billy-workspace-123.atlassian.net"
+  project_key: "SMART5"
+  project_id: "10001"
+  project_name: "Smart5"
+  project_type: "software"
+  management_type: "classic" # Company-managed
+  access: "private"
+
+administration_constraints:
+  workflow: "Dedicated SMART5 Workflow (Do not alter shared system workflows)"
+  workflow_scheme: "Dedicated SMART5 Workflow Scheme"
+  custom_field_contexts: "Restricted strictly to Project SMART5"
+  screens_and_schemes: "Dedicated SMART5 Screen Scheme"
+  shared_schemes_policy: "NEVER modify shared or default Jira schemes without explicit approval"
+
+kanban_board:
+  columns:
+    - name: "Backlog"
+      statuses:
+        - "Backlog"
+        - "Paused"
+    - name: "Planning"
+      statuses:
+        - "Spec Review"
+    - name: "Ready"
+      statuses:
+        - "Ready"
+    - name: "Active"
+      statuses:
+        - "In Progress"
+    - name: "Blocked"
+      statuses:
+        - "Blocked"
+    - name: "Review"
+      statuses:
+        - "In Review"
+        - "Changes Requested"
+    - name: "Audit"
+      statuses:
+        - "Audit"
+    - name: "Acceptance"
+      statuses:
+        - "Ready for Acceptance"
+    - name: "Done"
+      statuses:
+        - "Done"
+
+custom_fields:
+  - name: "Workstream"
+    type: "single_select"
+    options: ["Backend", "AI", "Frontend", "Gateway/Infrastructure", "Documentation", "Audit"]
+  - name: "T-shirt Size"
+    type: "single_select"
+    options: ["XS", "S", "M", "L", "XL"]
+  - name: "Planned Owner"
+    type: "single_select"
+    options: ["Billy", "DuyTan", "TanPhat"]
+  - name: "SPEC Reference"
+    type: "short_text"
+  - name: "Plan Reference"
+    type: "short_text"
+  - name: "Risk"
+    type: "single_select"
+    options: ["Low", "Medium", "High", "Critical"]
+  - name: "Audit Result"
+    type: "single_select"
+    options: ["Not Run", "PASS", "FAIL"]
+  - name: "Maximum Severity"
+    type: "single_select"
+    options: ["None", "P0", "P1", "P2", "P3"]
+  - name: "Audit Report Reference"
+    type: "short_text"
+
+owner_mapping:
+  # Planned Owner mirrors docs directly.
+  # Jira Assignee resolution rules:
+  # - Billy may map to Nguyen Tuan Anh after verified lookup
+  # - DuyTan and TanPhat remain Unassigned until verified identities exist
+  # - Never create fake users or infer identities
+  planned_owners:
+    billy:
+      docs_lead: "Billy"
+      jira_planned_owner: "Billy"
+      jira_assignee_lookup: "Nguyễn Tuấn Anh"
+    duytan:
+      docs_lead: "DuyTan"
+      jira_planned_owner: "DuyTan"
+      jira_assignee_lookup: null
+    tanphat:
+      docs_lead: "TanPhat"
+      jira_planned_owner: "TanPhat"
+      jira_assignee_lookup: null
