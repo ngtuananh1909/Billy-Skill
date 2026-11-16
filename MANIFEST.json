@@ -1,0 +1,69 @@
+{
+  "name": "Smart5-Skill",
+  "version": "1.0.0",
+  "description": "Standardized multi-agent skills package for Project Smart5 (NCKH-Ethostech), featuring docs-first Jira mirror workflow, quality gates, and cross-platform installation.",
+  "author": "Smart5 Team (NCKH-Ethostech)",
+  "license": "MIT",
+  "skills": [
+    {
+      "name": "pick-task",
+      "path": "core-skills/pick-task",
+      "description": "Claim, specify, plan, implement or resume a Smart5 task with scoped reading and human approval gates."
+    },
+    {
+      "name": "audit-task",
+      "path": "core-skills/audit-task",
+      "description": "Manually audit the exact local task commit SHA across 22 domains before publishing."
+    },
+    {
+      "name": "safe-git-pr",
+      "path": "core-skills/safe-git-pr",
+      "description": "Safe two-phase Git publish with strict branch protection and separate approval gates for push and PR."
+    },
+    {
+      "name": "jira-sync",
+      "path": "core-skills/jira-sync",
+      "description": "Idempotent docs-first Jira synchronization and reconciliation mirror."
+    },
+    {
+      "name": "find-skill",
+      "path": "core-skills/find-skill",
+      "description": "Discover, evaluate and recommend agent skills using the 10-Point Candidate Gate."
+    },
+    {
+      "name": "code-audit",
+      "path": "core-skills/code-audit",
+      "description": "Comprehensive read-only audit of workspace repositories."
+    },
+    {
+      "name": "code-review",
+      "path": "core-skills/code-review",
+      "description": "Read-only high-signal code review against knowledge base and contracts."
+    },
+    {
+      "name": "project-init",
+      "path": "core-skills/project-init",
+      "description": "Initialize durable AI project context and map architecture."
+    },
+    {
+      "name": "project-orchestrator",
+      "path": "core-skills/project-orchestrator",
+      "description": "Orchestrate end-to-end engineering goals delegating to pick-task and audit-task."
+    },
+    {
+      "name": "project-skill-creator",
+      "path": "core-skills/project-skill-creator",
+      "description": "Propose and create project-specific Agent Skills after human approval."
+    }
+  ],
+  "connectors": [
+    "resources/connectors/PROVIDER_CONTRACT.md",
+    "resources/connectors/ATLASSIAN_MCP.md",
+    "resources/connectors/ANTIGRAVITY_TWG.md",
+    "resources/connectors/NO_CONNECTOR_FALLBACK.md"
+  ],
+  "configuration": [
+    "config/smart5-docs-jira-status-map.json",
+    "config/smart5-jira.example.yaml"
+  ]
+}
