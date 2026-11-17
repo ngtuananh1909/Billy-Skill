@@ -177,6 +177,14 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
       fi
     done
   done
+  if [[ -d "$SCRIPT_DIR/config/rules" && "$SCOPE" != "project" ]]; then
+    echo "  Global Rules:"
+    for rfile in "$SCRIPT_DIR/config/rules"/*; do
+      if [[ -f "$rfile" ]]; then
+        echo "    - $(basename "$rfile") -> $USER_HOME/.gemini/config/rules/"
+      fi
+    done
+  fi
   echo ""
   echo "[DRY-RUN] Complete. Zero bytes written."
   exit 0
@@ -201,6 +209,27 @@ for dest in "${DEDUPED_DESTS[@]}"; do
     cp -r "$sdir" "$target"
   done
 done
+
+# Install global agent rules if present
+if [[ -d "$SCRIPT_DIR/config/rules" && "$SCOPE" != "project" ]]; then
+  GLOBAL_RULES_DEST="$USER_HOME/.gemini/config/rules"
+  mkdir -p "$GLOBAL_RULES_DEST"
+  for rfile in "$SCRIPT_DIR/config/rules"/*; do
+    if [[ -f "$rfile" ]]; then
+      rname="$(basename "$rfile")"
+      target_rule="$GLOBAL_RULES_DEST/$rname"
+      if [[ -f "$target_rule" ]]; then
+        if ! diff -q "$rfile" "$target_rule" >/dev/null 2>&1; then
+          mkdir -p "$BACKUP_DIR/rules"
+          cp -p "$target_rule" "$BACKUP_DIR/rules/$rname" 2>/dev/null || true
+          cp -p "$rfile" "$target_rule"
+        fi
+      else
+        cp -p "$rfile" "$target_rule"
+      fi
+    fi
+  done
+fi
 
 # Write atomic install-state.json
 DEST_JSON_ENTRIES=()

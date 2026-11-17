@@ -61,7 +61,7 @@ Investigate the highest-risk paths first using the 22 expanded audit domains (se
 
 - For each candidate, independently inspect exact code lines and callers; distinguish **confirmed**, **probable, needs validation**, and **disproven**. Never invent a vulnerability, test result or CVE.
 - Prefer safe preinstalled static analyzers/declared test commands. Check commands before running. Avoid network/install/build side effects without authorization.
-- Findings must have severity P0–P3; repo, file and line; trigger; consequence; evidence; fix; and confidence. Prioritize exploitability/user impact, not number of lint complaints.
+- Findings must have standardized severity P0–P3 (`P0 Critical`, `P1 High`, `P2 Medium`, `P3 Low`); repo, file and line; trigger; consequence; evidence; fix; and confidence. Prioritize exploitability/user impact, not number of lint complaints. Note that repository-wide code-audit is distinct from task-scoped audit-task: audit-task verifies the exact commit SHA of a single task.
 - Include **documentation drift** (knowledge-base vs implementation), repository coverage matrix, risk ranking, tests run/not run, suggested staged remediation plan, and residual unknowns.
 - Output one aggregate summary plus per-repo sections. If the workspace is too large to cover thoroughly, disclose exactly what remains and propose batches instead of falsely claiming completion.
 

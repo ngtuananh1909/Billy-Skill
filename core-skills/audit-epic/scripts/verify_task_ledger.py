@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Verify task audit ledger for an Epic.
+
+Phase 2 of /audit-epic:
+- Iterates over all tasks in the Epic declared in manifest.json.
+- Checks status in TASKS.md.
+- Inspects smart5-docs/agent-work/audits/<TASK-ID>/ for v2 structured artifacts or legacy v1 reports.
+- Checks if task target commit SHA is an ancestor in the current target branch history.
+- Produces task_ledger.json.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def git_cmd(repo_path: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(repo_path), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def is_commit_ancestor(repo_path: Path, commit_sha: str) -> bool:
+    """Check if commit_sha is an ancestor of HEAD in repo_path."""
+    if not repo_path.is_dir() or not commit_sha:
+        return False
+    # If commit does not exist in repo, rev-parse fails
+    res_parse = git_cmd(repo_path, "rev-parse", "--verify", f"{commit_sha}^{{commit}}")
+    if res_parse.returncode != 0:
+        return False
+    # Check merge-base ancestor
+    res = git_cmd(repo_path, "merge-base", "--is-ancestor", commit_sha, "HEAD")
+    return res.returncode == 0
+
+
+def parse_tasks_ledger_map(tasks_file: Path) -> dict[str, dict]:
+    """Parse TASKS.md into a map of task_id -> dict."""
+    if not tasks_file.is_file():
+        return {}
+
+    content = tasks_file.read_text(encoding="utf-8")
+    task_map = {}
+
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|") and ("TASK-" in stripped):
+            parts = [p.strip() for p in stripped.split("|")]
+            parts = [p for p in parts if p]
+            if len(parts) >= 7 and parts[0].startswith("TASK-"):
+                task_map[parts[0]] = {
+                    "task_id": parts[0],
+                    "repo_column": parts[1],
+                    "title": parts[2],
+                    "depends_on": parts[3] if len(parts) > 3 else "",
+                    "spec": parts[4] if len(parts) > 4 else "",
+                    "gate": parts[5] if len(parts) > 5 else "",
+                    "status": parts[6] if len(parts) > 6 else "",
+                    "lead": parts[7] if len(parts) > 7 else "",
+                    "assignee": parts[8] if len(parts) > 8 else "",
+                    "branch": parts[10] if len(parts) > 10 else "",
+                    "audit_status_table": parts[11] if len(parts) > 11 else "",
+                    "test_evidence": parts[12] if len(parts) > 12 else "",
+                }
+    return task_map
+
+
+def inspect_task_audit(
+    audits_dir: Path,
+    task_id: str,
+    legacy_registry_file: Path | None = None,
+) -> dict:
+    """Inspect smart5-docs/agent-work/audits/<TASK-ID>/ to determine audit status."""
+    task_audit_dir = audits_dir / task_id
+
+    # Check legacy registry first if present
+    is_known_legacy = False
+    if legacy_registry_file and legacy_registry_file.is_file():
+        reg_content = legacy_registry_file.read_text(encoding="utf-8")
+        if task_id in reg_content:
+            is_known_legacy = True
+
+    if not task_audit_dir.is_dir():
+        return {
+            "audit_status": "LEGACY_V1" if is_known_legacy else "NOT_AUDITED",
+            "audit_attempt": 0,
+            "audit_verdict": "UNKNOWN",
+            "commit_sha": "",
+            "evidence_valid": False,
+        }
+
+    # Look for attempt directories (e.g. attempt-001, attempt-002)
+    attempt_dirs = sorted(
+        [d for d in task_audit_dir.glob("attempt-*") if d.is_dir()],
+        key=lambda d: d.name,
+    )
+
+    if attempt_dirs:
+        latest_attempt_dir = attempt_dirs[-1]
+        manifest_p = latest_attempt_dir / "manifest.json"
+        findings_p = latest_attempt_dir / "findings.json"
+        evidence_p = latest_attempt_dir / "evidence.jsonl"
+        report_p = latest_attempt_dir / "report.md"
+
+        if manifest_p.is_file():
+            try:
+                t_manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+                if t_manifest.get("schema_version") == 2:
+                    # Attempt number from folder or manifest
+                    match = re.search(r"attempt-(\d+)", latest_attempt_dir.name)
+                    attempt_num = int(match.group(1)) if match else 1
+
+                    # Commit SHA from task manifest
+                    commit_sha = ""
+                    repos = t_manifest.get("repositories", {})
+                    repo_list = list(repos.values()) if isinstance(repos, dict) else (repos if isinstance(repos, list) else [])
+                    for repo in repo_list:
+                        if isinstance(repo, dict):
+                            if repo.get("target_sha"):
+                                commit_sha = repo["target_sha"]
+                                break
+                            elif repo.get("target_commit_sha"):
+                                commit_sha = repo["target_commit_sha"]
+                                break
+                            elif repo.get("commit_sha"):
+                                commit_sha = repo["commit_sha"]
+                                break
+
+                    # Verdict from report.md or findings
+                    verdict = "PASS"
+                    if findings_p.is_file():
+                        try:
+                            findings = json.loads(findings_p.read_text(encoding="utf-8"))
+                            has_blocking = any(f.get("severity") in ("P0", "P1", "P2") for f in findings)
+                            if has_blocking:
+                                verdict = "AUDIT_FAIL"
+                            elif findings:
+                                verdict = "PASS_WITH_WARNINGS"
+                        except json.JSONDecodeError:
+                            pass
+
+                    return {
+                        "audit_status": "VALID_V2",
+                        "audit_attempt": attempt_num,
+                        "audit_verdict": verdict,
+                        "commit_sha": commit_sha,
+                        "evidence_valid": evidence_p.is_file() and report_p.is_file(),
+                    }
+            except json.JSONDecodeError:
+                pass
+
+    # Check for legacy single markdown file e.g. attempt-001.md
+    legacy_files = list(task_audit_dir.glob("attempt-*.md"))
+    if legacy_files or is_known_legacy:
+        return {
+            "audit_status": "LEGACY_V1",
+            "audit_attempt": 1,
+            "audit_verdict": "PASS",  # Historical claims
+            "commit_sha": "",
+            "evidence_valid": False,  # Missing v2 structured evidence
+        }
+
+    return {
+        "audit_status": "NOT_AUDITED",
+        "audit_attempt": 0,
+        "audit_verdict": "UNKNOWN",
+        "commit_sha": "",
+        "evidence_valid": False,
+    }
+
+
+def map_repo_name(repo_column: str) -> str:
+    col = repo_column.strip().lower()
+    if "backend" in col:
+        return "smart5-backend"
+    if "frontend" in col:
+        return "smart5-frontend"
+    if "gateway" in col:
+        return "smart5-gateway"
+    if "doc" in col or "primary" in col:
+        return "smart5-docs"
+    return "smart5-backend"
+
+
+def verify_task_ledger(
+    workspace_root: Path,
+    manifest: dict,
+) -> dict:
+    docs_dir = workspace_root / "smart5-docs"
+    tasks_file = docs_dir / "agent-work" / "TASKS.md"
+    audits_dir = docs_dir / "agent-work" / "audits"
+    legacy_reg = audits_dir / "LEGACY_AUDITS_REGISTRY.md"
+
+    task_map = parse_tasks_ledger_map(tasks_file)
+    task_ids = manifest.get("task_ids", [])
+
+    tasks_evaluated = []
+    completed_count = 0
+    v2_audited_count = 0
+    legacy_v1_count = 0
+    incomplete_count = 0
+
+    for tid in task_ids:
+        raw_info = task_map.get(
+            tid,
+            {
+                "task_id": tid,
+                "title": f"Task {tid}",
+                "assignee": "unassigned",
+                "status": "BACKLOG",
+                "repo_column": "backend",
+            },
+        )
+
+        audit_info = inspect_task_audit(audits_dir, tid, legacy_reg)
+        task_status = raw_info.get("status", "BACKLOG")
+
+        # Determine target repository directory
+        repo_name = map_repo_name(raw_info.get("repo_column", ""))
+        repo_path = workspace_root / repo_name
+
+        # If commit_sha is empty, try to parse from test_evidence in TASKS.md (e.g. "c7092a5; ...")
+        commit_sha = audit_info["commit_sha"]
+        if not commit_sha and raw_info.get("test_evidence"):
+            match = re.search(r"\b([0-9a-f]{7,40})\b", raw_info["test_evidence"])
+            if match:
+                commit_sha = match.group(1)
+
+        # Check commit ancestry in target branch
+        in_target = False
+        if commit_sha and repo_path.is_dir():
+            in_target = is_commit_ancestor(repo_path, commit_sha)
+
+        audit_status = audit_info["audit_status"]
+        if audit_status == "VALID_V2":
+            v2_audited_count += 1
+        elif audit_status == "LEGACY_V1":
+            legacy_v1_count += 1
+
+        is_done = task_status in ("DONE", "READY_TO_PUBLISH")
+        if is_done and audit_status == "VALID_V2" and in_target:
+            completed_count += 1
+        else:
+            incomplete_count += 1
+
+        tasks_evaluated.append(
+            {
+                "task_id": tid,
+                "title": raw_info.get("title", ""),
+                "assignee": raw_info.get("assignee", ""),
+                "status": task_status,
+                "audit_status": audit_status,
+                "audit_attempt": audit_info["audit_attempt"],
+                "audit_verdict": audit_info["audit_verdict"],
+                "commit_sha": commit_sha,
+                "commit_in_target_history": in_target,
+                "evidence_valid": audit_info["evidence_valid"],
+            }
+        )
+
+    ledger = {
+        "schema_version": 2,
+        "epic_id": manifest.get("epic_id", ""),
+        "total_tasks": len(tasks_evaluated),
+        "completed_tasks": completed_count,
+        "tasks_summary": {
+            "total": len(tasks_evaluated),
+            "completed": completed_count,
+            "v2_audited": v2_audited_count,
+            "legacy_v1": legacy_v1_count,
+            "incomplete": incomplete_count,
+        },
+        "tasks": tasks_evaluated,
+    }
+
+    return ledger
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Verify task audit ledger for an Epic")
+    parser.add_argument("--manifest", required=True, help="Path to manifest.json")
+    parser.add_argument("--workspace", default=".", help="Workspace root directory")
+    parser.add_argument("--output", help="Output path for task_ledger.json")
+
+    args = parser.parse_args()
+    manifest_p = Path(args.manifest).resolve()
+    workspace_root = Path(args.workspace).resolve()
+
+    if not manifest_p.is_file():
+        print(f"Error: manifest file not found: {manifest_p}", file=sys.stderr)
+        sys.exit(1)
+
+    manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+    ledger = verify_task_ledger(workspace_root=workspace_root, manifest=manifest)
+
+    output_json = json.dumps(ledger, indent=2)
+    if args.output:
+        out_p = Path(args.output)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(output_json, encoding="utf-8")
+        print(f"Task ledger written to {out_p}")
+    else:
+        print(output_json)
+
+
+if __name__ == "__main__":
+    main()

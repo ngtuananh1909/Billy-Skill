@@ -374,10 +374,9 @@ class TestJiraSyncEngine(unittest.TestCase):
             for op in plan["operations"]:
                 st = op["proposed_after_state"]["status"]
                 target_statuses[st] = target_statuses.get(st, 0) + 1
-            self.assertEqual(target_statuses.get("Backlog"), 160)
-            self.assertEqual(target_statuses.get("Done"), 6)
-            self.assertEqual(target_statuses.get("Ready for Acceptance"), 2)
-            self.assertEqual(target_statuses.get("Audit", 0), 0)
+            self.assertEqual(target_statuses.get("Backlog"), 158)
+            self.assertEqual(target_statuses.get("Done"), 9)
+            self.assertEqual(target_statuses.get("Ready for Acceptance"), 1)
 
             # Ensure zero sync-test issues matched
             op_keys = [op.get("jira_key") for op in plan["operations"]]

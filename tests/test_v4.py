@@ -281,9 +281,38 @@ class ProjectV4Tests(unittest.TestCase):
 
     def test_audit_runner_verdict_gates(self):
         audits_dir = self.ws / 'audits'
-        # 1. Clean audit -> PASS
+        evidence_file = self.ws / 'evidence.jsonl'
+        all_domains = [
+            "Requirements, Traceability & KB Drift", "Business Correctness", "Authentication & Sessions",
+            "Authorization & RBAC", "Input & Output Safety", "Evidence & File Handling",
+            "Data & Privacy (PII)", "AI & Model Security", "AI Quality & Governance",
+            "RAG & Chatbot Provenance", "API & Contract Compatibility", "Database & Migrations",
+            "Frontend UI States", "Accessibility (WCAG 2.1 AA) & UX", "Performance & Resilience",
+            "Observability & Audit Log", "Infrastructure & Containers", "CI & Supply Chain",
+            "Dependencies & Licenses", "Testing Quality", "Maintainability & Hygiene", "Backup & Recovery"
+        ]
+        with open(evidence_file, 'w', encoding='utf-8') as f:
+            for idx, d in enumerate(all_domains):
+                f.write(json.dumps({
+                    'type': 'domain_coverage',
+                    'domain': d,
+                    'status': 'COVERED' if idx == 0 else 'N/A',
+                    'evidence_refs': ['smart5-backend:file.py:1'] if idx == 0 else [],
+                    'applicability_reason': 'Out of scope' if idx > 0 else '',
+                }) + '\n')
+
+        manifest_file = self.ws / 'manifest.json'
+        manifest_file.write_text(json.dumps({
+            'schema_version': 2,
+            'task_id': 'TASK-TEST-002',
+            'is_eligible': True,
+            'repositories': {'smart5-backend': {'path': '../smart5-backend', 'target_sha': 'fedcba987654', 'dirty': False}},
+        }))
+
+        # 1. Clean audit with validated evidence -> PASS
         r1 = call(sys.executable, str(AUDIT_RUNNER), '--task-id', 'TASK-TEST-002',
-                  '--commit-sha', 'fedcba987654', '--audits-dir', str(audits_dir))
+                  '--commit-sha', 'fedcba987654', '--audits-dir', str(audits_dir),
+                  '--manifest-file', str(manifest_file), '--evidence-file', str(evidence_file))
         self.assertEqual(r1.returncode, 0)
         d1 = json.loads(r1.stdout)
         self.assertEqual(d1['verdict'], 'PASS')
@@ -297,6 +326,7 @@ class ProjectV4Tests(unittest.TestCase):
         ]))
         r2 = call(sys.executable, str(AUDIT_RUNNER), '--task-id', 'TASK-TEST-002',
                   '--commit-sha', 'fedcba987654', '--audits-dir', str(audits_dir),
+                  '--manifest-file', str(manifest_file), '--evidence-file', str(evidence_file),
                   '--findings-file', str(findings_file))
         self.assertEqual(r2.returncode, 1)
         d2 = json.loads(r2.stdout)

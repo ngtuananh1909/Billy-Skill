@@ -164,6 +164,27 @@ for dest in "${DESTINATIONS[@]}"; do
   done
 done
 
+# Sync global rules if present
+if [[ -d "$SCRIPT_DIR/config/rules" ]]; then
+  GLOBAL_RULES_DEST="$USER_HOME/.gemini/config/rules"
+  mkdir -p "$GLOBAL_RULES_DEST"
+  for rfile in "$SCRIPT_DIR/config/rules"/*; do
+    if [[ -f "$rfile" ]]; then
+      rname="$(basename "$rfile")"
+      target_rule="$GLOBAL_RULES_DEST/$rname"
+      if [[ -f "$target_rule" ]]; then
+        if ! diff -q "$rfile" "$target_rule" >/dev/null 2>&1; then
+          mkdir -p "$BACKUP_DIR/rules"
+          cp -p "$target_rule" "$BACKUP_DIR/rules/$rname" 2>/dev/null || true
+          cp -p "$rfile" "$target_rule"
+        fi
+      else
+        cp -p "$rfile" "$target_rule"
+      fi
+    fi
+  done
+fi
+
 # Update state timestamp
 sed -i "s/\"installed_at_utc\": \".*\"/\"installed_at_utc\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"/" "$STATE_FILE" 2>/dev/null || true
 

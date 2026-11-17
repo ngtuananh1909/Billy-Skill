@@ -76,7 +76,7 @@ def get_affected_files_and_diff(workspace_root: Path, repos: list[str]) -> tuple
 
         # Get changed files (working tree + staged + branch diff against main)
         files_res = subprocess.run(
-            ["git", "-C", str(repo_path), "status", "--porcelain"],
+            ["git", "-C", str(repo_path), "status", "--porcelain", "-uall"],
             capture_output=True,
             text=True,
             check=False,
@@ -87,7 +87,14 @@ def get_affected_files_and_diff(workspace_root: Path, repos: list[str]) -> tuple
             if line:
                 parts = line.split(maxsplit=1)
                 if len(parts) == 2:
-                    changed_files.append(parts[1])
+                    p = repo_path / parts[1]
+                    if p.is_dir():
+                        for sub_f in p.rglob("*"):
+                            if sub_f.is_file():
+                                changed_files.append(str(sub_f.relative_to(repo_path)))
+                    else:
+                        changed_files.append(parts[1])
+        changed_files = list(dict.fromkeys(changed_files))
 
         # Also get diff against merge-base with main if on a branch
         branch_res = subprocess.run(
@@ -155,6 +162,7 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                             "description": "Forbidden AI attribution or signature found in source code or comment.",
                             "status": "OPEN",
                         })
+                        break
 
             # 2. Backend strict typing and layering checks
             if repo_name == "smart5-backend" and rel_file.endswith(".py"):
@@ -473,7 +481,7 @@ def main() -> int:
     if args.action == "preflight":
         print(f"Craftsmanship scan found {len(auto_findings)} issue(s):")
         for f in auto_findings:
-            print(f"  [{f['severity']}] {f['repo']}:{f['file']}:{f['line']} - {f['description']}")
+            print(f"  [{f['severity']}] ({f.get('rule', '')}) {f['repo']}:{f['file']}:{f['line']} - {f['description']}")
         return 0 if not any(f['severity'] in ('P0', 'P1', 'P2') for f in auto_findings) else 1
 
     # Action == 'evaluate': Generate review report

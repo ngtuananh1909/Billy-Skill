@@ -16,6 +16,11 @@
       "description": "Manually audit the exact local task commit SHA across 22 domains before publishing."
     },
     {
+      "name": "audit-epic",
+      "path": "core-skills/audit-epic",
+      "description": "Comprehensive, independent, evidence-led cross-repository audit of an entire Epic snapshot."
+    },
+    {
       "name": "safe-git-pr",
       "path": "core-skills/safe-git-pr",
       "description": "Safe two-phase Git publish with strict branch protection and separate approval gates for push and PR."
@@ -64,6 +69,7 @@
   ],
   "configuration": [
     "config/smart5-docs-jira-status-map.json",
-    "config/smart5-jira.example.yaml"
+    "config/smart5-jira.example.yaml",
+    "config/rules/swarm-model-routing.md"
   ]
 }
