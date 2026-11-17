@@ -223,8 +223,12 @@ def run_all_integration_checks(
 ) -> list[dict]:
     results = []
 
-    # 1. Gateway Isolation
-    gw_compose = workspace_root / "smart5-gateway" / "docker-compose.yml"
+    # 1. Gateway Isolation. The repository's canonical file is compose.yaml;
+    # retain docker-compose.yml as a compatibility fallback for older checkouts.
+    gateway_dir = workspace_root / "smart5-gateway"
+    gw_compose = gateway_dir / "compose.yaml"
+    if not gw_compose.is_file():
+        gw_compose = gateway_dir / "docker-compose.yml"
     results.append(check_gateway_isolation(gw_compose))
 
     # 2. Database Reversibility
