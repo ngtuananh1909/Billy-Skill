@@ -1,6 +1,6 @@
 ---
 name: pick-task
-description: "Claim, specify, plan, implement or resume a Smart5 task. Enforces clean worktree, atomic remote claim, pre-reading of docs/code, mandatory human approval gates for SPEC and task plan, TDD implementation, and local task commit."
+description: "Claim, specify, plan, implement or resume a Smart5 task. Enforces clean worktree, atomic remote claim, pre-reading of docs/code, mandatory human approval gates for SPEC and task plan, TDD implementation with micro-reviews, task-scoped pre-commit code review and risk audit, and local task commit."
 compatibility: "Requires Python 3.10+, git, and Smart5 multi-repo structure with smart5-docs."
 ---
 
@@ -22,7 +22,7 @@ pick-task <TASK-ID>
 
 ---
 
-## 10-Step Workflow Lifecycle
+## 11-Step Workflow Lifecycle
 
 ### Step 1: Member Identity Resolution
 1. Check for uncommitted local profile at `.agent/member.local.yaml`.
@@ -56,33 +56,52 @@ python3 <skill-root>/scripts/atomic_claim.py \
 ```
 If the lock already exists for another member, report the claimant and stop.
 
-### Step 4: Repository & Branch Setup
+### Step 4: Repository & Branch Setup (Mandatory Pull Latest Main Before Planning/Coding)
 1. Identify affected repositories from `smart5-docs/agent-work/TASKS.md` for this task.
-2. In each affected repository, ensure latest local `main` is current, then create a task branch:
+2. **MANDATORY REMOTE MAIN PULL**:
+   Before drafting specifications (Step 7), implementation plans (Step 8), or writing any code (Step 9), **ALWAYS synchronize and pull the latest changes on branch `main`** from `origin` across affected repositories and documentation repositories:
    ```bash
-   git switch -c task/<lowercase-task-id>-<short-slug>
+   python3 <skill-root>/scripts/sync_main.py \
+     --workspace <workspace-root> \
+     --repos <affected-repos> smart5-docs smart5-kb
    ```
-3. In `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`:
+   - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), STOP immediately and report to Billy.
+   - Never write plans or code against stale, out-of-date, or diverged baseline code.
+3. Once `main` is confirmed 100% up-to-date with `origin/main`, establish or synchronize the task branch:
+   - **For new tasks**: Create task branch branching directly from the updated `main`:
+     ```bash
+     git -C <repo-path> switch main
+     git -C <repo-path> switch -c task/<lowercase-task-id>-<short-slug> main
+     ```
+   - **For resuming tasks**: Rebase the existing task branch on updated `main`:
+     ```bash
+     git -C <repo-path> switch task/<lowercase-task-id>-<short-slug>
+     git -C <repo-path> rebase main
+     ```
+4. In `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`:
    - Set `status: IN_PROGRESS`
    - Set `assignee: <member_id>`
    - Preserve domain `lead` (volunteers take `assignee` while `lead` remains accountable)
-   - Record start timestamp.
+   - Record start timestamp and verified base `main` commit SHA.
 
-### Step 5: Mandatory Pre-Implementation Reading (Token-Optimized Scoped Reading)
-To conserve context window and prevent token bloat as tasks accumulate, NEVER load the entire backlog or historical logs into context. Prioritize Markdown structure and perform targeted reads:
-1. **Target Epic in `TASKS.md`**: Read ONLY the specific Markdown section for the governing Epic (e.g. `## E00`, `## E01`) containing `<TASK-ID>` and its direct dependencies (`Depends on`). Do NOT read unrelated past or future Epics.
-2. **Current state (`CURRENT.md`)**: Read the active sprint status table (~20 lines).
-3. **Targeted Decisions & Questions**: In `DECISIONS.md` and `QUESTIONS.md`, read only entries relevant to the current Epic or affected repository.
-4. **Latest Handoff (`HANDOFF.md`)**: Read only the most recent handoff entry or entries specifically mentioning `<TASK-ID>`.
-5. **Governing Epic Specification**: Read only `smart5-docs/specs/SPEC-<EPIC>.md` for this task's Epic.
-6. **Traced Requirements**: Read only the specific requirement file section referenced by the task.
-7. **Codebase Context**: Read entrypoints, callers, API schemas, and existing tests in affected repositories.
+### Step 5: Mandatory Pre-Implementation Reading (KB Gate + Token-Optimized Scoped Reading)
+To conserve context window and prevent invented facts, follow the Knowledge Base Gate before planning or coding:
+1. **Smart5 Knowledge Base (`smart5-kb/`)**: Read `smart5-kb/START_HERE.md`, the Mandatory Core Pack (`SOURCE_OF_TRUTH.md`, `GLOSSARY.md`, `core/{PROJECT_OVERVIEW,TEAM_AND_OWNERSHIP,ENGINEERING_PRINCIPLES,SECURITY_AND_PRIVACY,AGENT_OPERATING_MODEL}.md`), and the relevant domain pack(s) resolved via `smart5-kb/KNOWLEDGE_MAP.json`.
+2. **Target Epic in `TASKS.md`**: Read ONLY the specific Markdown section for the governing Epic (e.g. `## E00`, `## E01`) containing `<TASK-ID>` and its direct dependencies (`Depends on`). Do NOT read unrelated past or future Epics.
+3. **Current state (`CURRENT.md`)**: Read the active sprint status table (~20 lines).
+4. **Targeted Decisions & Questions**: In `DECISIONS.md` and `QUESTIONS.md`, read only entries relevant to the current Epic or affected repository.
+5. **Latest Handoff (`HANDOFF.md`)**: Read only the most recent handoff entry or entries specifically mentioning `<TASK-ID>`.
+6. **Governing Epic Specification**: Read only `smart5-docs/specs/SPEC-<EPIC>.md` for this task's Epic.
+7. **Traced Requirements**: Read only the specific requirement file section referenced by the task.
+8. **Codebase Context**: Read entrypoints, callers, API schemas, and existing tests in affected repositories.
+9. **Emit `KB_READ_RECEIPT`**: Output `KB_READ_RECEIPT` (per `smart5-kb/templates/KB_READ_RECEIPT_TEMPLATE.md`) before drafting any SPEC, plan, or code change. Pass a bounded context pack to any read-only subagent; subagents never write to `smart5-kb` or `smart5-docs` task state.
 
 ### Step 6: Blocker Escalation
-If any blocking ambiguity, contradictory requirement, or unsatisfied dependency is discovered during pre-reading:
-1. Append the question to `smart5-docs/agent-work/QUESTIONS.md` with status `BLOCKING`.
-2. Update task status to `BLOCKED` in `TASKS.md`, `CURRENT.md`, and `HANDOFF.md`.
-3. Present the blocking question in the chat and **STOP**. Do not guess or proceed with code changes.
+If any blocking ambiguity, missing/stale KB entry, or contradictory requirement is discovered during pre-reading:
+1. Follow `smart5-kb/governance/CONFLICT_RESOLUTION.md` (never reconcile conflicts silently).
+2. Append the question to `smart5-docs/agent-work/QUESTIONS.md` with status `BLOCKING`.
+3. Update task status to `BLOCKED` in `TASKS.md`, `CURRENT.md`, and `HANDOFF.md`.
+4. Present the blocking question in the chat and **STOP**. Do not guess or proceed with code changes.
 
 ### Step 7: Specification Gate (Mandatory Human Sign-off)
 1. If the governing epic specification `SPEC-<EPIC>.md` is missing, incomplete, or requires amendment:
@@ -95,34 +114,73 @@ If any blocking ambiguity, contradictory requirement, or unsatisfied dependency 
 ### Step 8: Implementation Plan Gate (Mandatory Human Sign-off)
 1. Draft a detailed, testable task implementation plan at:
    `smart5-docs/agent-work/plans/<TASK-ID>.md` following `references/plan-template.md`.
-2. Include ordered TDD steps (Red, Green, Refactor), affected files, and quality gates.
+2. Include `KB_READ_RECEIPT`, ordered TDD steps (Red, Green, Refactor), affected files, quality gates, and a mandatory `KB Impact` block (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`; if `UPDATE_REQUIRED`, list exact `smart5-kb` files and supporting evidence).
 3. Check dependencies: If ANY new third-party dependency is required, record that Billy's approval is mandatory.
 4. Compute the SHA-256 hash of the plan file.
 5. Present the plan in chat and **MANDATORY GATE — STOP**:
    > Wait for the human assignee's explicit chat message (e.g. *"Duyệt plan <TASK-ID>"*).
 6. Record approval block: `approver_member_id`, UTC timestamp, and `plan_content_sha256`.
 
-### Step 9: TDD Implementation & Quality Gates
+### Step 9: TDD Implementation & Micro-Reviews
 1. Implement changes in small test-driven batches:
-   - Write failing automated test (Red).
-   - Implement minimal code to pass test (Green).
-   - Refactor and ensure all UI states (loading, empty, error), error envelopes, and a11y standards are satisfied.
-2. If new dependencies are needed, verify Billy approved them before editing package manifests.
-3. Run local quality gates:
+   - **Red**: Write failing automated test asserting observable external contracts (opaque-box, no trivial facade).
+   - **Green**: Implement minimal compliant production code to pass test.
+   - **Refactor**: Clean up, adhere to architectural layering, and ensure all UI states (loading, empty, error), error envelopes, and a11y standards are satisfied.
+2. **Micro-Review after each batch**:
+   - Verify test oracle validity (does the test fail if logic is broken?).
+   - Verify strict typing (zero `Any` / `: any`).
+   - Verify clean error envelopes and no bare exceptions.
+3. If new dependencies are needed, verify Billy approved them before editing package manifests.
+4. Run local quality gates:
    - Backend: `uv run ruff check .` && `uv run ruff format --check .` && `uv run pytest`
    - Frontend: `npm run lint` && `npm run typecheck` && `npm test` && `npm run build`
    - Gateway: `docker compose config --quiet`
 
-### Step 10: Local Task Commit & Checkpoint
+### Step 10: Task-Scoped Code Review & Preflight Risk Audit (Pre-Commit Gate)
+Before creating the local commit, perform an independent developer-grade code review and risk-scoped audit preflight on the task diff:
+
+1. **Scoped Diff Generation**:
+   - Inspect ONLY the files modified for this task across affected repositories using:
+     ```bash
+     python3 <skill-root>/scripts/task_reviewer.py \
+       --task-id <TASK-ID> \
+       --repos <affected-repos> \
+       --action diff
+     ```
+   - **TOKEN EFFICIENCY RULE**: Do NOT invoke full-repo `/code-review` or `/code-audit`. The review is strictly bounded to the task diff.
+2. **Developer Craftsmanship & Conventions Review**:
+   - **Backend**: Architectural layering (`app/api/` does not run raw DB queries; logic in `app/modules/`), strict typing, no bare excepts.
+   - **Frontend**: Feature-sliced structure (`src/features/<feature>/`), TanStack Query server state, 5 standard UI states, zero `any`, relative API calls (`/api/v1/...`).
+   - **Gateway**: Network isolation (`gateway_net` vs `internal_net`), zero host-published internal ports.
+   - **All Repos**: Conventional commits, zero AI attribution in source comments or headers.
+3. **Risk-Scoped Audit Preflight**:
+   - Preflight the task diff against the relevant subset of the 22 expanded domains (e.g. Auth/Sessions for E01, Database/Migrations for schema tasks, Frontend UI States for UI tasks).
+4. **Execute Review Evaluation & Generate Evidence**:
+   ```bash
+   python3 <skill-root>/scripts/task_reviewer.py \
+     --task-id <TASK-ID> \
+     --reviewer "<member_id> (developer review)" \
+     --repos <affected-repos> \
+     --action evaluate
+   ```
+   - Generates immutable review evidence at:
+     `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`
+5. **Enforce P0–P2 Remediation Gate**:
+   - **P0 (Blocker)** / **P1 (Critical)** / **P2 (Major)**: Automatically results in `REMEDIATION_REQUIRED`.
+   - **MANDATORY GATE — COMMIT BLOCKED**: The developer CANNOT commit code while any P0, P1, or P2 finding remains OPEN. Remediate issues immediately, re-run quality gates, and re-execute review evaluation until verdict is `APPROVED_TO_COMMIT`.
+   - **P3 (Minor / Suggestion)**: Non-blocking; noted for future polish.
+
+### Step 11: Local Task Commit & Checkpoint
 1. Stage only the intended files for this task.
-2. Create one local commit mentioning `[TASK-ID]`:
+2. Verify that pre-commit review verdict is `APPROVED_TO_COMMIT`.
+3. Create one local commit mentioning `[TASK-ID]`:
    ```bash
    git commit -m "[<TASK-ID>] feat(<scope>): <concise description>"
    ```
-3. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
-4. Record implementation commit SHA in `TASKS.md` and `CURRENT.md`.
-5. Update `HANDOFF.md`.
-6. **MANDATORY COMPLETION — STOP**:
-   - Inform the user that implementation is complete and awaiting audit.
-   - Instruct user to run: `audit-task <TASK-ID>`.
+4. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
+5. Record implementation commit SHA in `TASKS.md` and `CURRENT.md`.
+6. Update `HANDOFF.md`.
+7. **MANDATORY COMPLETION — STOP**:
+   - Inform the user that implementation and pre-commit review are complete and awaiting audit.
+   - Instruct user to run the final independent audit: `audit-task <TASK-ID>`.
    - **NEVER PUSH TO REMOTE** in this skill.

@@ -19,7 +19,7 @@ Every skill is self-contained. `<skill-root>` means the directory containing its
 
 ## Discovery strategy
 
-- Look for `knowledge-base/`, `knowledge_base/`, `knowledgebase/`, `docs/`, `documentation/`, `wiki/`, `architecture/`, `adr/`, plus `README.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, and `AGENTS.md` / `GEMINI.md`.
+- Look for `./smart5-kb/START_HERE.md` and `./smart5-kb/KNOWLEDGE_MAP.json` first for cross-repo commit/branch conventions, then `knowledge-base/`, `docs/`, `architecture/`, `adr/`, `README.md`, and `AGENTS.md` / `GEMINI.md`. Treat `.agent-context/` strictly as a secondary historical snapshot from 2026-11-13, never overriding `smart5-kb/` or `smart5-docs/`.
 - Map documentation by **title and path first**; read the applicable table of contents/README/index. Do **not** indiscriminately load every doc into the context window.
 - Select applicable files by system, service, language, feature, and relevant ADR. Follow references as needed.
 - Validate assertions against code, tests, and manifests; report documentation drift separately.

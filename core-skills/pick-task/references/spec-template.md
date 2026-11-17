@@ -59,12 +59,13 @@
 
 ### 4.2 API Contracts & Error Envelopes
 - Endpoints: `METHOD /api/v1/...`
-- Request / Response shapes:
-  - Success: `{ "status": "success", "data": ... }`
-  - Error: `{ "status": "error", "error": { "code": "...", "message": "...", "details": [] }, "request_id": "..." }`
+- Request / Response shapes (`SPEC-E00` §5):
+  - Success: Direct JSON response model (no generic wrapper envelope)
+  - Error: `{ "error": { "code": "...", "message": "...", "fields": { ... }, "correlation_id": "<26-char ULID>" } }` + `X-Correlation-ID` response header
 
 ### 4.3 UI States & Accessibility (if Frontend affected)
-- States covered: Initial, Loading, Success, Error, Empty.
+- States covered: Loading, Empty, Error (with `correlationId`), Permission Denied, Stale Version (`ViewState`).
+- Palette: Academic Trust (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`).
 - A11y: WCAG 2.1 AA, keyboard Tab/Enter/Space navigation, aria-label, focus traps.
 
 ### 4.4 AI / RAG Pipeline (if AI affected)
@@ -72,11 +73,18 @@
 
 ---
 
-## 5. Security & Privacy Controls
+## 5. Security, Privacy & KB Impact Controls
 
-- Authentication & RBAC role checks (`Học sinh`, `Cán bộ Đoàn - Hội`, `Hội đồng xét chọn`, `Quản trị hệ thống`).
-- Student PII protection and 14-day evidence retention lifecycle.
-- Secret hygiene (no plaintext credentials).
+- Authentication & RBAC role checks (`Student`, `LCH Reviewer`, `HSV Admin`, `Technical Admin`).
+- Evidence retention: current + 2 previous versions + appeal legal hold (`DEC-012`); chat retention: 14 days (`DEC-013`); default upload cap: 20 MB/file (`DEC-011`).
+- Secret hygiene (no plaintext credentials or real PII).
+
+```text
+KB Impact: NONE | VERIFY_ONLY | UPDATE_REQUIRED
+Affected KB IDs/files: <list or none>
+Reason: <why>
+Evidence required: <tests, approved decision, source commit, audit result>
+```
 
 ---
 

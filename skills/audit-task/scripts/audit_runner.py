@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Audit runner and report orchestrator for Smart5 audit-task workflow v2.
+
+Orchestrates scope resolution, automated evidence collection, fail-closed
+validation, verdict derivation, and human-readable report rendering into
+immutable attempt directories:
+  smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
+    ├── manifest.json
+    ├── evidence.jsonl
+    ├── findings.json
+    └── report.md
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+# Ensure local script directory is on sys.path
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from derive_verdict import derive_verdict
+from render_audit_report import render_report
+from resolve_task_scope import resolve_scope
+from validate_audit_evidence import validate_evidence
+
+
+def get_next_attempt_target(audits_dir: Path, task_id: str) -> tuple[int, Path]:
+    task_dir = audits_dir / task_id
+    task_dir.mkdir(parents=True, exist_ok=True)
+
+    numbers = []
+
+    # Check legacy files: attempt-001.md
+    for p in task_dir.glob("attempt-*.md"):
+        m = re.match(r"^attempt-(\d+)\.md$", p.name)
+        if m:
+            numbers.append(int(m.group(1)))
+
+    # Check v2 directories: attempt-001/
+    for p in task_dir.iterdir():
+        if p.is_dir():
+            m = re.match(r"^attempt-(\d+)$", p.name)
+            if m:
+                numbers.append(int(m.group(1)))
+
+    next_num = max(numbers, default=0) + 1
+    attempt_dir = task_dir / f"attempt-{next_num:03d}"
+    attempt_dir.mkdir(parents=True, exist_ok=True)
+    return next_num, attempt_dir
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-id", type=str, required=True, help="Task ID being audited")
+    parser.add_argument("--commit-sha", type=str, default="", help="Exact commit SHA being audited")
+    parser.add_argument("--audits-dir", type=Path, required=True, help="Path to smart5-docs/agent-work/audits")
+    parser.add_argument("--workspace", type=Path, default=None, help="Path to workspace root")
+    parser.add_argument("--manifest-file", type=Path, default=None, help="Pre-generated manifest.json path")
+    parser.add_argument("--evidence-file", type=Path, default=None, help="Pre-generated evidence.jsonl path")
+    parser.add_argument("--findings-file", type=Path, default=None, help="Path to JSON findings file")
+    parser.add_argument("--security-skill", type=str, default="SECURITY_SKILL_FALLBACK", help="Security skill mode")
+    parser.add_argument("--affected-repos", nargs="*", default=None, help="Explicit repository list override")
+    parser.add_argument("--limited-coverage", action="store_true", help="Audit has low-risk omitted paths (legacy)")
+    parser.add_argument("--blocked", type=str, default=None, help="Blocked reason if audit cannot proceed")
+    parser.add_argument("--stale", action="store_true", help="Mark audit as stale")
+    parser.add_argument("--summary", type=str, default="", help="Custom summary for audit report")
+
+    args = parser.parse_args()
+
+    workspace_root = args.workspace.resolve() if args.workspace else None
+
+    # 1. Resolve or load manifest
+    manifest_data = {}
+    if args.manifest_file and args.manifest_file.is_file():
+        manifest_data = json.loads(args.manifest_file.read_text(encoding="utf-8"))
+    else:
+        manifest_data = resolve_scope(workspace_root or Path(".").resolve(), args.task_id)
+
+    # If commit-sha was explicitly passed, override in manifest
+    if args.commit_sha:
+        manifest_data["target_sha"] = args.commit_sha
+
+    # 2. Load evidence records
+    evidence_records = []
+    if args.evidence_file and args.evidence_file.is_file():
+        for line in args.evidence_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    evidence_records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+
+    # 3. Load findings
+    findings = []
+    if args.findings_file and args.findings_file.is_file():
+        try:
+            data = json.loads(args.findings_file.read_text(encoding="utf-8"))
+            findings = data if isinstance(data, list) else data.get("findings", [])
+        except Exception as exc:
+            print(json.dumps({"error": f"Failed to load findings file: {exc}"}), file=sys.stderr)
+            return 1
+
+    # 4. Fail-closed evidence validation
+    # If no evidence records were provided and no findings, fail closed
+    is_valid, validation_errors = validate_evidence(
+        manifest_data=manifest_data,
+        evidence_records=evidence_records,
+        findings_data=findings,
+        workspace_root=workspace_root if not args.stale else None,
+    )
+
+    # 5. Derive verdict
+    blocked_reason = args.blocked
+    if not is_valid and not blocked_reason:
+        # If validation failed, turn validation errors into findings or blocked
+        for v_err in validation_errors:
+            if "STALE" in v_err:
+                args.stale = True
+            elif "DIRTY" in v_err or "MISSING_DOMAIN" in v_err or "UNKNOWN_DOMAIN" in v_err:
+                blocked_reason = v_err
+            else:
+                findings.append({
+                    "id": f"VAL-ERR-{len(findings)+1:02d}",
+                    "severity": "P1",
+                    "domain": "Requirements, Traceability & KB Drift",
+                    "summary": f"Evidence Validation Error: {v_err}",
+                    "description": v_err,
+                    "location": "manifest.json",
+                    "is_preexisting": False,
+                })
+
+    verdict, next_status, stats = derive_verdict(
+        manifest_data=manifest_data,
+        evidence_records=evidence_records,
+        findings_data=findings,
+        blocked_reason=blocked_reason,
+        is_stale=args.stale,
+    )
+
+    # 6. Resolve attempt directory and write artifacts
+    attempt_num, attempt_dir = get_next_attempt_target(args.audits_dir, args.task_id)
+
+    # Write manifest.json
+    manifest_path = attempt_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+
+    # Write evidence.jsonl
+    evidence_path = attempt_dir / "evidence.jsonl"
+    with open(evidence_path, "w", encoding="utf-8") as f:
+        for rec in evidence_records:
+            f.write(json.dumps(rec) + "\n")
+
+    # Write findings.json
+    findings_path = attempt_dir / "findings.json"
+    findings_path.write_text(json.dumps(findings, indent=2), encoding="utf-8")
+
+    # Render report.md
+    report_content = render_report(
+        task_id=args.task_id,
+        attempt_num=attempt_num,
+        verdict=verdict,
+        next_status=next_status,
+        manifest=manifest_data,
+        evidence_records=evidence_records,
+        findings=findings,
+        security_skill=args.security_skill,
+        summary=args.summary,
+    )
+    report_path = attempt_dir / "report.md"
+    report_path.write_text(report_content, encoding="utf-8")
+
+    result = {
+        "task_id": args.task_id,
+        "attempt": attempt_num,
+        "verdict": verdict,
+        "next_status": next_status,
+        "attempt_dir": str(attempt_dir),
+        "report_path": str(report_path),
+        "security_skill": args.security_skill,
+        "findings_count": len(findings),
+        "statistics": stats,
+        "validation_passed": is_valid,
+    }
+
+    print(json.dumps(result, indent=2))
+    return 0 if verdict in ["PASS", "PASS_WITH_WARNINGS"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

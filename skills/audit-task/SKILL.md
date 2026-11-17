@@ -1,0 +1,204 @@
+---
+name: audit-task
+description: "Manually audit the exact local task commit SHA across every affected repository and documentation before publishing. Evaluates against 22 expanded domains and Developer Craftsmanship Gate, classifies findings P0-P3, and generates immutable attempt directories with structured JSON evidence."
+---
+
+# audit-task <TASK-ID> — Evidence-Led Task Audit Engine v2
+
+**Portability:** This is an Agent Skills standard verification skill. Resolve `<skill-root>` as the absolute directory containing this `SKILL.md`, and invoke bundled scripts by absolute path.
+
+The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidence-led audit of the exact local implementation commit SHA before code is published or merged. It verifies requirements traceability, the 22 expanded domains, and an explicit **Developer Craftsmanship Gate** (naming, function design, frontend boundaries, type safety, backend layering, security craftsmanship, duplication, comments).
+
+---
+
+## Invocation Contract
+
+```text
+/audit-task <TASK-ID>
+# Example: /audit-task TASK-E01-002
+```
+
+### What Invocation Authorizes:
+- Performing read-only static analysis and code inspection across affected repositories.
+- Executing safe local verification quality gates (`ruff`, `pytest`, `npm test`, `typecheck`, `docker compose config`).
+- Writing immutable audit artifacts to `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/`.
+- Updating the audit status column in `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`.
+
+### What Invocation Does NOT Authorize:
+- Modifying production application source code.
+- Performing automated remediation without human plan approval.
+- Stashing, resetting, or modifying dirty working trees to bypass gates.
+- Running `git push`, creating pull requests, merging branches, or publishing.
+- Installing third-party packages, system tools, or external skills without human approval.
+
+---
+
+## 7-Phase Workflow (audit-task v2)
+
+### Phase 0: Task Eligibility & Workspace Preflight
+Before inspecting any code, the audit engine verifies:
+1. **Task Ledger**: Task exists in `smart5-docs/agent-work/TASKS.md` with status `IMPLEMENTED_AWAITING_AUDIT`.
+2. **Approved Artifacts**: Governing `SPEC-E??.md` and implementation plan `agent-work/plans/<TASK-ID>.md` exist and their approved SHA-256 content hashes match.
+3. **Clean Worktrees**: Every target repository working tree must be 100% clean (`git status --porcelain` is empty). No unfinished merge, rebase, or cherry-pick.
+4. **Target SHA**: Exact local implementation commit SHA is identified for each affected repository.
+
+*If any check fails, audit terminates immediately with `INVALID_STATE` or `BLOCKED`.*
+
+### Phase 1: Freeze Scope Manifest (`manifest.json`)
+Run scope resolution to lock the audited target:
+```bash
+python3 <skill-root>/scripts/resolve_task_scope.py \
+  --task-id <TASK-ID> \
+  --workspace <workspace-root> \
+  --output manifest.json
+```
+- Dynamically resolves affected repositories (docs-only tasks audit docs only; backend/frontend tasks resolve exact Git roots).
+- Records `base_sha` (merge-base with `main`), `target_sha` (HEAD), and list of `changed_files`.
+- Maps the dependency cone (callers, consumers, DTOs, schemas, migrations, tests).
+- Detects unmanifested repositories (scope creep).
+
+### Phase 2: Traceability & Requirements Audit
+Trace every Acceptance Criterion (AC) from the approved SPEC and plan:
+```text
+Acceptance Criterion -> Plan Step -> Implementation Location -> Automated Test -> Evidence
+```
+- Status: `VERIFIED`, `PARTIAL`, `MISSING`, or `NOT_APPLICABLE`.
+- Any missing acceptance criterion or unapproved feature creep yields a `P1` finding.
+
+### Phase 3: 22-Domain Verification
+Audit the task diff and dependency cone against the comprehensive 22 domains in `references/audit-domains.md`:
+1. Requirements & Traceability
+2. Business Correctness
+3. Authentication & Sessions
+4. Authorization & RBAC
+5. Input & Output Safety
+6. Evidence & File Handling (MinIO 20MB)
+7. Data & Privacy (PII Masking)
+8. AI & Model Security
+9. AI Quality & Governance
+10. RAG & Chatbot Provenance
+11. API & Contract Compatibility (`SPEC-E00`)
+12. Database & Migrations (Alembic)
+13. Frontend UI States (5 states, zero `any`)
+14. Accessibility (WCAG 2.1 AA) & UX
+15. Performance & Resilience (p95 < 2s)
+16. Observability & Audit Log
+17. Infrastructure & Container Isolation
+18. CI & Supply Chain
+19. Dependencies & Licenses
+20. Testing Quality
+21. Maintainability & Code Hygiene
+22. Backup & Recovery
+
+*Fail-Closed Rule: Zero default passes. `COVERED` requires explicit code location or command ID. `N/A` requires written justification. `UNKNOWN` causes `BLOCKED`.*
+
+### Phase 4: Developer Craftsmanship Gate
+A dedicated, required ledger for code tasks evaluating 8 craftsmanship dimensions (see `references/developer-craftsmanship.md`):
+- **A. Naming & Semantic Clarity**: Strict domain vocabulary, affirmative booleans, no vague abbreviations.
+- **B. Function Design**: Single responsibility, clear error envelopes, no hidden mutation.
+- **C. Frontend Component Boundaries**: Cohesion, coupling, testability (no rigid line-count limits).
+- **D. Frontend State & Type Safety**: Zero `any`, no `as unknown as`, 5 UI states, relative API calls (`/api/v1/...`).
+- **E. Backend Architecture**: Transport in `app/api/`, business logic in `app/modules/`, async SQLAlchemy 2.0.
+- **F. Security Craftsmanship**: Zero plaintext secret/PII logging, server-side authorization enforcement.
+- **G. Duplication & Abstraction**: Zero dead code, no premature abstraction, single-source business invariants.
+- **H. Documentation & Comments**: Explain "why" not "what", zero AI attribution, traceable TODOs.
+
+### Phase 5: Security Threat Audit & Fallback
+Follow the threat modeling sequence in `references/security-playbook.md`:
+- Model actors, assets, entry points, trust boundaries, and abuse cases.
+- If third-party security skills are discovered via `find-skill`, evaluate via 10-Point Candidate Gate and obtain human approval.
+- When no third-party skill is approved:
+  ```text
+  Security Skill Mode: SECURITY_SKILL_FALLBACK
+  ```
+  Built-in 22-domain security policies are fully enforced.
+
+### Phase 6: Automated Test Execution Evidence
+Capture real command outputs using:
+```bash
+python3 <skill-root>/scripts/capture_command_evidence.py \
+  --repo <repo-name> \
+  --command "<gate-command>" \
+  --output evidence.jsonl
+```
+- Records: command, commit SHA, start/finish UTC, real exit code, pass/fail/skip counts, stdout SHA-256.
+- Redacts secrets, tokens, and authorization headers.
+- **No Hardcoded PASS**: Nonzero exit code is recorded as failure; `NOT_RUN` is never converted to `PASS`.
+
+### Phase 7: Adversarial Verification, Validation & Report
+1. Verify findings against false positives.
+2. Validate the complete evidence bundle:
+   ```bash
+   python3 <skill-root>/scripts/validate_audit_evidence.py \
+     --manifest manifest.json \
+     --evidence evidence.jsonl \
+     --findings findings.json
+   ```
+3. Derive final gate verdict:
+   ```bash
+   python3 <skill-root>/scripts/derive_verdict.py \
+     --manifest manifest.json \
+     --evidence evidence.jsonl \
+     --findings findings.json
+   ```
+4. Render human-readable report:
+   ```bash
+   python3 <skill-root>/scripts/render_audit_report.py \
+     --manifest manifest.json \
+     --evidence evidence.jsonl \
+     --findings findings.json \
+     --output report.md
+   ```
+
+---
+
+## Standardized Severity & Verdict Models
+
+### Severities
+- **P0 (Critical)**: Exploitable vulnerability, secrets in code/logs, container boundary breach, data loss migration, build break.
+- **P1 (High)**: Missing auth/RBAC checks, contract breaks, unhandled runtime crashes, missing acceptance criteria.
+- **P2 (Medium)**: Missing rate limiting, N+1 queries, unapproved dependencies, missing UI loading/empty states.
+- **P3 (Low / Suggestion)**: Code style suggestions, cosmetic UI improvements, minor documentation typos.
+
+*Rule: Any open P0, P1, or P2 finding automatically triggers `AUDIT_FAIL`.*
+
+### Verdict Matrix
+| Verdict | Condition | Resulting Task State | Next Step |
+|---|---|---|---|
+| `PASS` | Full required coverage; zero open findings. | `READY_TO_PUBLISH` | Present report to user. |
+| `PASS_WITH_WARNINGS` | Full required coverage; only non-blocking P3 suggestions remain. | `READY_TO_PUBLISH` | Present report to user. |
+| `AUDIT_FAIL` | At least one P0, P1, or P2 finding, or missing acceptance evidence. | `AUDIT_FAIL` | Return to `pick-task` for remediation. |
+| `BLOCKED` | Missing required environment/fixture, dirty worktree, or unknown domain. | `BLOCKED` | Record blocker and stop. |
+| `INVALID_STATE` | Task not in `IMPLEMENTED_AWAITING_AUDIT` or missing approved plan. | `INVALID_STATE` | Complete prior steps. |
+| `STALE` | Commit SHA or working tree altered during or after audit. | `STALE` | Re-audit new commit SHA. |
+
+---
+
+## Immutable Audit Attempt Directory (v2)
+
+All evidence is written to:
+```text
+smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
+├── manifest.json
+├── evidence.jsonl
+├── findings.json
+└── report.md
+```
+
+### Legacy Compatibility
+- Historical `attempt-001.md` files are preserved untouched and registered in `LEGACY_AUDITS_REGISTRY.md`.
+- Attempt resolver increments sequentially: If `attempt-001.md` exists, next is `attempt-002/`.
+- Summary table in `smart5-docs/agent-work/TASKS.md` links to `audits/<TASK-ID>/attempt-<NNN>/report.md` for v2 attempts.
+
+---
+
+## Remediation Workflow on `AUDIT_FAIL`
+
+1. The auditor records findings in `findings.json` and renders `report.md`.
+2. Task status in `TASKS.md` and `CURRENT.md` transitions to `AUDIT_FAIL`.
+3. To remediate, the human assignee or agent runs:
+   ```text
+   pick-task <TASK-ID>
+   ```
+4. `pick-task` reads the latest audit attempt findings, drafts a focused remediation plan, obtains human plan approval, implements fixes with TDD, executes pre-commit review, and creates a new commit.
+5. Prior audit attempt becomes stale; a full new audit attempt (`attempt-<NNN+1>/`) is executed.

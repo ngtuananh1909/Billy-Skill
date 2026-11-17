@@ -24,7 +24,7 @@ description: "Read-only high-signal code review of ONE named repository or ALL r
 3. Determine comparison base safely, ideally `refs/remotes/origin/main` or verified default; use `git merge-base <base> HEAD` for branch-only changes. Separately inspect `git diff`, `git diff --cached`, `git status --short` and untracked files. If remote base is unavailable, say so and use only locally verifiable comparison; don't pretend an absent base was checked.
 4. Read complete changed functions and their callers/consumers, route handlers, DTOs, migrations, tests, and service-to-service contracts. Then perform coverage-led review across all major source modules, prioritizing important paths from the knowledge-base. Maintain a review ledger listing modules actually examined, not just file counts.
 5. Review **two separate axes**: (a) documented specification/conventions versus implementation; (b) runtime correctness/security/reliability of the code. If written spec is missing, say so rather than inventing one. Use `references/review-checklist.md`.
-6. Verify possible failures with exact affected `repo:path:line` and triggering input/environment, severity P0–P3, suggested minimum fix, and a relevant regression test. If uncertain, label as unverified and explain what would confirm it.
+6. Verify possible failures with exact affected `repo:path:line` and triggering input/environment, standardized severity P0–P3 (`P0 Critical`, `P1 High`, `P2 Medium`, `P3 Low`), suggested minimum fix, and a relevant regression test. Evaluate against Developer Craftsmanship standards (naming, function design, layering, type safety). If uncertain, label as unverified and explain what would confirm it.
 7. Produce findings-first report, repo comparison table (mode, branch/base, major modules reviewed, knowledge-base consulted, tests actually run, coverage gaps), cross-repo integration risks, any docs drift, and overall verdict per repository. Large workspaces: deliver partial, accurately labeled batches rather than falsely claim completion.
 
 ## Verdict
@@ -36,7 +36,7 @@ description: "Read-only high-signal code review of ONE named repository or ALL r
 
 ## v4 project intelligence and deeper discovery
 
-- When `.agent-context/index.generated.md`, `architecture.md`, `knowledge-map.md` and `testing.md` exist, consult them, verify against current HEAD and changed source, and **do not assume they are current**. This is an input to the investigation, not a replacement for reading code.
+- Consult `./smart5-kb/START_HERE.md` and `KNOWLEDGE_MAP.json` first for cross-repo conventions and contracts. When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current** or prioritize it over `smart5-kb/` or `smart5-docs/`.
 - `repo_scope.py` now discovers independent Git repositories up to 12 directory levels by default and reports `discovery_warnings`. Increase `--depth` when necessary and transparently report any limit.
 - For relevant project-specific checks, consult approved `.agents/skills/` instructions but **do not run their commands without inspecting actual side effects**. The global audit/review skill remains read-only; report optional validation separately.
 - Evidence ledger should distinguish `DOCUMENTED`, `CODE_VERIFIED`, `TEST_EXECUTED`, `UNKNOWN` and `CONTRADICTED`; never conflate documentation intent with implementation.
