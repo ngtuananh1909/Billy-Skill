@@ -88,17 +88,41 @@ def discover_task_tests(
     tests = []
     audits_dir = workspace_root / "smart5-docs" / "agent-work" / "audits" / task_id
 
-    # Check attempt manifests
+    # Check attempt manifests and evidence
     if audits_dir.is_dir():
-        for manifest_file in audits_dir.glob("attempt-*/manifest.json"):
-            try:
-                data = json.loads(manifest_file.read_text(encoding="utf-8"))
-                for repo in data.get("repositories", []):
-                    for f in repo.get("changed_files", []):
+        for attempt_dir in audits_dir.glob("attempt-*"):
+            manifest_file = attempt_dir / "manifest.json"
+            if manifest_file.is_file():
+                try:
+                    data = json.loads(manifest_file.read_text(encoding="utf-8"))
+                    repos = data.get("repositories", {})
+                    repo_list = list(repos.values()) if isinstance(repos, dict) else (repos if isinstance(repos, list) else [])
+                    for repo in repo_list:
+                        if isinstance(repo, dict):
+                            for f in repo.get("changed_files", []):
+                                if "test" in f.lower() or f.endswith("_test.py") or f.endswith(".test.ts"):
+                                    tests.append(f)
+                    for f in data.get("changed_files", []):
                         if "test" in f.lower() or f.endswith("_test.py") or f.endswith(".test.ts"):
                             tests.append(f)
-            except Exception:
-                pass
+                    cone_tests = data.get("dependency_cone", {}).get("tests", [])
+                    if isinstance(cone_tests, list):
+                        tests.extend(cone_tests)
+                except Exception:
+                    pass
+
+            evidence_file = attempt_dir / "evidence.jsonl"
+            if evidence_file.is_file():
+                try:
+                    for line in evidence_file.read_text(encoding="utf-8").splitlines():
+                        if not line.strip():
+                            continue
+                        ev = json.loads(line)
+                        for ref in ev.get("evidence_refs", []):
+                            if "test" in ref.lower() or ref.endswith("_test.py") or ref.endswith(".test.ts"):
+                                tests.append(ref)
+                except Exception:
+                    pass
 
     return sorted(list(set(tests)))
 
@@ -128,16 +152,36 @@ def trace_requirements(
 
     spec_content = spec_file.read_text(encoding="utf-8") if spec_file.is_file() else ""
 
+    # Also parse authoritative TRACEABILITY.md if present
+    traceability_file = docs_dir / "agent-work" / "TRACEABILITY.md"
+    tr_map: dict[str, list[str]] = {}
+    if traceability_file.is_file():
+        for line in traceability_file.read_text(encoding="utf-8").splitlines():
+            if "|" in line and "AC-" in line and "TASK-" in line:
+                parts = [p.strip() for p in line.split("|")]
+                parts = [p for p in parts if p]
+                ac_match = [p for p in parts if p.startswith("AC-")]
+                task_match = [p for p in parts if p.startswith("TASK-")]
+                if ac_match and task_match:
+                    for tm in task_match:
+                        tr_map.setdefault(ac_match[0], []).append(tm)
+
     for c in criteria:
         ac_id = c["ac_id"]
         # Find which tasks mention or implement this AC
         implementing_tasks = []
-        for tid in task_ids:
-            if re.search(rf"\b{re.escape(ac_id)}\b", spec_content):
-                # Look for co-occurrence in lines or tables
-                for line in spec_content.splitlines():
-                    if ac_id in line and tid in line:
-                        implementing_tasks.append(tid)
+        if ac_id in tr_map:
+            for tm in tr_map[ac_id]:
+                if tm in task_ids and tm not in implementing_tasks:
+                    implementing_tasks.append(tm)
+
+        if not implementing_tasks:
+            for tid in task_ids:
+                if re.search(rf"\b{re.escape(ac_id)}\b", spec_content):
+                    # Look for co-occurrence in lines or tables
+                    for line in spec_content.splitlines():
+                        if ac_id in line and tid in line and tid not in implementing_tasks:
+                            implementing_tasks.append(tid)
 
         if not implementing_tasks and task_ids:
             # Check if AC number loosely correlates to task number (e.g. AC-E01-1 -> TASK-E01-001 or TASK-E01-002)
