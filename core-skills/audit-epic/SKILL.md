@@ -1,0 +1,142 @@
+---
+name: audit-epic
+description: "Comprehensive, independent, evidence-led cross-repository audit of an entire Epic snapshot on main (or pre-integration branch). Verifies task audit ledgers, bidirectional AC traceability, cross-repo contracts, and 8-axis Developer Craftsmanship before proposing EPIC_READY."
+---
+
+# audit-epic <EPIC-ID> — Evidence-Led Epic Audit Engine
+
+**Portability:** This is an Agent Skills standard verification skill. Resolve `<skill-root>` as the absolute directory containing this `SKILL.md`, and invoke bundled scripts by absolute path.
+
+The command `/audit-epic <EPIC-ID>` executes an independent, cross-repository, evidence-led audit of an entire Epic. It audits integrated snapshots on `main` (or pre-integration feature branches), verifies that every task in the epic has verified v2 audit evidence, validates bidirectional requirements traceability, runs cross-repository integration checks, evaluates an **8-Axis Developer Craftsmanship Gate**, and proposes `EPIC_READY`.
+
+---
+
+## Invocation Contract
+
+```text
+/audit-epic <EPIC-ID>
+# Examples:
+# /audit-epic E01
+# /audit-epic E00
+```
+
+### What Invocation Authorizes:
+- Performing read-only static analysis and inspection across all repositories in the workspace (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`).
+- Executing safe, non-destructive integration quality gates (Compose config validation, migration reversibility checks, secret and AI attribution scans).
+- Writing immutable audit attempt bundles to `smart5-docs/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
+- Proposing next status (`EPIC_READY`, `EPIC_FAIL`, `EPIC_INCOMPLETE`, `PRE_INTEGRATION_PASSED`).
+
+### What Invocation Does NOT Authorize:
+- Marking an Epic as `DONE` in `smart5-docs/agent-work/TASKS.md` (Reserved strictly for the human Project Lead, Billy).
+- Modifying production application code in backend, frontend, or gateway.
+- Running `git push`, creating pull requests, or merging branches.
+- Installing third-party packages, system tools, or external skills without explicit authorization.
+
+---
+
+## Authority Governance Notice
+
+> **IMPORTANT**:
+> An audit verdict of `PASS` or `PASS_WITH_WARNINGS` proposes `EPIC_READY`.
+> In accordance with Smart5 Governance Gate D (`smart5-docs/governance/APPROVAL_GATES.yaml`), **only the human Project Lead (Billy)** has the authority to transition an Epic to `status: DONE` in `smart5-docs/agent-work/TASKS.md`.
+
+---
+
+## Pre-Integration vs. Integrated Main Policy
+
+1. **Integrated Main Snapshot (`INTEGRATED_MAIN`)**:
+   - Evaluated when all workspace repositories are checked out on `main` with clean working trees.
+   - Eligible for final verdicts: `PASS` or `PASS_WITH_WARNINGS`.
+   - Proposes `EPIC_READY`.
+2. **Pre-Integration Feature Branch (`FEATURE_BRANCH`)**:
+   - Evaluated when tasks are completed on feature branches prior to PR merge into `main`.
+   - If all tasks and integration checks pass, the verdict is `PRE_INTEGRATION_PASSED`.
+   - Indicates code is ready to merge into `main`, but cannot declare `main` verified until integrated.
+
+---
+
+## Phase 0–7 Execution Workflow
+
+```mermaid
+flowchart TD
+    P0["Phase 0: Input Validation & Eligibility\nNormalize E01, verify SPEC-E01 exists"] --> P1["Phase 1: Freeze Manifest\nResolve branches, SHAs, cleanliness (manifest.json)"]
+    P1 --> P2["Phase 2: Task Ledger Verification\nInspect v2 audit evidence & ancestry (task_ledger.json)"]
+    P2 --> P3["Phase 3: Requirements Traceability\nMap SPEC ACs to tasks, code & tests (traceability.json)"]
+    P3 --> P4["Phase 4: Cross-Repo Integration Checks\nGateway isolation, DB reversibility, attribution (integration_evidence.jsonl)"]
+    P4 --> P5["Phase 5: 8-Axis Developer Craftsmanship Gate\nLayering, contract sync, naming, UI states, types"]
+    P5 --> P6["Phase 6: Verdict Derivation (Gate D)\nEvaluate P0-P3 findings, ancestry, snapshot type (verdict.json)"]
+    P6 --> P7["Phase 7: Immutable Report & Proposal\nRender report.md & propose EPIC_READY"]
+```
+
+### Phase Details
+
+1. **Phase 0 & 1 — Scope Resolution & Manifest Freeze**:
+   - Resolves governing `specs/SPEC-<EPIC-ID>.md` and all tasks under `## <EPIC-ID>` in `agent-work/TASKS.md`.
+   - Records repository branches, HEAD SHAs, and cleanliness in `manifest.json`.
+2. **Phase 2 — Task Audit Ledger Verification**:
+   - Verifies each task in the epic has completed audit with modern v2 evidence (`manifest.json`, `evidence.jsonl`, `findings.json`).
+   - Checks that task target commit SHAs are ancestors of HEAD in the target branch.
+   - Detects uncompleted tasks or legacy-v1 reports without evidence.
+3. **Phase 3 — Bidirectional Requirements Traceability**:
+   - Maps each SPEC Acceptance Criterion $\leftrightarrow$ Implementing Tasks $\leftrightarrow$ Code $\leftrightarrow$ Automated Tests.
+   - Unmapped criteria generate P1 findings.
+4. **Phase 4 — Cross-Repository Integration Checks**:
+   - Validates gateway network isolation (`gateway_net` vs `internal_net`), port exposures, and compose syntax.
+   - Validates Alembic database migration linearity and downgrade reversibility.
+   - Scans for banned AI attribution strings in commit logs and code comments.
+5. **Phase 5 — 8-Axis Developer Craftsmanship Gate**:
+   - Axis 1: Cross-Task Architectural Layering
+   - Axis 2: API / DTO & Gateway Contract Synchronization
+   - Axis 3: Naming, Clarity & Domain Consistency
+   - Axis 4: Error Handling & 5 UI States Coverage
+   - Axis 5: Type Safety & Validation Strictness
+   - Axis 6: Test Oracle Quality & Edge-Case Coverage
+   - Axis 7: Documentation, SPEC & Knowledge Base Sync
+   - Axis 8: Security & Privacy
+6. **Phase 6 — Gate D Verdict Derivation**:
+   - Categorizes findings (P0, P1, P2, P3).
+   - Generates deterministic verdict: `PASS`, `PASS_WITH_WARNINGS`, `EPIC_FAIL`, `INCOMPLETE`, `PRE_INTEGRATION_PASSED`, `BLOCKED`, `INVALID_EPIC`, `STALE`.
+7. **Phase 7 — Report Rendering & Proposal**:
+   - Writes immutable `report.md` to `smart5-docs/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
+   - Outputs CLI summary with authority notice.
+
+---
+
+## Gate D Verdict Matrix
+
+| Verdict | Conditions | Next Proposed Status |
+| :--- | :--- | :--- |
+| **`PASS`** | 100% tasks v2 audited on `main`; zero P0/P1/P2/P3 findings; clean integration. | `EPIC_READY` |
+| **`PASS_WITH_WARNINGS`** | 100% tasks v2 audited on `main`; zero P0/P1/P2 findings; only P3 suggestions open. | `EPIC_READY` |
+| **`PRE_INTEGRATION_PASSED`** | 100% tasks verified on feature branches; zero blocking findings. | `PRE_INTEGRATION_PASSED` |
+| **`INCOMPLETE`** | One or more tasks in epic are unfinished, unassigned, or legacy-v1 without retro-audit. | `EPIC_INCOMPLETE` |
+| **`EPIC_FAIL`** | One or more P0, P1, or P2 findings discovered across tasks or integration boundaries. | `EPIC_FAIL` |
+| **`BLOCKED`** | Dirty working tree in any repository, or missing required environment. | `BLOCKED` |
+| **`INVALID_EPIC`** | Epic ID not found in `TASKS.md` or governing SPEC file missing. | `INVALID_EPIC` |
+| **`STALE`** | Working tree or commit SHA modified during/after audit run. | `STALE` |
+
+---
+
+## Standard CLI Usage
+
+```bash
+# Run Epic audit for Epic E01
+python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace .
+
+# Dry-run audit without writing report files
+python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --dry-run
+
+# Output structured JSON result
+python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --json
+```
+
+---
+
+## References
+
+- [`references/epic-audit-rubric.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/epic-audit-rubric.md): 8-axis Craftsmanship rubric with observable criteria.
+- [`references/integration-checklist.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/integration-checklist.md): Cross-repo verification checklist.
+- [`references/epic-evidence-contract.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/epic-evidence-contract.md): JSON schemas for attempt artifacts.
+- [`references/epic-report-template.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/epic-report-template.md): Report markdown template.
+- [`smart5-docs/governance/APPROVAL_GATES.yaml`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/smart5-docs/governance/APPROVAL_GATES.yaml): Authoritative Gate D definition.
+- [`smart5-docs/schemas/epic-audit-report.schema.json`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/smart5-docs/schemas/epic-audit-report.schema.json): Formal JSON schema for audit reports.

@@ -56,17 +56,33 @@ python3 <skill-root>/scripts/atomic_claim.py \
 ```
 If the lock already exists for another member, report the claimant and stop.
 
-### Step 4: Repository & Branch Setup
+### Step 4: Repository & Branch Setup (Mandatory Pull Latest Main Before Planning/Coding)
 1. Identify affected repositories from `smart5-docs/agent-work/TASKS.md` for this task.
-2. In each affected repository, ensure latest local `main` is current, then create a task branch:
+2. **MANDATORY REMOTE MAIN PULL**:
+   Before drafting specifications (Step 7), implementation plans (Step 8), or writing any code (Step 9), **ALWAYS synchronize and pull the latest changes on branch `main`** from `origin` across affected repositories and documentation repositories:
    ```bash
-   git switch -c task/<lowercase-task-id>-<short-slug>
+   python3 <skill-root>/scripts/sync_main.py \
+     --workspace <workspace-root> \
+     --repos <affected-repos> smart5-docs smart5-kb
    ```
-3. In `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`:
+   - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), STOP immediately and report to Billy.
+   - Never write plans or code against stale, out-of-date, or diverged baseline code.
+3. Once `main` is confirmed 100% up-to-date with `origin/main`, establish or synchronize the task branch:
+   - **For new tasks**: Create task branch branching directly from the updated `main`:
+     ```bash
+     git -C <repo-path> switch main
+     git -C <repo-path> switch -c task/<lowercase-task-id>-<short-slug> main
+     ```
+   - **For resuming tasks**: Rebase the existing task branch on updated `main`:
+     ```bash
+     git -C <repo-path> switch task/<lowercase-task-id>-<short-slug>
+     git -C <repo-path> rebase main
+     ```
+4. In `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`:
    - Set `status: IN_PROGRESS`
    - Set `assignee: <member_id>`
    - Preserve domain `lead` (volunteers take `assignee` while `lead` remains accountable)
-   - Record start timestamp.
+   - Record start timestamp and verified base `main` commit SHA.
 
 ### Step 5: Mandatory Pre-Implementation Reading (KB Gate + Token-Optimized Scoped Reading)
 To conserve context window and prevent invented facts, follow the Knowledge Base Gate before planning or coding:

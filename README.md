@@ -31,6 +31,7 @@ Smart5 adopts a strict **Docs-First Architecture**:
 | :--- | :--- | :--- |
 | `pick-task <TASK-ID>` | Claim and start task | Token-optimized scoped reading, atomic lock, SPEC and plan human approval gates, TDD implementation, local commit only. Never pushes. |
 | `audit-task <TASK-ID>` | Audit exact local commit | Manual evidence-led audit of commit SHA across 22 domains. Classifies findings P0–P3, generates immutable report, returns PASS/FAIL. |
+| `audit-epic <EPIC-ID>` | Audit entire Epic snapshot | Cross-repository, evidence-led audit of integrated snapshot on main. Verifies task ledger, AC traceability, cross-repo contracts, and craftsmanship before proposing EPIC_READY. |
 | `safe-git-pr` | Two-phase Git publish | Scoped commit & feature branch push. Mandatory STOP turn. Pull Request created only after separate, explicit user approval. Never auto-merges. |
 | `jira-sync` | Docs-first Jira mirror | Dry-run by default (`all`, `<TASK-ID>`, `reconcile`). Writes require approved run ID (`apply <run-id>`). Read-after-write verification, stop-on-first-error. |
 | `find-skill` | Candidate skill discovery | Evaluates candidate skills via the 10-Point Candidate Gate. Strictly discovery only; no automatic installation. |

@@ -1,123 +1,204 @@
 ---
 name: audit-task
-description: "Manually audit the exact local task commit SHA across every affected repository and documentation before publishing. Evaluates against 22 expanded domains, classifies findings P0-P3, integrates security skills via find-skill with fallback, and generates immutable attempt reports."
-compatibility: "Requires Python 3.10+, git, and Smart5 multi-repo structure with smart5-docs."
+description: "Manually audit the exact local task commit SHA across every affected repository and documentation before publishing. Evaluates against 22 expanded domains and Developer Craftsmanship Gate, classifies findings P0-P3, and generates immutable attempt directories with structured JSON evidence."
 ---
 
-# audit-task <TASK-ID>
+# audit-task <TASK-ID> — Evidence-Led Task Audit Engine v2
 
-**Portability:** This is a standard Agent Skills verification skill. Resolve `<skill-root>` as the absolute directory containing this `SKILL.md`.
-The command `audit-task <TASK-ID>` performs a thorough, evidence-led, manual audit of the exact local task commit SHA before code is published or merged.
+**Portability:** This is an Agent Skills standard verification skill. Resolve `<skill-root>` as the absolute directory containing this `SKILL.md`, and invoke bundled scripts by absolute path.
+
+The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidence-led audit of the exact local implementation commit SHA before code is published or merged. It verifies requirements traceability, the 22 expanded domains, and an explicit **Developer Craftsmanship Gate** (naming, function design, frontend boundaries, type safety, backend layering, security craftsmanship, duplication, comments).
+
+---
 
 ## Invocation Contract
 
 ```text
-audit-task <TASK-ID>
-# Example: audit-task TASK-E00-006
+/audit-task <TASK-ID>
+# Example: /audit-task TASK-E01-002
 ```
 
-- **Auditor Role**: Executed by the AI agent (with support from autonomous read-only audit subagents) operating on the local checkouts.
-- **Audit Target**: The exact local commit SHA produced during `pick-task` implementation — NOT an uncommitted working tree or ephemeral chat memory.
-- **Scope**: Every repository affected by the task (`smart5-backend`, `smart5-frontend`, `smart5-gateway`) plus `smart5-docs` changes. High-risk paths are inspected first.
+### What Invocation Authorizes:
+- Performing read-only static analysis and code inspection across affected repositories.
+- Executing safe local verification quality gates (`ruff`, `pytest`, `npm test`, `typecheck`, `docker compose config`).
+- Writing immutable audit artifacts to `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/`.
+- Updating the audit status column in `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`.
+
+### What Invocation Does NOT Authorize:
+- Modifying production application source code.
+- Performing automated remediation without human plan approval.
+- Stashing, resetting, or modifying dirty working trees to bypass gates.
+- Running `git push`, creating pull requests, merging branches, or publishing.
+- Installing third-party packages, system tools, or external skills without human approval.
 
 ---
 
-## 22 Expanded Audit Domains
+## 7-Phase Workflow (audit-task v2)
 
-Audits evaluate the changes against the comprehensive 22-domain checklist documented in `references/audit-domains.md`:
+### Phase 0: Task Eligibility & Workspace Preflight
+Before inspecting any code, the audit engine verifies:
+1. **Task Ledger**: Task exists in `smart5-docs/agent-work/TASKS.md` with status `IMPLEMENTED_AWAITING_AUDIT`.
+2. **Approved Artifacts**: Governing `SPEC-E??.md` and implementation plan `agent-work/plans/<TASK-ID>.md` exist and their approved SHA-256 content hashes match.
+3. **Clean Worktrees**: Every target repository working tree must be 100% clean (`git status --porcelain` is empty). No unfinished merge, rebase, or cherry-pick.
+4. **Target SHA**: Exact local implementation commit SHA is identified for each affected repository.
 
-1. **Requirements, Traceability & KB Drift**: SPEC and plan alignment; acceptance criteria coverage; `KB Impact` (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`) verified and KB drift checked against `smart5-kb/`; no scope creep.
-2. **Business Correctness**: State machine transitions, invariants, deadlines, idempotency, retries, concurrency.
-3. **Authentication & Sessions**: OTP entropy, expiry (<= 5m), replay protection, rate limits, token rotation, cookies.
-4. **Authorization & RBAC**: Capability and scope enforcement, IDOR defense, multi-tenant isolation, existence leakage.
-5. **Input & Output Safety**: Pydantic validation, SQLi/XSS/SSRF/path traversal defense, safe generic error envelopes.
-6. **Evidence & File Handling**: Magic byte MIME sniffing, 20 MB/file default (`DEC-011`, 200 MB/application, admin-adjustable to 100 MB with audit), presigned MinIO URLs with TTL, filename sanitization.
-7. **Data & Privacy (PII)**: Student data minimization, masking in logs, current + 2 previous evidence versions + appeal legal hold (`DEC-012`), 14-day chat retention (`DEC-013`), synthetic test fixtures.
-8. **AI & Model Security**: Direct/indirect prompt injection defense, system prompt leakage, model version pinning.
-9. **AI Quality & Governance**: Five-Good Student evaluation rubric calibration, confidence bounds, human override, token budgets.
-10. **RAG & Chatbot Provenance**: Authorized retrieval sources, chunk provenance citations, missing-source refusal.
-11. **API & Contract Compatibility**: Traefik `/api` prefix preservation, `SPEC-E00` error envelope (`correlation_id` + `X-Correlation-ID`), OpenAPI drift.
-12. **Database & Migrations**: Alembic forward/downgrade migration tests, indexes, constraints, optimistic locking.
-13. **Frontend UI States**: Complete handling of Loading, Empty, Error (with correlation ID), Permission Denied, and Stale Version states; zero `any`.
-14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, Academic Trust palette (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`), no emoji clutter.
-15. **Performance & Resilience**: Elimination of N+1 queries, pagination on lists, memory management, p95 < 2s target for 300 concurrent users (`NFR-PERF-001`).
-16. **Observability & Audit Log**: Correlation ID propagation (`X-Correlation-ID`), structured logging, immutable audit trail.
-17. **Infrastructure & Containers**: Network boundaries (`gateway_net` vs `internal_net`), internal ports unpublished, Traefik syntax.
-18. **CI & Supply Chain**: Least privilege workflow tokens, pinned actions, verified lockfiles (`uv.lock`, `package-lock.json`).
-19. **Dependencies & Licenses**: Inventory, vulnerability scan, license compatibility, mandatory Billy approval for additions.
-20. **Testing Quality**: 100% pass on co-located unit/integration tests, negative edge cases, isolated test fixtures.
-21. **Maintainability & Hygiene**: Ruff clean, ESLint clean, TypeScript clean, architectural layering respected.
-22. **Backup & Recovery**: Database migration rollback verified, disaster recovery documentation intact.
+*If any check fails, audit terminates immediately with `INVALID_STATE` or `BLOCKED`.*
 
----
+### Phase 1: Freeze Scope Manifest (`manifest.json`)
+Run scope resolution to lock the audited target:
+```bash
+python3 <skill-root>/scripts/resolve_task_scope.py \
+  --task-id <TASK-ID> \
+  --workspace <workspace-root> \
+  --output manifest.json
+```
+- Dynamically resolves affected repositories (docs-only tasks audit docs only; backend/frontend tasks resolve exact Git roots).
+- Records `base_sha` (merge-base with `main`), `target_sha` (HEAD), and list of `changed_files`.
+- Maps the dependency cone (callers, consumers, DTOs, schemas, migrations, tests).
+- Detects unmanifested repositories (scope creep).
 
-## Security Skills Integration & Fallback Policy
+### Phase 2: Traceability & Requirements Audit
+Trace every Acceptance Criterion (AC) from the approved SPEC and plan:
+```text
+Acceptance Criterion -> Plan Step -> Implementation Location -> Automated Test -> Evidence
+```
+- Status: `VERIFIED`, `PARTIAL`, `MISSING`, or `NOT_APPLICABLE`.
+- Any missing acceptance criterion or unapproved feature creep yields a `P1` finding.
 
-1. When auditing security-sensitive domains (auth, RBAC, RAG, MinIO), the agent may discover candidate third-party security skills using `find-skill` (e.g. `security-best-practices`, `security-audit`, `owasp-llm`).
-2. **10-Point Candidate Gate**: Candidate skills must be evaluated against Identity, Ownership, License, Contents, Permissions, Dependencies, Side Effects, Security Status, Compatibility, and Decision.
-3. **Human Approval Gate**: Third-party skills CANNOT be executed or installed without explicit human assignee approval.
-4. **Fallback Rule**: When no third-party skill is approved or installed, the audit executes the integrated 22-domain checklist and records:
-   ```text
-   Security Skill Mode: SECURITY_SKILL_FALLBACK
+### Phase 3: 22-Domain Verification
+Audit the task diff and dependency cone against the comprehensive 22 domains in `references/audit-domains.md`:
+1. Requirements & Traceability
+2. Business Correctness
+3. Authentication & Sessions
+4. Authorization & RBAC
+5. Input & Output Safety
+6. Evidence & File Handling (MinIO 20MB)
+7. Data & Privacy (PII Masking)
+8. AI & Model Security
+9. AI Quality & Governance
+10. RAG & Chatbot Provenance
+11. API & Contract Compatibility (`SPEC-E00`)
+12. Database & Migrations (Alembic)
+13. Frontend UI States (5 states, zero `any`)
+14. Accessibility (WCAG 2.1 AA) & UX
+15. Performance & Resilience (p95 < 2s)
+16. Observability & Audit Log
+17. Infrastructure & Container Isolation
+18. CI & Supply Chain
+19. Dependencies & Licenses
+20. Testing Quality
+21. Maintainability & Code Hygiene
+22. Backup & Recovery
+
+*Fail-Closed Rule: Zero default passes. `COVERED` requires explicit code location or command ID. `N/A` requires written justification. `UNKNOWN` causes `BLOCKED`.*
+
+### Phase 4: Developer Craftsmanship Gate
+A dedicated, required ledger for code tasks evaluating 8 craftsmanship dimensions (see `references/developer-craftsmanship.md`):
+- **A. Naming & Semantic Clarity**: Strict domain vocabulary, affirmative booleans, no vague abbreviations.
+- **B. Function Design**: Single responsibility, clear error envelopes, no hidden mutation.
+- **C. Frontend Component Boundaries**: Cohesion, coupling, testability (no rigid line-count limits).
+- **D. Frontend State & Type Safety**: Zero `any`, no `as unknown as`, 5 UI states, relative API calls (`/api/v1/...`).
+- **E. Backend Architecture**: Transport in `app/api/`, business logic in `app/modules/`, async SQLAlchemy 2.0.
+- **F. Security Craftsmanship**: Zero plaintext secret/PII logging, server-side authorization enforcement.
+- **G. Duplication & Abstraction**: Zero dead code, no premature abstraction, single-source business invariants.
+- **H. Documentation & Comments**: Explain "why" not "what", zero AI attribution, traceable TODOs.
+
+### Phase 5: Security Threat Audit & Fallback
+Follow the threat modeling sequence in `references/security-playbook.md`:
+- Model actors, assets, entry points, trust boundaries, and abuse cases.
+- If third-party security skills are discovered via `find-skill`, evaluate via 10-Point Candidate Gate and obtain human approval.
+- When no third-party skill is approved:
+  ```text
+  Security Skill Mode: SECURITY_SKILL_FALLBACK
+  ```
+  Built-in 22-domain security policies are fully enforced.
+
+### Phase 6: Automated Test Execution Evidence
+Capture real command outputs using:
+```bash
+python3 <skill-root>/scripts/capture_command_evidence.py \
+  --repo <repo-name> \
+  --command "<gate-command>" \
+  --output evidence.jsonl
+```
+- Records: command, commit SHA, start/finish UTC, real exit code, pass/fail/skip counts, stdout SHA-256.
+- Redacts secrets, tokens, and authorization headers.
+- **No Hardcoded PASS**: Nonzero exit code is recorded as failure; `NOT_RUN` is never converted to `PASS`.
+
+### Phase 7: Adversarial Verification, Validation & Report
+1. Verify findings against false positives.
+2. Validate the complete evidence bundle:
+   ```bash
+   python3 <skill-root>/scripts/validate_audit_evidence.py \
+     --manifest manifest.json \
+     --evidence evidence.jsonl \
+     --findings findings.json
+   ```
+3. Derive final gate verdict:
+   ```bash
+   python3 <skill-root>/scripts/derive_verdict.py \
+     --manifest manifest.json \
+     --evidence evidence.jsonl \
+     --findings findings.json
+   ```
+4. Render human-readable report:
+   ```bash
+   python3 <skill-root>/scripts/render_audit_report.py \
+     --manifest manifest.json \
+     --evidence evidence.jsonl \
+     --findings findings.json \
+     --output report.md
    ```
 
 ---
 
-## Severity Classification & Verdict Gates
+## Standardized Severity & Verdict Models
 
-Findings are classified into 4 standardized tiers:
-- **P0 (Critical)**: Exploitable vulnerability, secrets in code/logs, container isolation breach, data loss migration.
+### Severities
+- **P0 (Critical)**: Exploitable vulnerability, secrets in code/logs, container boundary breach, data loss migration, build break.
 - **P1 (High)**: Missing auth/RBAC checks, contract breaks, unhandled runtime crashes, missing acceptance criteria.
 - **P2 (Medium)**: Missing rate limiting, N+1 queries, unapproved dependencies, missing UI loading/empty states.
-- **P3 (Low / Informative)**: Code style suggestions, cosmetic UI improvements, minor documentation typos.
+- **P3 (Low / Suggestion)**: Code style suggestions, cosmetic UI improvements, minor documentation typos.
 
-### Gate Verdicts
+*Rule: Any open P0, P1, or P2 finding automatically triggers `AUDIT_FAIL`.*
+
+### Verdict Matrix
 | Verdict | Condition | Resulting Task State | Next Step |
 |---|---|---|---|
-| `PASS` | Full 22-domain coverage verified; zero task-related P0/P1/P2 findings. | `READY_TO_PUBLISH` | Stop and present report to user. |
-| `PASS_WITH_LIMITED_COVERAGE` | Acceptance criteria and all high-risk paths pass; zero task-related P0/P1/P2; non-critical low-risk omissions explicitly enumerated. | `READY_TO_PUBLISH` | Stop and present report to user. |
-| `AUDIT_FAIL` | At least one task-related P0, P1, or P2 finding, or missing required acceptance evidence. | `AUDIT_FAIL` | Stop. Return to `pick-task` for remediation. |
-| `BLOCKED` | Missing required environment, test fixtures, or authority to verify claims. | `BLOCKED` | Record blocker in report and stop. |
-
-*Pre-existing unrelated findings in unmodified legacy files are recorded separately for the project backlog and DO NOT fail the current task.*
+| `PASS` | Full required coverage; zero open findings. | `READY_TO_PUBLISH` | Present report to user. |
+| `PASS_WITH_WARNINGS` | Full required coverage; only non-blocking P3 suggestions remain. | `READY_TO_PUBLISH` | Present report to user. |
+| `AUDIT_FAIL` | At least one P0, P1, or P2 finding, or missing acceptance evidence. | `AUDIT_FAIL` | Return to `pick-task` for remediation. |
+| `BLOCKED` | Missing required environment/fixture, dirty worktree, or unknown domain. | `BLOCKED` | Record blocker and stop. |
+| `INVALID_STATE` | Task not in `IMPLEMENTED_AWAITING_AUDIT` or missing approved plan. | `INVALID_STATE` | Complete prior steps. |
+| `STALE` | Commit SHA or working tree altered during or after audit. | `STALE` | Re-audit new commit SHA. |
 
 ---
 
-## Immutable Audit Attempt Report
+## Immutable Audit Attempt Directory (v2)
 
-Every audit execution generates a new immutable report using the helper script:
-```bash
-python3 <skill-root>/scripts/audit_runner.py \
-  --task-id <TASK-ID> \
-  --commit-sha <HEAD-SHA> \
-  --audits-dir smart5-docs/agent-work/audits \
-  --security-skill SECURITY_SKILL_FALLBACK
-```
-
-The report is written to:
+All evidence is written to:
 ```text
-smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>.md
+smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
+├── manifest.json
+├── evidence.jsonl
+├── findings.json
+└── report.md
 ```
-The summary table in `smart5-docs/agent-work/TASKS.md` is updated with the latest verdict and attempt link.
+
+### Legacy Compatibility
+- Historical `attempt-001.md` files are preserved untouched and registered in `LEGACY_AUDITS_REGISTRY.md`.
+- Attempt resolver increments sequentially: If `attempt-001.md` exists, next is `attempt-002/`.
+- Summary table in `smart5-docs/agent-work/TASKS.md` links to `audits/<TASK-ID>/attempt-<NNN>/report.md` for v2 attempts.
 
 ---
 
-## Remediation Loop on `AUDIT_FAIL`
+## Remediation Workflow on `AUDIT_FAIL`
 
-If an audit fails:
-1. Task state transitions to `AUDIT_FAIL`.
-2. To remediate, the assignee re-invokes:
+1. The auditor records findings in `findings.json` and renders `report.md`.
+2. Task status in `TASKS.md` and `CURRENT.md` transitions to `AUDIT_FAIL`.
+3. To remediate, the human assignee or agent runs:
    ```text
    pick-task <TASK-ID>
    ```
-3. The assignee reviews findings, renews SPEC and plan approvals for the fix, implements corrections, and creates a new task commit.
-4. Any source modification completely invalidates prior audit verdicts and requires a full new audit attempt (`attempt-<NNN+1>.md`).
-
----
-
-## Publishing Policy Enforcement
-
-> **PERMANENT SAFETY GATE — ZERO AUTO-PUBLISH**:
-> - An audit verdict of `PASS` or `PASS_WITH_LIMITED_COVERAGE` **NEVER** pushes to remote or creates a pull request automatically.
-> - **DuyTan / TanPhat**: Must use task branch and pull request. Billy must review and approve every PR.
-> - **Billy (Tech Lead)**: Direct push to main is permitted ONLY after a new explicit user command, audited exact commit SHA, green CI on task branch, and clean synced main.
+4. `pick-task` reads the latest audit attempt findings, drafts a focused remediation plan, obtains human plan approval, implements fixes with TDD, executes pre-commit review, and creates a new commit.
+5. Prior audit attempt becomes stale; a full new audit attempt (`attempt-<NNN+1>/`) is executed.

@@ -18,6 +18,7 @@
 
 ### Documents Consulted
 - [x] `smart5-kb/START_HERE.md` + Core Pack + Domain Pack (`KB_READ_RECEIPT` emitted)
+- [x] Base `main` branch synchronized and pulled from remote `origin` via `sync_main.py`
 - [x] `smart5-docs/agent-work/TASKS.md` (Status confirmed, dependencies met)
 - [x] `smart5-docs/agent-work/CURRENT.md` (No concurrent blocking task)
 - [x] `smart5-docs/agent-work/DECISIONS.md` (Relevant architectural decisions reviewed)
