@@ -15,6 +15,21 @@ from pathlib import Path
 import re
 import sys
 
+# Attempt importing status_helper from common or adjacent directory
+try:
+    _common_path = Path(__file__).resolve().parents[2] / "common"
+    if str(_common_path) not in sys.path:
+        sys.path.insert(0, str(_common_path))
+    from status_helper import normalize_status
+except ImportError:
+    def normalize_status(raw: str | None) -> str:
+        if not raw:
+            return "BACKLOG"
+        s = raw.replace("`", "").strip()
+        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
+        return cleaned if cleaned else "BACKLOG"
+
+
 
 def parse_markdown_table(content: str) -> list[dict]:
     tasks = []
@@ -57,7 +72,8 @@ def parse_markdown_table(content: str) -> list[dict]:
 
                 tasks.append({
                     "task_id": task_id,
-                    "status": status.strip(),
+                    "status": normalize_status(status.strip()),
+                    "raw_status": status.strip(),
                     "assignee": assignee.strip(),
                     "lead": lead.strip(),
                     "depends_on": depends_on.strip(),
@@ -91,7 +107,8 @@ def parse_csv_file(content: str) -> list[dict]:
             continue
         tasks.append({
             "task_id": task_id,
-            "status": (row.get("status") or row.get("Status") or "BACKLOG").strip(),
+            "status": normalize_status((row.get("status") or row.get("Status") or "BACKLOG").strip()),
+            "raw_status": (row.get("status") or row.get("Status") or "BACKLOG").strip(),
             "assignee": (row.get("assignee") or row.get("Assignee") or row.get("owner") or "").strip(),
             "lead": (row.get("lead") or row.get("Lead") or "").strip(),
             "depends_on": (row.get("depends_on") or row.get("Depends on") or "").strip(),
@@ -170,7 +187,7 @@ def validate_task_claim(
         }
 
     task = task_map[task_id]
-    current_status = task.get("status", "").upper()
+    current_status = normalize_status(task.get("status", ""))
     assignee = task.get("assignee", "")
 
     if current_status == "DONE":

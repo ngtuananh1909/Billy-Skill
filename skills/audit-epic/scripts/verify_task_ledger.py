@@ -16,6 +16,21 @@ import re
 import subprocess
 import sys
 
+# Attempt importing status_helper from common
+try:
+    _common_path = Path(__file__).resolve().parents[2] / "common"
+    if str(_common_path) not in sys.path:
+        sys.path.insert(0, str(_common_path))
+    from status_helper import normalize_status
+except ImportError:
+    def normalize_status(raw: str | None) -> str:
+        if not raw:
+            return "BACKLOG"
+        s = raw.replace("`", "").strip()
+        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
+        return cleaned if cleaned else "BACKLOG"
+
+
 
 def git_cmd(repo_path: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -218,7 +233,7 @@ def verify_task_ledger(
         )
 
         audit_info = inspect_task_audit(audits_dir, tid, legacy_reg)
-        task_status = raw_info.get("status", "BACKLOG")
+        task_status = normalize_status(raw_info.get("status", "BACKLOG"))
 
         # Determine target repository directory
         repo_name = map_repo_name(raw_info.get("repo_column", ""))

@@ -1,21 +1,58 @@
 #!/usr/bin/env python3
-"""Main branch synchronization helper for Smart5 pick-task workflow.
+"""Main branch synchronization and task branch setup helper for Smart5 pick-task workflow.
 
 Enforces:
 1. Verifying clean worktree before syncing.
 2. Fetching latest remote `main` from origin.
 3. Fast-forward pulling / updating local `main` so planning and coding always
    build on the latest codebase.
-4. Detecting divergence or conflicts and stopping immediately without destructive actions.
+4. Auto-creating / checking out the task branch according to team convention:
+   <member>-<YYYYMMDD>-<task_id> (or branching from existing task branch if present).
+5. Updating smart5-docs/agent-work/TASKS.md and CURRENT.md automatically.
+6. Detecting divergence or conflicts and stopping immediately without destructive actions.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
+
+# Attempt importing status_helper from common or adjacent directory
+try:
+    _common_path = Path(__file__).resolve().parents[2] / "common"
+    if str(_common_path) not in sys.path:
+        sys.path.insert(0, str(_common_path))
+    from status_helper import format_status, normalize_status
+except ImportError:
+    def normalize_status(raw: str | None) -> str:
+        if not raw:
+            return "BACKLOG"
+        s = raw.replace("`", "").strip()
+        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
+        return cleaned if cleaned else "BACKLOG"
+
+    def format_status(raw: str | None) -> str:
+        canon = normalize_status(raw)
+        icons = {
+            "BACKLOG": "📥 BACKLOG",
+            "BLOCKED": "⛔ BLOCKED",
+            "READY": "🟢 READY",
+            "SPEC_DRAFT": "📝 SPEC_DRAFT",
+            "AWAITING_APPROVAL": "⏳ AWAITING_APPROVAL",
+            "APPROVED": "🆗 APPROVED",
+            "IN_PROGRESS": "🔄 IN_PROGRESS",
+            "IMPLEMENTED_AWAITING_AUDIT": "🧪 IMPLEMENTED_AWAITING_AUDIT",
+            "AUDIT_FAIL": "❌ AUDIT_FAIL",
+            "READY_TO_PUBLISH": "🚀 READY_TO_PUBLISH",
+            "DONE": "✅ DONE",
+            "PAUSED": "⏸️ PAUSED",
+        }
+        return icons.get(canon, canon)
 
 
 def find_workspace_root(start_dir: Path | None = None) -> Path:
@@ -34,6 +71,20 @@ def run_git(repo_dir: Path, *args: str) -> tuple[int, str, str]:
         check=False,
     )
     return res.returncode, res.stdout.strip(), res.stderr.strip()
+
+
+def resolve_member_id(workspace_root: Path, member_override: str | None = None) -> str:
+    if member_override and member_override.strip():
+        return member_override.strip().lower()
+
+    member_file = workspace_root / ".agent" / "member.local.yaml"
+    if member_file.is_file():
+        content = member_file.read_text(encoding="utf-8")
+        match = re.search(r"member_id:\s*([^\s#]+)", content)
+        if match:
+            return match.group(1).strip().lower()
+
+    return "billy"
 
 
 def sync_repository_main(
@@ -176,6 +227,180 @@ def sync_repository_main(
             }
 
 
+def resolve_task_metadata(tasks_file: Path, task_id: str) -> dict:
+    if not tasks_file.is_file():
+        return {}
+
+    content = tasks_file.read_text(encoding="utf-8")
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|") and f"| {task_id} |" in stripped:
+            parts = [p.strip() for p in stripped.split("|")]
+            # parts: ['', task_id, repo, desc, depends, spec, gate, status, lead, assignee, support, branch, ...]
+            if len(parts) >= 12:
+                return {
+                    "task_id": parts[1],
+                    "repo_column": parts[2],
+                    "description": parts[3],
+                    "status": normalize_status(parts[7]),
+                    "lead": parts[8],
+                    "assignee": parts[9],
+                    "existing_branch": parts[11],
+                }
+    return {}
+
+
+def map_repo_column_to_dirs(repo_col: str) -> list[str]:
+    low = repo_col.lower()
+    if "backend" in low:
+        return ["smart5-backend"]
+    elif "frontend" in low:
+        return ["smart5-frontend"]
+    elif "gateway" in low:
+        return ["smart5-gateway"]
+    elif "all" in low:
+        return ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs"]
+    else:
+        return ["smart5-docs"]
+
+
+def setup_task_branch(
+    workspace_root: Path,
+    task_id: str,
+    member_id: str,
+    custom_branch: str | None = None,
+) -> dict:
+    """Setup and switch to the task branch according to team naming convention.
+
+    Convention: <member>-<YYYYMMDD>-<task_id>
+    If task already has a branch in TASKS.md, branch off from that existing branch.
+    Otherwise branch off from updated main.
+    """
+    tasks_file = workspace_root / "smart5-docs" / "agent-work" / "TASKS.md"
+    current_file = workspace_root / "smart5-docs" / "agent-work" / "CURRENT.md"
+
+    task_meta = resolve_task_metadata(tasks_file, task_id)
+    if not task_meta:
+        return {
+            "status": "TASK_NOT_FOUND",
+            "message": f"Task {task_id} not found in {tasks_file}",
+        }
+
+    today_str = datetime.now().strftime("%Y%m%d")
+    clean_task_slug = task_id.lower()
+    new_branch_name = custom_branch or f"{member_id.lower()}-{today_str}-{clean_task_slug}"
+
+    target_repos = map_repo_column_to_dirs(task_meta.get("repo_column", "Docs"))
+    existing_branch = task_meta.get("existing_branch", "").strip()
+
+    switched_repos = []
+    for r_name in target_repos:
+        repo_dir = workspace_root / r_name
+        if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
+            continue
+
+        # Check worktree
+        code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
+        if status_out.strip():
+            return {
+                "status": "DIRTY_WORKTREE",
+                "repo": r_name,
+                "message": f"Cannot create or switch branch in {r_name}: worktree has uncommitted changes.",
+            }
+
+        # Check if new branch already exists locally
+        code, _, _ = run_git(repo_dir, "rev-parse", "--verify", f"refs/heads/{new_branch_name}")
+        if code == 0:
+            # Switch to existing
+            run_git(repo_dir, "switch", new_branch_name)
+            switched_repos.append({"repo": r_name, "branch": new_branch_name, "action": "SWITCHED_EXISTING"})
+            continue
+
+        # Determine base branch
+        base_branch = "main"
+        if existing_branch and existing_branch not in ("—", "-", "None", "null", ""):
+            # Check if existing branch is available locally
+            code_base, _, _ = run_git(repo_dir, "rev-parse", "--verify", f"refs/heads/{existing_branch}")
+            if code_base == 0:
+                base_branch = existing_branch
+            else:
+                # Check remote tracking
+                code_rem, _, _ = run_git(repo_dir, "rev-parse", "--verify", f"refs/remotes/origin/{existing_branch}")
+                if code_rem == 0:
+                    base_branch = f"origin/{existing_branch}"
+
+        # Create new branch from base_branch
+        code_create, out_c, err_c = run_git(repo_dir, "switch", "-c", new_branch_name, base_branch)
+        if code_create != 0:
+            return {
+                "status": "BRANCH_CREATION_FAILED",
+                "repo": r_name,
+                "message": f"Failed to create branch '{new_branch_name}' from '{base_branch}': {err_c}",
+            }
+        switched_repos.append({"repo": r_name, "branch": new_branch_name, "base": base_branch, "action": "CREATED_NEW"})
+
+    # Update TASKS.md
+    if tasks_file.is_file():
+        tasks_content = tasks_file.read_text(encoding="utf-8")
+        updated_lines = []
+        for line in tasks_content.splitlines():
+            if line.strip().startswith("|") and f"| {task_id} |" in line:
+                parts = line.split("|")
+                if len(parts) >= 12:
+                    # Update status to IN_PROGRESS
+                    parts[7] = f" {format_status('IN_PROGRESS')} "
+                    # Update assignee
+                    parts[9] = f" {member_id} "
+                    # Update branch
+                    parts[11] = f" {new_branch_name} "
+                    updated_lines.append("|".join(parts))
+                    continue
+            updated_lines.append(line)
+        tasks_file.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+
+    # Update CURRENT.md
+    if current_file.is_file():
+        c_lines = current_file.read_text(encoding="utf-8").splitlines()
+        new_c_lines = []
+        in_frontmatter = False
+        fm_count = 0
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        for line in c_lines:
+            if line.strip() == "```yaml":
+                in_frontmatter = True
+                new_c_lines.append(line)
+                continue
+            if in_frontmatter and line.strip() == "```":
+                in_frontmatter = False
+                new_c_lines.append(line)
+                continue
+            if in_frontmatter:
+                if line.startswith("task:"):
+                    new_c_lines.append(f"task: {task_id}")
+                elif line.startswith("status:"):
+                    new_c_lines.append("status: IN_PROGRESS")
+                elif line.startswith("assignee:"):
+                    new_c_lines.append(f"assignee: {member_id}")
+                elif line.startswith("branch:"):
+                    new_c_lines.append(f"branch: {new_branch_name}")
+                elif line.startswith("updated_at_utc:"):
+                    new_c_lines.append(f"updated_at_utc: {now_utc}")
+                else:
+                    new_c_lines.append(line)
+            else:
+                new_c_lines.append(line)
+        current_file.write_text("\n".join(new_c_lines) + "\n", encoding="utf-8")
+
+    return {
+        "status": "SUCCESS",
+        "task_id": task_id,
+        "branch": new_branch_name,
+        "member_id": member_id,
+        "switched_repos": switched_repos,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", default=None, help="Workspace root directory")
@@ -183,6 +408,9 @@ def main() -> int:
     parser.add_argument("--remote", default="origin", help="Git remote name (default: origin)")
     parser.add_argument("--branch", default="main", help="Base branch name (default: main)")
     parser.add_argument("--check-only", action="store_true", help="Only check synchronization status without pulling")
+    parser.add_argument("--task-id", default=None, help="Target Smart5 task ID to claim and setup branch for")
+    parser.add_argument("--member-id", default=None, help="Member ID claiming the task (defaults to member.local.yaml or billy)")
+    parser.add_argument("--custom-branch", default=None, help="Optional custom branch name override")
 
     args = parser.parse_args()
     workspace_root = find_workspace_root(Path(args.workspace) if args.workspace else None)
@@ -222,7 +450,25 @@ def main() -> int:
         "errors": sum(1 for r in results if r.get("status") in ("FETCH_FAILED", "DIVERGED", "DIRTY_WORKTREE", "PULL_FAILED", "REF_UPDATE_FAILED")),
     }))
 
-    return 1 if has_error else 0
+    if has_error:
+        print("\nERROR: Cannot proceed with branch setup because main synchronization failed.", file=sys.stderr)
+        return 1
+
+    # Task Branch Setup if --task-id is provided
+    if args.task_id:
+        member_id = resolve_member_id(workspace_root, args.member_id)
+        print(f"\n=== Auto-Setting Up Task Branch for {args.task_id} (Member: {member_id}) ===")
+        b_res = setup_task_branch(
+            workspace_root=workspace_root,
+            task_id=args.task_id,
+            member_id=member_id,
+            custom_branch=args.custom_branch,
+        )
+        print(json.dumps(b_res, indent=2))
+        if b_res.get("status") != "SUCCESS":
+            return 2
+
+    return 0
 
 
 if __name__ == "__main__":

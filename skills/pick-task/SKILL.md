@@ -56,33 +56,27 @@ python3 <skill-root>/scripts/atomic_claim.py \
 ```
 If the lock already exists for another member, report the claimant and stop.
 
-### Step 4: Repository & Branch Setup (Mandatory Pull Latest Main Before Planning/Coding)
-1. Identify affected repositories from `smart5-docs/agent-work/TASKS.md` for this task.
-2. **MANDATORY REMOTE MAIN PULL**:
-   Before drafting specifications (Step 7), implementation plans (Step 8), or writing any code (Step 9), **ALWAYS synchronize and pull the latest changes on branch `main`** from `origin` across affected repositories and documentation repositories:
+### Step 4: Repository & Branch Setup (Automated Main Pull & Task Branch Creation)
+1. **AUTOMATED REMOTE MAIN PULL & BRANCH SETUP**:
+   Before drafting specifications (Step 7), implementation plans (Step 8), or writing any code (Step 9), run the integrated synchronization and branch creation helper:
    ```bash
    python3 <skill-root>/scripts/sync_main.py \
      --workspace <workspace-root> \
-     --repos <affected-repos> smart5-docs smart5-kb
+     --task-id <TASK-ID>
    ```
-   - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), STOP immediately and report to Billy.
-   - Never write plans or code against stale, out-of-date, or diverged baseline code.
-3. Once `main` is confirmed 100% up-to-date with `origin/main`, establish or synchronize the task branch:
-   - **For new tasks**: Create task branch branching directly from the updated `main`:
-     ```bash
-     git -C <repo-path> switch main
-     git -C <repo-path> switch -c task/<lowercase-task-id>-<short-slug> main
-     ```
-   - **For resuming tasks**: Rebase the existing task branch on updated `main`:
-     ```bash
-     git -C <repo-path> switch task/<lowercase-task-id>-<short-slug>
-     git -C <repo-path> rebase main
-     ```
-4. In `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`:
-   - Set `status: IN_PROGRESS`
-   - Set `assignee: <member_id>`
-   - Preserve domain `lead` (volunteers take `assignee` while `lead` remains accountable)
-   - Record start timestamp and verified base `main` commit SHA.
+   This command automatically:
+   - Verifies worktree cleanliness across all repositories.
+   - Fetches and fast-forwards `main` from `origin` across affected code repositories, `smart5-docs`, and `smart5-kb`.
+   - Creates and checkouts the standardized task branch:
+     `<member>-<YYYYMMDD>-<task_id>` (e.g. `billy-20261119-task-e01-006`).
+     - If the task already had an existing branch in `TASKS.md`, it branches off from that existing branch into the standardized format.
+     - If starting fresh, it branches directly from the updated `main`.
+   - Automatically updates `smart5-docs/agent-work/TASKS.md`:
+     - Sets `Status: 🔄 IN_PROGRESS`
+     - Sets `Assignee: <member_id>`
+     - Sets `Branch: <branch_name>`
+   - Automatically updates `smart5-docs/agent-work/CURRENT.md`.
+   - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), the script stops immediately and reports to Billy.
 
 ### Step 5: Mandatory Pre-Implementation Reading (KB Gate + Token-Optimized Scoped Reading)
 To conserve context window and prevent invented facts, follow the Knowledge Base Gate before planning or coding:

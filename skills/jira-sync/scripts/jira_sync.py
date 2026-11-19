@@ -22,6 +22,21 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
+# Attempt importing status_helper from common
+try:
+    _common_path = Path(__file__).resolve().parents[2] / "common"
+    if str(_common_path) not in sys.path:
+        sys.path.insert(0, str(_common_path))
+    from status_helper import normalize_status
+except ImportError:
+    def normalize_status(raw: str | None) -> str:
+        if not raw:
+            return "BACKLOG"
+        s = raw.replace("`", "").strip()
+        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
+        return cleaned if cleaned else "BACKLOG"
+
+
 EXPIRATION_SECONDS = 3600  # Plans expire in 1 hour
 
 BILLY_ACCOUNT_ID = "712020:a9b5a34d-ab45-4173-9bde-b3d1c51f380d"
@@ -275,8 +290,7 @@ class JiraSyncEngine:
                     })
                     continue
 
-                status_raw = get_col("status")
-                status_clean = status_raw.replace("`", "").strip().upper()
+                status_clean = normalize_status(get_col("status"))
 
                 lead_raw = get_col("lead")
                 historical_actor = None

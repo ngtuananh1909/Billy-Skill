@@ -45,6 +45,11 @@ compatibility: "Requires git, Python 3 and a configured remote; GitHub CLI gh fo
 1. Select **exactly one** Git repository; verify `git rev-parse --show-toplevel`. Read its `AGENTS.md`/`GEMINI.md` and applicable `knowledge-base`, ADRs, branch/commit conventions. Read `references/knowledge-base.md` if available.
 2. Inspect `git status --porcelain=v1`, `git branch --show-current`, `git remote -v`, HEAD, upstream, `git diff`, `git diff --cached`, and untracked files; check for ongoing operations/conflicts. Decide source/base from positional arguments. Verify remote base exists. Don't stage/commit any unrelated or suspect files. Existing staged changes must be disclosed.
 3. If current branch is protected, use `git switch -c feat/<meaningful-slug>` or `fix/<slug>` BEFORE committing; explicitly report new branch. If source differs from current, follow argument safety above. Check source is not base/default.
+3.5. **Task Status Transition to DONE**: Before creating the publish commit, transition the active task in `smart5-docs/agent-work/TASKS.md` and `CURRENT.md` to `✅ DONE` using:
+   ```bash
+   python3 <skill-root>/scripts/mark_task_done.py --repo <exact-git-root>
+   ```
+   This ensures the task completion state is included in the commit and pushed directly to remote.
 4. Stage **only intended explicit file paths** (`git add -- path1 path2`), run `git diff --cached --check` and review entire staged patch for secrets, generated files, large binaries, unintended changes. Use repo-prescribed lint/tests when safe. Honor knowledge-base conventions.
 5. If staged patch is nonempty, create a focused Conventional Commit such as `fix(auth): handle expired session`; don't amend or overwrite others' commits. If there's no new change but unpushed commits exist, do **not** invent an empty commit: report that you are publishing existing commits. If no changes/commits to publish, STOP with status `NOTHING_TO_PUBLISH`.
 6. Push **using the only allowed guarded helper** (never raw `git push`):
@@ -76,7 +81,7 @@ compatibility: "Requires git, Python 3 and a configured remote; GitHub CLI gh fo
    ```
 
    The helper re-verifies local HEAD, remote SHA, default/base, GitHub repo identity, and duplicate open PRs. Never merge/approve PR automatically.
-6. Return actual PR URL or blocker, no false success claims.
+6. Return actual PR URL or blocker in chat response for user review. No additional notes or manual edits in `TASKS.md` table are required.
 
 ## Failure cases
 
