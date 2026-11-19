@@ -14,6 +14,21 @@ import re
 import subprocess
 import sys
 
+# Attempt importing status_helper from common
+try:
+    _common_path = Path(__file__).resolve().parents[2] / "common"
+    if str(_common_path) not in sys.path:
+        sys.path.insert(0, str(_common_path))
+    from status_helper import normalize_status
+except ImportError:
+    def normalize_status(raw: str | None) -> str:
+        if not raw:
+            return "BACKLOG"
+        s = raw.replace("`", "").strip()
+        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
+        return cleaned if cleaned else "BACKLOG"
+
+
 
 def compute_sha256(file_path: Path) -> str:
     if not file_path.is_file():
@@ -68,7 +83,7 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
     if not task_info:
         ineligibility_reasons.append(f"Task {task_id} not found in {tasks_file}")
 
-    task_status = task_info.get("status", "")
+    task_status = normalize_status(task_info.get("status", ""))
     if task_status and task_status != "IMPLEMENTED_AWAITING_AUDIT":
         ineligibility_reasons.append(
             f"Task status is '{task_status}', expected 'IMPLEMENTED_AWAITING_AUDIT'"

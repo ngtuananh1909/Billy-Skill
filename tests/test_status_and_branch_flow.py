@@ -1,0 +1,179 @@
+"""Unit tests for status icon lifecycle, automated branch setup, and DONE transition before PR."""
+
+from datetime import datetime
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "skills" / "common"))
+sys.path.insert(0, str(REPO_ROOT / "skills" / "pick-task" / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "skills" / "safe-git-pr" / "scripts"))
+
+from status_helper import format_status, is_done, normalize_status
+from sync_main import setup_task_branch
+from task_validator import validate_task_claim
+from mark_task_done import mark_task_done
+
+
+def git(*args, cwd=None):
+    res = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"Git command failed: {res.stderr}")
+    return res.stdout.strip()
+
+
+class TestStatusAndBranchFlow(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.ws = Path(self.temp_dir.name) / "workspace"
+        self.ws.mkdir()
+
+        # Create mock smart5-docs
+        self.docs_dir = self.ws / "smart5-docs"
+        self.docs_dir.mkdir()
+        self.agent_work = self.docs_dir / "agent-work"
+        self.agent_work.mkdir(parents=True)
+
+        # Mock TASKS.md
+        self.tasks_file = self.agent_work / "TASKS.md"
+        self.tasks_file.write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E01-002 | Backend | Auth models | None | SPEC-E01 | B | ✅ DONE | Billy | billy | — | task/e01-002 | PASS | sha123 | 2026-11-17 |\n"
+            "| TASK-E01-004 | Backend | OTP service | None | SPEC-E01 | B | 🚀 READY_TO_PUBLISH | Billy | billy | — | task/e01-004-existing | PASS | sha456 | 2026-11-17 |\n"
+            "| TASK-E01-006 | Frontend | Login screens | None | SPEC-E01 | B | 📥 BACKLOG | TanPhat | TanPhat | Billy | — | — | — | 2026-11-14 |\n"
+            "| TASK-E01-008 | Backend | Blocked item | None | SPEC-E01 | B | ⛔ BLOCKED | Billy | Billy | — | — | — | — | 2026-11-14 |\n",
+            encoding="utf-8",
+        )
+
+        # Mock CURRENT.md
+        self.current_file = self.agent_work / "CURRENT.md"
+        self.current_file.write_text(
+            "```yaml\n"
+            "task: TASK-E01-004\n"
+            "status: READY_TO_PUBLISH\n"
+            "assignee: billy\n"
+            "branch: task/e01-004-existing\n"
+            "updated_at_utc: 2026-11-17T00:00:00Z\n"
+            "```\n",
+            encoding="utf-8",
+        )
+
+        # Create mock backend repo
+        self.backend = self.ws / "smart5-backend"
+        self.backend.mkdir()
+        git("init", "-b", "main", cwd=self.backend)
+        git("config", "user.name", "Tester", cwd=self.backend)
+        git("config", "user.email", "tester@test.local", cwd=self.backend)
+        (self.backend / "README.md").write_text("# Backend\n")
+        git("add", "README.md", cwd=self.backend)
+        git("commit", "-m", "chore: initial commit", cwd=self.backend)
+
+        # Create existing branch in backend
+        git("branch", "task/e01-004-existing", cwd=self.backend)
+
+        # Create mock frontend repo
+        self.frontend = self.ws / "smart5-frontend"
+        self.frontend.mkdir()
+        git("init", "-b", "main", cwd=self.frontend)
+        git("config", "user.name", "Tester", cwd=self.frontend)
+        git("config", "user.email", "tester@test.local", cwd=self.frontend)
+        (self.frontend / "README.md").write_text("# Frontend\n")
+        git("add", "README.md", cwd=self.frontend)
+        git("commit", "-m", "chore: initial commit", cwd=self.frontend)
+
+    def test_status_normalization_and_formatting(self):
+        """Test bidirectional status normalization and emoji formatting."""
+        # Icon -> Canonical
+        self.assertEqual(normalize_status("✅ DONE"), "DONE")
+        self.assertEqual(normalize_status("🚀 READY_TO_PUBLISH"), "READY_TO_PUBLISH")
+        self.assertEqual(normalize_status("🔄 IN_PROGRESS"), "IN_PROGRESS")
+        self.assertEqual(normalize_status("📥 BACKLOG"), "BACKLOG")
+        self.assertEqual(normalize_status("⛔ BLOCKED"), "BLOCKED")
+        self.assertEqual(normalize_status("🧪 IMPLEMENTED_AWAITING_AUDIT"), "IMPLEMENTED_AWAITING_AUDIT")
+        self.assertEqual(normalize_status("❌ AUDIT_FAIL"), "AUDIT_FAIL")
+        self.assertEqual(normalize_status("⏳ AWAITING_APPROVAL"), "AWAITING_APPROVAL")
+        self.assertEqual(normalize_status("`✅ DONE`"), "DONE")
+
+        # Canonical -> Icon formatted
+        self.assertEqual(format_status("DONE"), "✅ DONE")
+        self.assertEqual(format_status("IN_PROGRESS"), "🔄 IN_PROGRESS")
+        self.assertEqual(format_status("READY_TO_PUBLISH"), "🚀 READY_TO_PUBLISH")
+        self.assertEqual(format_status("BACKLOG"), "📥 BACKLOG")
+
+        # is_done check
+        self.assertTrue(is_done("✅ DONE"))
+        self.assertTrue(is_done("DONE"))
+        self.assertFalse(is_done("🔄 IN_PROGRESS"))
+
+    def test_task_validator_with_icon_statuses(self):
+        """Test task validator correctly recognizes icon-prefixed statuses."""
+        # Already DONE task
+        res_done = validate_task_claim("TASK-E01-002", self.tasks_file, "billy")
+        self.assertFalse(res_done["valid"])
+        self.assertEqual(res_done["verdict"], "ALREADY_DONE")
+
+        # BLOCKED task
+        res_blocked = validate_task_claim("TASK-E01-008", self.tasks_file, "billy")
+        self.assertFalse(res_blocked["valid"])
+        self.assertEqual(res_blocked["verdict"], "BLOCKED")
+
+        # BACKLOG task is eligible
+        res_backlog = validate_task_claim("TASK-E01-006", self.tasks_file, "TanPhat")
+        self.assertTrue(res_backlog["valid"])
+
+    def test_setup_task_branch_from_main(self):
+        """Test setting up a fresh task branch from main when no prior branch exists."""
+        today_str = datetime.now().strftime("%Y%m%d")
+        expected_branch = f"tanphat-{today_str}-task-e01-006"
+
+        res = setup_task_branch(self.ws, "TASK-E01-006", "tanphat")
+        self.assertEqual(res["status"], "SUCCESS")
+        self.assertEqual(res["branch"], expected_branch)
+
+        # Check frontend repo current branch
+        current_branch = git("branch", "--show-current", cwd=self.frontend)
+        self.assertEqual(current_branch, expected_branch)
+
+        # Check TASKS.md updated with branch and IN_PROGRESS
+        tasks_text = self.tasks_file.read_text(encoding="utf-8")
+        self.assertIn(expected_branch, tasks_text)
+        self.assertIn("🔄 IN_PROGRESS", tasks_text)
+
+    def test_setup_task_branch_from_existing_branch(self):
+        """Test setting up task branch when task already has an existing branch."""
+        today_str = datetime.now().strftime("%Y%m%d")
+        expected_branch = f"billy-{today_str}-task-e01-004"
+
+        res = setup_task_branch(self.ws, "TASK-E01-004", "billy")
+        self.assertEqual(res["status"], "SUCCESS")
+        self.assertEqual(res["branch"], expected_branch)
+
+        # Check backend repo current branch
+        current_branch = git("branch", "--show-current", cwd=self.backend)
+        self.assertEqual(current_branch, expected_branch)
+
+    def test_mark_task_done_before_publish(self):
+        """Test mark_task_done transitions task to ✅ DONE in TASKS.md and CURRENT.md."""
+        res = mark_task_done(self.ws, "TASK-E01-004")
+        self.assertEqual(res["status"], "SUCCESS")
+        self.assertEqual(res["new_status"], "✅ DONE")
+
+        # Check TASKS.md
+        tasks_text = self.tasks_file.read_text(encoding="utf-8")
+        for line in tasks_text.splitlines():
+            if "TASK-E01-004" in line:
+                self.assertIn("✅ DONE", line)
+
+        # Check CURRENT.md
+        current_text = self.current_file.read_text(encoding="utf-8")
+        self.assertIn("status: DONE", current_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

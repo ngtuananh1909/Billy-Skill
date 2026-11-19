@@ -9,7 +9,23 @@ Proposes EPIC_READY on PASS / PASS_WITH_WARNINGS (never marks DONE).
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
+
+# Attempt importing status_helper from common
+try:
+    _common_path = Path(__file__).resolve().parents[2] / "common"
+    if str(_common_path) not in sys.path:
+        sys.path.insert(0, str(_common_path))
+    from status_helper import normalize_status
+except ImportError:
+    def normalize_status(raw: str | None) -> str:
+        if not raw:
+            return "BACKLOG"
+        s = raw.replace("`", "").strip()
+        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
+        return cleaned if cleaned else "BACKLOG"
+
 
 
 def derive_epic_verdict(
@@ -34,7 +50,7 @@ def derive_epic_verdict(
 
     # 2. Check task commit ancestry
     for t in ledger.get("tasks", []):
-        if t.get("status") in ("DONE", "READY_TO_PUBLISH"):
+        if normalize_status(t.get("status")) in ("DONE", "READY_TO_PUBLISH"):
             if not t.get("commit_in_target_history", False):
                 findings.append(
                     {
