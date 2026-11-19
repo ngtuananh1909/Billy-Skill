@@ -111,9 +111,13 @@ def sync_repository_main(
             "message": f"Failed to get current branch: {err}",
         }
 
-    # 2. Check worktree cleanliness
+    # 2. Check worktree cleanliness (exempt atomic claims in smart5-docs created during pick-task Step 3)
     code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
-    is_dirty = bool(status_out.strip())
+    dirty_lines = [
+        l for l in status_out.splitlines()
+        if not re.search(r"agent-work/claims/.*\.json$", l.strip())
+    ]
+    is_dirty = bool(dirty_lines)
 
     # 3. Check if remote exists
     code, remotes_out, _ = run_git(repo_dir, "remote")
@@ -299,9 +303,13 @@ def setup_task_branch(
         if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
             continue
 
-        # Check worktree
+        # Check worktree (exempt atomic claims in smart5-docs created during pick-task Step 3)
         code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
-        if status_out.strip():
+        dirty_lines = [
+            l for l in status_out.splitlines()
+            if not re.search(r"agent-work/claims/.*\.json$", l.strip())
+        ]
+        if dirty_lines:
             return {
                 "status": "DIRTY_WORKTREE",
                 "repo": r_name,
