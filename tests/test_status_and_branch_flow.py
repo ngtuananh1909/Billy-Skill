@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO_ROOT / "skills" / "pick-task" / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "skills" / "safe-git-pr" / "scripts"))
 
 from status_helper import format_status, is_done, normalize_status
-from sync_main import setup_task_branch
+from sync_main import resolve_task_metadata, setup_task_branch
 from task_validator import validate_task_claim
 from mark_task_done import mark_task_done
 
@@ -210,6 +210,36 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.assertEqual(target[13], "backend=518c2d9; 336 passed")
         self.assertEqual(target[14], datetime.now().strftime("%Y-%m-%d"))
         self.assertEqual(target[15], "Mô tả")
+
+    def test_setup_task_branch_and_metadata_ignore_depends_on_mentions(self):
+        """resolve_task_metadata and setup_task_branch must match only the Task column."""
+        self.tasks_file.write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM | C | 📥 BACKLOG | Billy | Billy | TanPhat | — | — | — | 2026-11-22 | Mô tả |\n"
+            "| TASK-E03-002 | Backend | Cycle model | SPEC-E03 | SPEC-E03 | B | 📥 BACKLOG | Billy | Billy | — | — | — | — | 2026-11-20 | Mô tả |\n",
+            encoding="utf-8",
+        )
+
+        meta = resolve_task_metadata(self.tasks_file, "TASK-E03-002")
+        self.assertEqual(meta["task_id"], "TASK-E03-002")
+        self.assertEqual(meta["repo_column"], "Backend")
+
+        today_str = datetime.now().strftime("%Y%m%d")
+        expected_branch = f"billy-{today_str}-task-e03-002"
+        res = setup_task_branch(self.ws, "TASK-E03-002", "billy")
+        self.assertEqual(res["status"], "SUCCESS")
+        self.assertEqual(res["branch"], expected_branch)
+
+        target = self._row("TASK-E03-002")
+        self.assertEqual(target[7], "🔄 IN_PROGRESS")
+        self.assertEqual(target[9], "billy")
+        self.assertEqual(target[11], expected_branch)
+
+        dependent = self._row("TASK-E03-007")
+        self.assertEqual(dependent[7], "📥 BACKLOG")
+        self.assertEqual(dependent[9], "Billy")
+        self.assertEqual(dependent[11], "—")
 
 
 if __name__ == "__main__":

@@ -238,19 +238,21 @@ def resolve_task_metadata(tasks_file: Path, task_id: str) -> dict:
     content = tasks_file.read_text(encoding="utf-8")
     for line in content.splitlines():
         stripped = line.strip()
-        if stripped.startswith("|") and f"| {task_id} |" in stripped:
-            parts = [p.strip() for p in stripped.split("|")]
-            # parts: ['', task_id, repo, desc, depends, spec, gate, status, lead, assignee, support, branch, ...]
-            if len(parts) >= 12:
-                return {
-                    "task_id": parts[1],
-                    "repo_column": parts[2],
-                    "description": parts[3],
-                    "status": normalize_status(parts[7]),
-                    "lead": parts[8],
-                    "assignee": parts[9],
-                    "existing_branch": parts[11],
-                }
+        if stripped.startswith("|"):
+            raw_parts = line.split("|")
+            if len(raw_parts) > 1 and raw_parts[1].strip() == task_id:
+                parts = [p.strip() for p in stripped.split("|")]
+                # parts: ['', task_id, repo, desc, depends, spec, gate, status, lead, assignee, support, branch, ...]
+                if len(parts) >= 12:
+                    return {
+                        "task_id": parts[1],
+                        "repo_column": parts[2],
+                        "description": parts[3],
+                        "status": normalize_status(parts[7]),
+                        "lead": parts[8],
+                        "assignee": parts[9],
+                        "existing_branch": parts[11],
+                    }
     return {}
 
 
@@ -352,8 +354,8 @@ def setup_task_branch(
         tasks_content = tasks_file.read_text(encoding="utf-8")
         updated_lines = []
         for line in tasks_content.splitlines():
-            if line.strip().startswith("|") and f"| {task_id} |" in line:
-                parts = line.split("|")
+            parts = line.split("|")
+            if line.strip().startswith("|") and len(parts) > 1 and parts[1].strip() == task_id:
                 if len(parts) >= 12:
                     # Update status to IN_PROGRESS
                     parts[7] = f" {format_status('IN_PROGRESS')} "
