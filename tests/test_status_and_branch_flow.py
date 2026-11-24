@@ -174,6 +174,43 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         current_text = self.current_file.read_text(encoding="utf-8")
         self.assertIn("status: DONE", current_text)
 
+    def _write_dependency_ledger(self) -> None:
+        """Ledger where a later task lists the target task in its Depends-on cell."""
+        self.tasks_file.write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E03-002 | Backend | Cycle model | SPEC-E03 | SPEC-E03 | B | 🚀 READY_TO_PUBLISH | Billy | billy | — | b-e03-002 | PASS | backend=518c2d9; 336 passed | 2026-11-20 | Mô tả |\n"
+            "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM | C | 📥 BACKLOG | Billy | Billy | TanPhat | — | — | — | 2026-11-22 | Mô tả |\n",
+            encoding="utf-8",
+        )
+
+    def _row(self, task_id: str) -> list[str]:
+        for line in self.tasks_file.read_text(encoding="utf-8").splitlines():
+            cells = [cell.strip() for cell in line.split("|")]
+            if len(cells) > 1 and cells[1] == task_id:
+                return cells
+        self.fail(f"{task_id} row not found")
+
+    def test_mark_task_done_ignores_rows_that_only_depend_on_target(self):
+        """A task referencing the target in Depends-on must keep its own status."""
+        self._write_dependency_ledger()
+        res = mark_task_done(self.ws, "TASK-E03-002")
+        self.assertEqual(res["status"], "SUCCESS")
+        self.assertEqual(self._row("TASK-E03-002")[7], "✅ DONE")
+        dependent = self._row("TASK-E03-007")
+        self.assertEqual(dependent[7], "📥 BACKLOG")
+        self.assertEqual(dependent[13], "—")
+        self.assertEqual(dependent[14], "2026-11-22")
+
+    def test_mark_task_done_updates_date_and_preserves_test_evidence(self):
+        """The Updated cell receives the date; Test evidence keeps recorded results."""
+        self._write_dependency_ledger()
+        mark_task_done(self.ws, "TASK-E03-002")
+        target = self._row("TASK-E03-002")
+        self.assertEqual(target[13], "backend=518c2d9; 336 passed")
+        self.assertEqual(target[14], datetime.now().strftime("%Y-%m-%d"))
+        self.assertEqual(target[15], "Mô tả")
+
 
 if __name__ == "__main__":
     unittest.main()

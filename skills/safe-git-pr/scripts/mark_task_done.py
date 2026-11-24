@@ -79,14 +79,15 @@ def mark_task_done(workspace_root: Path, task_id: str) -> dict:
     task_found = False
 
     for line in tasks_content.splitlines():
-        if line.strip().startswith("|") and f"| {task_id} |" in line:
-            parts = line.split("|")
-            if len(parts) >= 14:
-                task_found = True
-                parts[7] = f" {format_status('DONE')} "
-                parts[13] = f" {today_str} "
-                updated_lines.append("|".join(parts))
-                continue
+        parts = line.split("|")
+        # Match on the Task cell only: other cells (e.g. "Depends on") may cite the same ID.
+        # A 14-column row splits into 16 parts: Status is parts[7], Updated is parts[14].
+        if line.strip().startswith("|") and len(parts) >= 16 and parts[1].strip() == task_id:
+            task_found = True
+            parts[7] = f" {format_status('DONE')} "
+            parts[14] = f" {today_str} "
+            updated_lines.append("|".join(parts))
+            continue
         updated_lines.append(line)
 
     if not task_found:
