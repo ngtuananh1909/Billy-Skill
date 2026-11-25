@@ -433,9 +433,10 @@ def write_attempt(task_dir: Path, build_markdown, build_json) -> tuple[int, Path
             for path in created:
                 path.unlink(missing_ok=True)
             continue
-        except OSError:
-            # A write or the flush on close failed (disk full, size limit). Leave no half-written attempt behind.
-            for path in (md_path, json_path):
+        except BaseException:
+            # A write failed (disk full, size limit, text that cannot be encoded) or the run was interrupted.
+            # A sidecar without its report would read as an approved review, so remove what this call created.
+            for path in created:
                 path.unlink(missing_ok=True)
             raise
 

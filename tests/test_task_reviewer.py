@@ -682,13 +682,23 @@ class TestPartialWriteRound4(unittest.TestCase):
         real_open = builtins.open
         calls = {"count": 0}
 
+        class FailsOnWrite:
+            def __init__(self, handle):
+                self.handle = handle
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.handle.close()
+
+            def write(self, content):
+                calls["count"] += 1
+                raise OSError("disk full")
+
         def failing_open(path, mode="r", *args, **kwargs):
             handle = real_open(path, mode, *args, **kwargs)
-            if str(path).endswith(".md") and "x" in mode:
-                calls["count"] += 1
-                handle.close()
-                raise OSError("disk full")
-            return handle
+            return FailsOnWrite(handle) if str(path).endswith(".md") and "x" in mode else handle
 
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "TASK"
@@ -697,6 +707,33 @@ class TestPartialWriteRound4(unittest.TestCase):
                     tr.write_attempt(directory, lambda n: "report", lambda n: "{}")
             self.assertEqual(list(directory.glob("review-attempt-*")), [])
         self.assertEqual(calls["count"], 1)
+
+
+class TestAnyFailureRound6(unittest.TestCase):
+    def test_text_that_cannot_be_encoded_leaves_no_sidecar_without_its_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "TASK"
+            with self.assertRaises(UnicodeEncodeError):
+                tr.write_attempt(directory, lambda n: "report \udc80", lambda n: '{"verdict": "APPROVED_TO_COMMIT"}')
+            self.assertEqual(list(directory.glob("review-attempt-*")), [])
+
+    def test_an_interrupt_between_the_two_files_removes_the_first(self):
+        import builtins
+        import unittest.mock
+
+        real_open = builtins.open
+
+        def interrupted(path, mode="r", *args, **kwargs):
+            if str(path).endswith(".md") and "x" in mode:
+                raise KeyboardInterrupt
+            return real_open(path, mode, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "TASK"
+            with unittest.mock.patch.object(tr, "open", interrupted, create=True):
+                with self.assertRaises(KeyboardInterrupt):
+                    tr.write_attempt(directory, lambda n: "report", lambda n: "{}")
+            self.assertEqual(list(directory.glob("review-attempt-*")), [])
 
 
 class TestFlushFailureRound5(unittest.TestCase):
