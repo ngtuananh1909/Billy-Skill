@@ -11,6 +11,10 @@ import json
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workspace_state import is_preexisting  # noqa: E402
+
 
 CRAFTSMANSHIP_DIMENSIONS = [
     ("A. Naming & Semantic Clarity", "naming"),
@@ -44,11 +48,11 @@ def render_report(
     shas_str = ", ".join(target_shas) if target_shas else manifest.get("target_sha", "HEAD")
 
     # Severity counts
-    p0_count = sum(1 for f in findings if f.get("severity", "").upper() == "P0" and not f.get("is_preexisting"))
-    p1_count = sum(1 for f in findings if f.get("severity", "").upper() == "P1" and not f.get("is_preexisting"))
-    p2_count = sum(1 for f in findings if f.get("severity", "").upper() == "P2" and not f.get("is_preexisting"))
-    p3_count = sum(1 for f in findings if f.get("severity", "").upper() == "P3" and not f.get("is_preexisting"))
-    pre_count = sum(1 for f in findings if f.get("is_preexisting"))
+    def task_count(severity: str) -> int:
+        return sum(1 for f in findings if f.get("severity", "").upper() == severity and not is_preexisting(f))
+
+    p0_count, p1_count, p2_count, p3_count = (task_count(s) for s in ("P0", "P1", "P2", "P3"))
+    pre_count = sum(1 for f in findings if is_preexisting(f))
 
     if not summary:
         if verdict in ["PASS", "PASS_WITH_WARNINGS"]:
@@ -153,7 +157,7 @@ def render_report(
         "",
     ])
 
-    task_findings = [f for f in findings if not f.get("is_preexisting") and f.get("scope_classification") != "PRE_EXISTING_OUT_OF_SCOPE"]
+    task_findings = [f for f in findings if not is_preexisting(f)]
     if not task_findings:
         lines.append("No task-related findings detected. Quality gates and security invariants satisfied.")
     else:
@@ -195,7 +199,7 @@ def render_report(
         "",
     ])
 
-    pre_findings = [f for f in findings if f.get("is_preexisting") or f.get("scope_classification") == "PRE_EXISTING_OUT_OF_SCOPE"]
+    pre_findings = [f for f in findings if is_preexisting(f)]
     if not pre_findings:
         lines.append("No pre-existing or out-of-scope issues logged.")
     else:

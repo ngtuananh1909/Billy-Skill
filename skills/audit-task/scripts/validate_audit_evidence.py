@@ -49,6 +49,12 @@ PLACEHOLDER_PATTERNS = [
 ]
 
 
+def _has_override(reason: str) -> bool:
+    """An explicit, non-empty human justification: 'OVERRIDE: <why this domain does not apply>'."""
+    match = re.match(r"^\s*OVERRIDE\s*:\s*(.+\S)", reason, re.IGNORECASE)
+    return bool(match)
+
+
 def check_for_placeholders(text: str) -> list[str]:
     violations = []
     for pat in PLACEHOLDER_PATTERNS:
@@ -125,6 +131,13 @@ def validate_evidence(
             dom = item.get("domain", "")
             coverage_map[dom] = item
 
+    # Domains the diff touches (frozen into the manifest by resolve_task_scope.py). Older manifests have none.
+    applicable_domains = {
+        item["domain"]
+        for item in manifest_data.get("domain_applicability", [])
+        if isinstance(item, dict) and item.get("applies")
+    }
+
     # Check 22 domains
     for domain in ALL_22_DOMAINS:
         # Match leniently on domain name
@@ -163,11 +176,30 @@ def validate_evidence(
             ph = check_for_placeholders(reason)
             if ph:
                 errors.append(f"PLACEHOLDER_REJECTED: Domain '{domain}' contains placeholder '{ph}' in N/A reason")
+            if domain in applicable_domains and not _has_override(reason):
+                errors.append(
+                    f"UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN: Domain '{domain}' is touched by the diff "
+                    "(see manifest domain_applicability) but is marked N/A without an 'OVERRIDE: <reason>' justification"
+                )
 
     # 3. Validate command evidence
+    target_shas = [
+        str(info.get("target_sha", "")).lower()
+        for info in repos_manifest.values()
+        if isinstance(info, dict) and info.get("target_sha")
+    ]
     for cmd in command_records:
         if "exit_code" not in cmd or cmd["exit_code"] is None:
             errors.append(f"COMMAND_MISSING_EXIT_CODE: Command {cmd.get('command_id')} has no exit_code")
+        command_id = cmd.get("command_id", "?")
+        if not str(cmd.get("command", "")).strip():
+            errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has an empty command")
+        recorded_sha = str(cmd.get("commit_sha", "")).strip().lower()
+        if recorded_sha:
+            if recorded_sha == "unknown_sha" or not re.fullmatch(r"[0-9a-f]{7,40}", recorded_sha):
+                errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has commit_sha '{cmd.get('commit_sha')}', which is not a commit SHA")
+            elif target_shas and not any(sha.startswith(recorded_sha) or recorded_sha.startswith(sha) for sha in target_shas):
+                errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} ran at {recorded_sha[:12]}, which is not a target SHA of this audit")
         cmd_repo = cmd.get("repository", "")
         if cmd_repo and cmd_repo not in repos_manifest:
             errors.append(f"SCOPE_CREEP_DETECTED: Command executed in repo '{cmd_repo}' which is not in manifest")

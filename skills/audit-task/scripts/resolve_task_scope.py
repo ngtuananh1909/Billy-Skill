@@ -14,10 +14,19 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from classify_change import (  # noqa: E402
+    audit_depth_for,
+    classify,
+    collect_changes,
+    dependency_cone,
+    domain_applicability,
+    effective_classification,
+)
 from workspace_state import (  # noqa: E402
     REPO_DOCS,
     find_task_row,
     normalize_status,
+    read_plan_header,
     repos_for,
     sha256_file,
     spec_ids,
@@ -153,6 +162,15 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
 
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    # Classification and domain applicability come from the real task diff, never from the plan alone.
+    # Task bookkeeping under smart5-docs/agent-work (plans, audits, reviews, ledgers) is not the change.
+    header = read_plan_header(plan_path.read_text(encoding="utf-8") if plan_path.is_file() else "")
+    diff_changes, diff_lines, diff_warnings = collect_changes(workspace_root, list(repos_manifest))
+    diff_changes = [c for c in diff_changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
+    diff_lines = {k: v for k, v in diff_lines.items() if not (k[0] == REPO_DOCS and k[1].startswith("agent-work/"))}
+    computed = classify(diff_changes, diff_lines)
+    effective = effective_classification(header.classification, computed.classification)
+
     manifest = {
         "$schema": "https://smart5.ethostech.edu.vn/schemas/audit-manifest.schema.json",
         "schema_version": 2,
@@ -164,19 +182,38 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
         "audit_started_at": now_utc,
         "is_eligible": len(ineligibility_reasons) == 0,
         "ineligibility_reasons": ineligibility_reasons,
+        "classification_declared": header.classification,
+        "classification_computed": computed.classification,
+        "classification": effective,
+        "audit_depth": audit_depth_for(effective),
+        "requires_pg_evidence": computed.requires_pg_evidence,
+        "risk_signals": computed.risk_signals,
+        "classification_warnings": diff_warnings,
+        "domain_applicability": domain_applicability(diff_changes, diff_lines),
         "repositories": repos_manifest,
         "changed_files": all_changed_files,
-        "dependency_cone": {
-            "callers": [],
-            "consumers": [],
-            "schemas": [],
-            "migrations": [],
-            "tests": [],
-            "contracts": [],
-        },
+        "dependency_cone": dependency_cone(workspace_root, diff_changes),
     }
 
     return manifest
+
+
+def seed_evidence_records(manifest: dict) -> list[dict]:
+    """One auto-generated N/A coverage record for every domain the diff does not touch."""
+    return [
+        {
+            "type": "domain_coverage",
+            "domain": item["domain"],
+            "status": "N/A",
+            "applicability_reason": item["reason"],
+            "auto_generated": True,
+            "rule_id": item["rule_id"],
+            "evidence_refs": [],
+            "finding_refs": [],
+        }
+        for item in manifest.get("domain_applicability", [])
+        if not item["applies"]
+    ]
 
 
 def main():
@@ -184,6 +221,10 @@ def main():
     parser.add_argument("--task-id", required=True, help="Task ID (e.g. TASK-E01-002)")
     parser.add_argument("--workspace", type=Path, default=Path("."), help="Workspace root directory")
     parser.add_argument("--output", type=Path, default=None, help="Output manifest.json path")
+    parser.add_argument(
+        "--seed-evidence", type=Path, default=None,
+        help="Write auto-generated N/A coverage records (one per untouched domain) to this evidence.jsonl path",
+    )
     args = parser.parse_args()
 
     workspace_root = args.workspace.resolve()
@@ -193,6 +234,12 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         print(f"Manifest written to {args.output}")
+
+    if args.seed_evidence:
+        args.seed_evidence.parent.mkdir(parents=True, exist_ok=True)
+        records = seed_evidence_records(manifest)
+        args.seed_evidence.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+        print(f"Seeded {len(records)} auto N/A record(s) to {args.seed_evidence}", file=sys.stderr)
 
     print(json.dumps(manifest, indent=2))
     return 0 if manifest["is_eligible"] else 1

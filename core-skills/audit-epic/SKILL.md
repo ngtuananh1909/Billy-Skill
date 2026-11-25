@@ -102,6 +102,9 @@ flowchart TD
 
 ---
 
+## Reading each task's audit
+`verify_task_ledger.py` reads the latest attempt of every task. It prefers the `verdict.json` that `audit-task` wrote. For older attempts without it, it applies the same rule as the task audit: only task-related P0-P2 findings block, and `PRE_EXISTING_OUT_OF_SCOPE` findings are carried as backlog. A task is therefore never `AUDIT_FAIL` at Gate D for debt its own audit already passed.
+
 ## Gate D Verdict Matrix
 
 | Verdict | Conditions | Next Proposed Status |

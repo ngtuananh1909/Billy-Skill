@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -29,6 +30,7 @@ from workspace_state import Change, committed_changes, merge_base, worktree_chan
 RULES_PATH = Path(__file__).resolve().parent / "risk_rules.json"
 CLASS_ORDER = ["LIGHT", "MEDIUM", "HEAVY", "CRITICAL"]
 MAX_UNTRACKED_LINES = 5000
+_TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.(test|spec)\.[A-Za-z0-9]+$")
 
 
 def load_rules(path: Path | None = None) -> dict:
@@ -268,6 +270,141 @@ def domain_applicability(
         else:
             result.append({"domain": entry["domain"], "id": entry["id"], "applies": False, "rule_id": entry["id"], "reason": f"AUTO: {entry['na_reason']} [{entry['id']}]"})
     return result
+
+
+# Dependency cone ---------------------------------------------------------------------------
+
+_PY_IMPORT_RE = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\s+([\w, *()]+)|import\s+([\w., ]+))", re.MULTILINE)
+_TS_IMPORT_RE = re.compile(r"""(?:from|import)\s+['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)""")
+_SOURCE_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs")
+_CONTRACT_PATTERNS = {
+    "smart5-backend": ["app/api/**", "app/modules/*/schemas.py"],
+    "smart5-frontend": ["src/**/api*.ts", "src/**/*-api.ts", "src/types/**", "src/lib/api-client.ts"],
+    "Smart5-Skill": ["core-skills/audit-task/scripts/**", "core-skills/audit-epic/scripts/**"],
+}
+_SKIP_DIRECTORIES = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".mypy_cache", ".ruff_cache"}
+
+
+def _module_name(path: str) -> str:
+    """Dotted Python module of a path: app/modules/users/service.py -> app.modules.users.service."""
+    parts = path[: -len(".py")].split("/")
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _python_imports(source: str, importer: str) -> set[str]:
+    """Absolute dotted names a Python file imports, with relative imports resolved against its package."""
+    found: set[str] = set()
+    package = importer.split("/")[:-1]
+    for match in _PY_IMPORT_RE.finditer(source):
+        if match.group(3):
+            for name in match.group(3).split(","):
+                found.add(name.strip().split(" as ")[0].strip())
+            continue
+        base, names = match.group(1), match.group(2)
+        if base.startswith("."):
+            depth = len(base) - len(base.lstrip("."))
+            anchor = package[: len(package) - (depth - 1)] if depth - 1 <= len(package) else []
+            tail = base.lstrip(".")
+            base = ".".join(anchor + ([tail] if tail else []))
+        found.add(base)
+        for name in re.split(r"[,\s()]+", names):
+            if name and name != "*":
+                found.add(f"{base}.{name}" if base else name)
+    return found
+
+
+def _ts_targets(source: str, importer: str) -> set[str]:
+    """Repo-relative stems (no extension) of the relative modules a TypeScript or JavaScript file imports."""
+    targets: set[str] = set()
+    folder = importer.split("/")[:-1]
+    for match in _TS_IMPORT_RE.finditer(source):
+        spec = match.group(1) or match.group(2) or ""
+        if not spec.startswith("."):
+            continue
+        stack = list(folder)
+        for part in spec.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if stack:
+                    stack.pop()
+            else:
+                stack.append(part)
+        targets.add("/".join(stack))
+    return targets
+
+
+def _strip_extension(path: str) -> str:
+    for extension in _SOURCE_EXTENSIONS:
+        if path.endswith(extension):
+            return path[: -len(extension)]
+    return path
+
+
+def dependency_cone(workspace: Path, changes: list[Change], rules: dict | None = None) -> dict:
+    """Files around the change: importers (consumers), tests, schemas, migrations and API contracts.
+
+    One level of reverse imports, found by scanning each affected repository. `callers` is kept for the
+    manifest contract and stays empty: resolving call sites needs a type-aware tool this script avoids.
+    """
+    rules = rules or load_rules()
+    cone: dict[str, list[str]] = {key: [] for key in ("callers", "consumers", "schemas", "migrations", "tests", "contracts")}
+    seen: dict[str, set[str]] = {key: set() for key in cone}
+
+    def add(key: str, repo: str, path: str) -> None:
+        label = f"{repo}:{path}"
+        if label not in seen[key]:
+            seen[key].add(label)
+            cone[key].append(label)
+
+    targets: dict[str, dict[str, set[str]]] = {}
+    for change in changes:
+        for candidate in [change.path] + ([change.old_path] if change.old_path else []):
+            if _TEST_FILE.search(candidate) and change.path == candidate:
+                add("tests", change.repo, candidate)
+            if candidate.endswith("/schemas.py"):
+                add("schemas", change.repo, candidate)
+            if candidate.startswith("alembic/versions/") and change.path == candidate:
+                add("migrations", change.repo, candidate)
+            if _matches_any(_CONTRACT_PATTERNS.get(change.repo, []), candidate) and change.path == candidate:
+                add("contracts", change.repo, candidate)
+            bucket = targets.setdefault(change.repo, {"py": set(), "ts": set(), "paths": set()})
+            bucket["paths"].add(candidate)
+            if candidate.endswith(".py"):
+                bucket["py"].add(_module_name(candidate))
+            elif candidate.endswith(_SOURCE_EXTENSIONS):
+                bucket["ts"].add(_strip_extension(candidate))
+
+    for repo, wanted in targets.items():
+        root = workspace / repo
+        if not root.is_dir():
+            continue
+        for current, directories, files in os.walk(root):
+            directories[:] = sorted(d for d in directories if d not in _SKIP_DIRECTORIES)
+            for name in sorted(files):
+                if not name.endswith(_SOURCE_EXTENSIONS):
+                    continue
+                full = Path(current) / name
+                rel = full.relative_to(root).as_posix()
+                if rel in wanted["paths"]:
+                    continue
+                try:
+                    source = full.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                hit = False
+                if name.endswith(".py") and wanted["py"]:
+                    imported = _python_imports(source, rel)
+                    hit = any(module in imported for module in wanted["py"])
+                elif not name.endswith(".py") and wanted["ts"]:
+                    hit = bool(_ts_targets(source, rel) & wanted["ts"])
+                if hit:
+                    add("tests" if _TEST_FILE.search(rel) else "consumers", repo, rel)
+    for key in cone:
+        cone[key].sort()
+    return cone
 
 
 # Changed lines ------------------------------------------------------------------------

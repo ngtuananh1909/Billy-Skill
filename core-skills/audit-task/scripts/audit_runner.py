@@ -169,6 +169,14 @@ def main():
         is_stale=args.stale,
     )
 
+    # 5b. Rules that make the evidence unusable abort the run before any attempt directory exists.
+    aborting = [e for e in validation_errors if e.startswith(("INVALID_COMMAND_RECORD", "UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN"))]
+    if aborting:
+        for error in aborting:
+            print(f"ABORTED: {error}", file=sys.stderr)
+        print("No attempt directory was created. Fix the evidence and run again.", file=sys.stderr)
+        return 2
+
     # 6. Resolve attempt directory and write artifacts
     attempt_num, attempt_dir = get_next_attempt_target(args.audits_dir, args.task_id)
 
@@ -200,6 +208,20 @@ def main():
     )
     report_path = attempt_dir / "report.md"
     report_path.write_text(report_content, encoding="utf-8")
+
+    verdict_record = {
+        "schema_version": 1,
+        "task_id": args.task_id,
+        "attempt": attempt_num,
+        "verdict": verdict,
+        "resulting_status": next_status,
+        "classification": manifest_data.get("classification", ""),
+        "audit_depth": manifest_data.get("audit_depth", ""),
+        "preflight": preflight_state,
+        "statistics": stats,
+        "validator_errors": validation_errors,
+    }
+    (attempt_dir / "verdict.json").write_text(json.dumps(verdict_record, indent=2, ensure_ascii=False), encoding="utf-8")
 
     result = {
         "task_id": args.task_id,

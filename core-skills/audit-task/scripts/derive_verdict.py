@@ -15,6 +15,10 @@ import json
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workspace_state import is_preexisting  # noqa: E402
+
 
 def derive_verdict(
     manifest_data: dict,
@@ -79,9 +83,8 @@ def derive_verdict(
 
     for f in findings_data:
         sev = f.get("severity", "").upper()
-        is_pre = f.get("is_preexisting", False) or f.get("scope_classification") == "PRE_EXISTING_OUT_OF_SCOPE"
 
-        if is_pre:
+        if is_preexisting(f):
             stats["preexisting"] += 1
             continue
 

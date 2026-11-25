@@ -85,6 +85,51 @@ def parse_tasks_ledger_map(tasks_file: Path) -> dict[str, dict]:
     return task_map
 
 
+RECORDED_VERDICTS = {"PASS", "PASS_WITH_WARNINGS", "AUDIT_FAIL", "BLOCKED", "INVALID_STATE", "STALE"}
+
+
+def is_preexisting_finding(finding: dict) -> bool:
+    """Same predicate as audit-task's workspace_state.is_preexisting (a test keeps them identical).
+
+    A pre-existing finding is logged for the backlog and never fails a task or an epic. A finding that
+    breaks a required dependency always counts, even when the underlying debt predates the task.
+    """
+    if finding.get("scope_classification") == "REQUIRED_DEPENDENCY":
+        return False
+    return bool(finding.get("is_preexisting")) or finding.get("scope_classification") == "PRE_EXISTING_OUT_OF_SCOPE"
+
+
+def read_recorded_verdict(attempt_dir: Path) -> str:
+    """The verdict audit-task wrote to verdict.json, or '' when the file is absent or not usable."""
+    path = attempt_dir / "verdict.json"
+    if not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    verdict = data.get("verdict") if isinstance(data, dict) else None
+    return verdict if verdict in RECORDED_VERDICTS else ""
+
+
+def derive_verdict_from_findings(findings_path: Path) -> str:
+    """Fallback for attempts without verdict.json: blocking findings are task-related P0-P2 findings."""
+    if not findings_path.is_file():
+        return "PASS"
+    try:
+        findings = json.loads(findings_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "PASS"
+    if isinstance(findings, dict):
+        findings = findings.get("findings", [])
+    findings = [f for f in findings if isinstance(f, dict)]
+    if any(f.get("severity") in ("P0", "P1", "P2") and not is_preexisting_finding(f) for f in findings):
+        return "AUDIT_FAIL"
+    if findings:
+        return "PASS_WITH_WARNINGS"
+    return "PASS"
+
+
 def inspect_task_audit(
     audits_dir: Path,
     task_id: str,
@@ -146,18 +191,9 @@ def inspect_task_audit(
                                 commit_sha = repo["commit_sha"]
                                 break
 
-                    # Verdict from report.md or findings
-                    verdict = "PASS"
-                    if findings_p.is_file():
-                        try:
-                            findings = json.loads(findings_p.read_text(encoding="utf-8"))
-                            has_blocking = any(f.get("severity") in ("P0", "P1", "P2") for f in findings)
-                            if has_blocking:
-                                verdict = "AUDIT_FAIL"
-                            elif findings:
-                                verdict = "PASS_WITH_WARNINGS"
-                        except json.JSONDecodeError:
-                            pass
+                    # The verdict the task audit recorded (verdict.json); older attempts have none, so the
+                    # findings are judged with the same pre-existing rule the audit-task verdict engine uses.
+                    verdict = read_recorded_verdict(latest_attempt_dir) or derive_verdict_from_findings(findings_p)
 
                     return {
                         "audit_status": "VALID_V2",

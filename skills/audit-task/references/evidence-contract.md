@@ -8,7 +8,8 @@ smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
 ├── manifest.json       # Frozen audit scope manifest (Phase 1)
 ├── evidence.jsonl      # Command execution and verification records (Phase 2-6)
 ├── findings.json       # Confirmed task findings and backlog items (Phase 2-6)
-└── report.md           # Validated human-readable markdown report (Phase 7)
+├── report.md           # Validated human-readable markdown report (Phase 7)
+└── verdict.json        # Machine-readable verdict read by audit-epic
 ```
 
 ---
@@ -45,12 +46,22 @@ Frozen during Phase 1. Any alteration to source code or git commit SHAs after ma
       "change_type": "M"
     }
   ],
+  "classification_declared": "HEAVY",
+  "classification_computed": "CRITICAL",
+  "classification": "CRITICAL",
+  "audit_depth": "HIGH",
+  "requires_pg_evidence": true,
+  "risk_signals": [{"id": "CRIT-MIGRATION", "repo": "smart5-backend", "path": "alembic/versions/0002_auth_and_session.py", "reason": "..."}],
+  "domain_applicability": [
+    {"domain": "Database & Migrations", "applies": true, "reason": "smart5-backend:alembic/versions/0002_auth_and_session.py matches [DOM-DB]", "rule_id": "DOM-DB"},
+    {"domain": "Frontend UI States", "applies": false, "reason": "AUTO: no frontend component changed [DOM-UI]", "rule_id": "DOM-UI"}
+  ],
   "dependency_cone": {
     "callers": [],
-    "consumers": [],
-    "schemas": ["app/modules/auth/schemas.py"],
-    "migrations": ["alembic/versions/0002_auth_and_session.py"],
-    "tests": ["tests/auth/test_models.py"],
+    "consumers": ["smart5-backend:app/modules/auth/service.py"],
+    "schemas": ["smart5-backend:app/modules/auth/schemas.py"],
+    "migrations": ["smart5-backend:alembic/versions/0002_auth_and_session.py"],
+    "tests": ["smart5-backend:tests/auth/test_models.py"],
     "contracts": []
   }
 }
@@ -81,6 +92,8 @@ Each line in `evidence.jsonl` records one automated verification command execute
   "redacted_tokens_count": 0
 }
 ```
+
+`commit_sha` must be a real commit SHA that is a prefix of a manifest `target_sha`, and `command` must not be empty; otherwise the validator reports `INVALID_COMMAND_RECORD` and `audit_runner.py` exits 2 without writing an attempt.
 
 ### Coverage Record in `evidence.jsonl`
 ```json
@@ -129,6 +142,18 @@ Contains confirmed task-related findings and pre-existing out-of-scope backlog i
 
 ---
 
+### Verdict Record (`verdict.json`)
+```json
+{
+  "schema_version": 1, "task_id": "TASK-E01-002", "attempt": 2,
+  "verdict": "PASS_WITH_WARNINGS", "resulting_status": "READY_TO_PUBLISH",
+  "classification": "CRITICAL", "audit_depth": "HIGH", "preflight": "PASS",
+  "statistics": {"p0": 0, "p1": 0, "p2": 0, "p3": 2, "preexisting": 1, "commands_failed": 0},
+  "validator_errors": []
+}
+```
+Pre-existing findings carry `"is_preexisting": true`, `"scope_classification": "PRE_EXISTING_OUT_OF_SCOPE"` and a `follow_up_task` (`TASK-...` or `NEEDS_BACKLOG`).
+
 ## 4. Fail-Closed Validation Rules
 
 The evidence validator (`validate_audit_evidence.py`) strictly enforces:
@@ -137,3 +162,5 @@ The evidence validator (`validate_audit_evidence.py`) strictly enforces:
 3. **No Unjustified N/A**: A domain with `status: N/A` MUST provide an explicit, non-empty `applicability_reason`.
 4. **Zero Placeholders**: Any occurrence of `"Inspected via local commit diff"`, `"No blockers detected"`, or unexpanded bracket tokens `[path:lines]` causes validation failure.
 5. **Exit Code Veracity**: Commands with nonzero exit code cannot be mapped to `status: PASS`.
+6. **Applicable domains need a real answer**: a domain the manifest marks `applies: true` cannot be `N/A` unless its reason starts with `OVERRIDE:` followed by a justification (`UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN`).
+7. **Command records are real**: an empty command, or a `commit_sha` that is `UNKNOWN_SHA` or matches no target SHA, is `INVALID_COMMAND_RECORD`.

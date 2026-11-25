@@ -74,6 +74,18 @@ python3 <skill-root>/scripts/resolve_task_scope.py \
 - Maps the dependency cone (callers, consumers, DTOs, schemas, migrations, tests).
 - Detects unmanifested repositories (scope creep).
 
+The manifest also records what the diff touches, so nothing is judged from the plan alone:
+- `classification_declared` (plan header), `classification_computed` (from the real diff) and `classification` (the higher), plus `audit_depth` (`LOW`, `MEDIUM`, `HIGH`), `requires_pg_evidence` and `risk_signals`.
+- `domain_applicability`: for each of the 22 domains, whether the diff touches it and why (or an `AUTO: <reason> [<rule id>]` justification).
+- `dependency_cone`: importers (`consumers`), `tests`, `schemas`, `migrations` and `contracts` of the changed files.
+
+Seed the evidence file with the domains the diff does not touch, then add one record per applicable domain:
+```bash
+python3 <skill-root>/scripts/resolve_task_scope.py --task-id <TASK-ID> --workspace <workspace-root> \
+  --output manifest.json --seed-evidence evidence.jsonl
+```
+Seeded records are `N/A` with `auto_generated: true`. Marking an applicable domain `N/A` needs an explicit `OVERRIDE: <reason>`, otherwise the validator rejects the evidence.
+
 ### Phase 2: Traceability & Requirements Audit
 Trace every Acceptance Criterion (AC) from the approved SPEC and plan:
 ```text
@@ -108,6 +120,16 @@ Audit the task diff and dependency cone against the comprehensive 22 domains in 
 22. Backup & Recovery
 
 *Fail-Closed Rule: Zero default passes. `COVERED` requires explicit code location or command ID. `N/A` requires written justification. `UNKNOWN` causes `BLOCKED`.*
+
+**Audit depth** (from the manifest `audit_depth`; the preflight never lowers it):
+
+| Depth | Classes | What to do |
+|---|---|---|
+| `LOW` | `LIGHT` | Applicable domains on the diff, acceptance-criteria trace, quality gates, KB drift. |
+| `MEDIUM` | `MEDIUM` | `LOW` plus the craftsmanship ledger A-H, edge cases of the changed behaviour, test-oracle quality. |
+| `HIGH` | `HEAVY`, `CRITICAL` | `MEDIUM` plus a threat model of the entry points, architecture and regression review of the dependency cone, and an adversarial re-check of every `P0`-`P2` finding before it is recorded. |
+
+A lower depth shortens the work on applicable domains; it never makes a domain optional. Every domain still needs a record, and `N/A` on an applicable domain needs `OVERRIDE:`.
 
 ### Phase 4: Developer Craftsmanship Gate
 A dedicated, required ledger for code tasks evaluating 8 craftsmanship dimensions (see `references/developer-craftsmanship.md`):
@@ -189,14 +211,16 @@ python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-ba
 - **P2 (Medium)**: Missing rate limiting, N+1 queries, unapproved dependencies, missing UI loading/empty states.
 - **P3 (Low / Suggestion)**: Code style suggestions, cosmetic UI improvements, minor documentation typos.
 
-*Rule: Any open P0, P1, or P2 finding automatically triggers `AUDIT_FAIL`.*
+*Rule: Any open **task-related** P0, P1, or P2 finding triggers `AUDIT_FAIL`.*
+
+A finding that existed before the task and is not exposed by it is `PRE_EXISTING_OUT_OF_SCOPE` (`is_preexisting: true`). It is logged for the backlog and does **not** fail the audit. Each one names a `follow_up_task` (an existing `TASK-...` row) or `NEEDS_BACKLOG`, so debt is recorded once and not re-reported by every later audit. `REQUIRED_DEPENDENCY` findings (the task relies on the broken code) and `EXPOSED_BY_TASK` findings always block. `derive_verdict.py`, the report renderer and `audit-epic` use the same predicate (`workspace_state.is_preexisting`).
 
 ### Verdict Matrix
 | Verdict | Condition | Resulting Task State | Next Step |
 |---|---|---|---|
 | `PASS` | Full required coverage; zero open findings. | `READY_TO_PUBLISH` | Present report to user. |
 | `PASS_WITH_WARNINGS` | Full required coverage; only non-blocking P3 suggestions remain. | `READY_TO_PUBLISH` | Present report to user. |
-| `AUDIT_FAIL` | At least one P0, P1, or P2 finding, or missing acceptance evidence. | `AUDIT_FAIL` | Return to `pick-task` for remediation. |
+| `AUDIT_FAIL` | At least one task-related P0, P1, or P2 finding, a failed gate command, or missing acceptance evidence. | `AUDIT_FAIL` | Return to `pick-task` for remediation. |
 | `BLOCKED` | Missing required environment/fixture, dirty worktree, or unknown domain. | `BLOCKED` | Record blocker and stop. |
 | `INVALID_STATE` | Task not in `IMPLEMENTED_AWAITING_AUDIT` or missing approved plan. | `INVALID_STATE` | Complete prior steps. |
 | `STALE` | Commit SHA or working tree altered during or after audit. | `STALE` | Re-audit new commit SHA. |
@@ -211,8 +235,10 @@ smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
 ├── manifest.json
 ├── evidence.jsonl
 ├── findings.json
-└── report.md
+├── report.md
+└── verdict.json        # verdict, resulting status, classification, audit depth, statistics, validator errors
 ```
+`verdict.json` is what `audit-epic` reads, so the task audit and the epic audit cannot disagree about the same attempt. Attempts written before `verdict.json` existed are judged by `audit-epic` with the same pre-existing rule.
 
 ### Legacy Compatibility
 - Historical `attempt-001.md` files are preserved untouched and registered in `LEGACY_AUDITS_REGISTRY.md`.
