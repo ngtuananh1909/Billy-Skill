@@ -35,6 +35,7 @@ from workspace_state import (  # noqa: E402
     REPO_GATEWAY,
     REPO_KB,
     REPO_SKILL,
+    content_fingerprint,
     dirty_paths,
     find_digest_binding,
     find_task_row,
@@ -474,6 +475,98 @@ def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> Che
     return CheckResult("KB_PINS", "PASS", f"{len(hits)} KB pin(s) re-pinned and smart5-kb has commits", details=details)
 
 
+@dataclass
+class ReviewState:
+    number: int = 0
+    markdown: bool = False
+    data: dict | None = None
+    error: str = ""
+
+
+def load_latest_review(docs: Path, task_id: str) -> ReviewState:
+    """The newest review attempt of a task: its number, and its JSON sidecar when it has one."""
+    directory = docs / "agent-work" / "reviews" / task_id
+    numbers = set()
+    if directory.is_dir():
+        for path in directory.iterdir():
+            match = re.match(r"^review-attempt-(\d+)\.(md|json)$", path.name)
+            if match:
+                numbers.add(int(match.group(1)))
+    if not numbers:
+        return ReviewState()
+    number = max(numbers)
+    state = ReviewState(number=number, markdown=(directory / f"review-attempt-{number:03d}.md").is_file())
+    sidecar = directory / f"review-attempt-{number:03d}.json"
+    if sidecar.is_file():
+        try:
+            data = json.loads(sidecar.read_text(encoding="utf-8"))
+            state.data = data if isinstance(data, dict) else None
+            if state.data is None:
+                state.error = "the sidecar is not a JSON object"
+        except (OSError, ValueError) as error:
+            state.error = f"the sidecar is unreadable ({error})"
+    return state
+
+
+def check_review_present(workspace: Path, review: ReviewState, diff: TaskDiff, task_id: str) -> CheckResult:
+    """A pre-commit review must exist, approve the work, and cover exactly the content now at HEAD."""
+    if diff.warnings or not diff.changes:
+        return CheckResult("REVIEW_PRESENT", "SKIP", "no changed files to review")
+    if review.number == 0:
+        return CheckResult("REVIEW_PRESENT", "FAIL", f"no pre-commit review found under agent-work/reviews/{task_id}/")
+    label = f"review attempt {review.number:03d}"
+    if review.error:
+        return CheckResult("REVIEW_PRESENT", "FAIL", f"{label}: {review.error}")
+    if review.data is None:
+        return CheckResult("REVIEW_PRESENT", "WARN", f"{label} has no JSON sidecar (legacy review); its content cannot be compared with HEAD")
+    data = review.data
+    if data.get("verdict") != "APPROVED_TO_COMMIT":
+        return CheckResult("REVIEW_PRESENT", "FAIL", f"{label} verdict is {data.get('verdict')}, not APPROVED_TO_COMMIT")
+    reviewed = data.get("repositories", {})
+    problems = []
+    by_repo: dict[str, list[str]] = {}
+    for change in diff.changes:
+        by_repo.setdefault(change.repo, []).append(change.path)
+    for repo, paths in sorted(by_repo.items()):
+        info = reviewed.get(repo)
+        if info is None:
+            problems.append(f"{repo} has {len(paths)} changed file(s) but the review did not cover it")
+            continue
+        missing = sorted(set(paths) - set(info.get("files", [])))
+        if missing:
+            problems.append(f"{repo}: changed file(s) the review never listed: {_shown(missing)}")
+    for repo, info in sorted(reviewed.items()):
+        files = info.get("files", [])
+        current = content_fingerprint(workspace / repo, files, rev="HEAD")
+        if current != info.get("content_fingerprint"):
+            problems.append(f"{repo}: the content of {len(files)} reviewed file(s) changed since the review")
+    if problems:
+        return CheckResult("REVIEW_PRESENT", "FAIL", f"{label} does not match HEAD: " + "; ".join(problems), details=problems)
+    covered = sum(len(info.get("files", [])) for info in reviewed.values())
+    return CheckResult("REVIEW_PRESENT", "PASS", f"{label} approved and covers {covered} file(s) in {len(reviewed)} repo(s); fingerprints match HEAD")
+
+
+def check_semantic_review(review: ReviewState, diff: TaskDiff) -> CheckResult:
+    """HEAVY and CRITICAL changes need an independent semantic review. The class comes from the real diff."""
+    declared = diff.header.classification if diff.header.classification in CLASS_ORDER else ""
+    computed = diff.result.classification if diff.result else ""
+    effective = max([c for c in (declared, computed) if c], key=CLASS_ORDER.index, default="")
+    if effective not in ("HEAVY", "CRITICAL"):
+        return CheckResult("SEMANTIC_REVIEW", "SKIP", f"classification {effective or 'unknown'} does not require a semantic review")
+    semantic = (review.data or {}).get("semantic_review")
+    if not semantic:
+        return CheckResult(
+            "SEMANTIC_REVIEW", "FAIL",
+            f"classification {effective} requires an independent semantic review, but review attempt {review.number:03d} has none"
+            if review.number else f"classification {effective} requires an independent semantic review, and no review exists",
+        )
+    who = f"{semantic.get('reviewer', '?')} ({semantic.get('model', '?')})"
+    if semantic.get("degraded"):
+        reason = semantic.get("degraded_reason")
+        return CheckResult("SEMANTIC_REVIEW", "WARN", f"DEGRADED_VERIFICATION by {who}" + (f": {reason}" if reason else ""))
+    return CheckResult("SEMANTIC_REVIEW", "PASS", f"independent semantic review by {who} covered {len(semantic.get('domains_reviewed', []))} domain(s)")
+
+
 def _skill_test_modules(changes: list[Change]) -> list[str]:
     modules = list(SKILL_CORE_MODULES)
     for change in changes:
@@ -625,7 +718,7 @@ def run_preflight(
         reason = "task is not in the ledger"
         for check_id in (
             "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-            "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "GATES_AT_COMMIT", "PG_EVIDENCE",
+            "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
         ):
             report.checks.append(CheckResult(check_id, "SKIP", reason))
         return report
@@ -651,6 +744,9 @@ def run_preflight(
     report.checks.append(check_plan_scope(diff, accept_undeclared or []))
     report.checks.append(check_kb_valid(workspace, repo_names, runner))
     report.checks.append(check_kb_pins(workspace, repo_names, diff))
+    review = load_latest_review(docs, task_id)
+    report.checks.append(check_review_present(workspace, review, diff, task_id))
+    report.checks.append(check_semantic_review(review, diff))
     clean_ok = clean.status == "PASS"
     report.checks.append(check_gates(workspace, code_repos, diff.changes, run_gates, clean_ok, runner))
     report.checks.append(check_pg_evidence(workspace, repo_names, diff, run_gates, clean_ok, runner, which, environ, pg_runner))

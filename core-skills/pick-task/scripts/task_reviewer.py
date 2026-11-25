@@ -1,60 +1,65 @@
 #!/usr/bin/env python3
-"""Task-Scoped Developer Review and Risk Audit Preflight for Smart5 pick-task workflow.
+"""Task-scoped developer review for the Smart5 pick-task pre-commit gate.
 
-Features:
-1. Task-scoped diff generation across affected repositories (strictly avoids full-repo scans).
-2. Developer craftsmanship & code conventions verification (layering, typing, error envelopes).
-3. Risk-scoped preflight audit against relevant domains (subset of 22 domains).
-4. TDD batch micro-review logging.
-5. P0-P2 remediation gate enforcement (strictly blocks commit on open P0, P1, P2 findings).
-6. Immutable review attempt report generator at:
-   smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md
+What it does:
+1. Reads the whole task diff (commits since the merge base plus uncommitted work) across the affected
+   repositories, never a full-repository scan.
+2. Runs the scripted craftsmanship checks (layering, strict typing, bare except, attribution, relative API paths).
+3. Fails closed on its inputs: unreadable or malformed findings, classification or semantic-review JSON
+   exit 2 and write nothing. A HEAVY or CRITICAL task cannot be approved without an independent semantic review.
+4. Writes an immutable attempt: review-attempt-NNN.md (human report) and review-attempt-NNN.json (sidecar with the
+   plan digest, per-repository head, merge base and content fingerprints), at
+   smart5-docs/agent-work/reviews/<TASK-ID>/.
+
+Exit codes: 0 APPROVED_TO_COMMIT, 1 REMEDIATION_REQUIRED, 2 invalid input or nothing to review.
+Python 3.10+, standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-DOMAINS_MAP = {
-    "auth": ["Authentication & Sessions", "Authorization & RBAC", "Input & Output Safety", "Observability & Audit Log"],
-    "db": ["Database & Migrations", "Data & Privacy (PII)", "Business Correctness", "Backup & Recovery"],
-    "frontend": ["Frontend UI States", "Accessibility (WCAG 2.1 AA)", "API & Contract Compatibility", "Testing Quality"],
-    "gateway": ["Infrastructure & Containers", "API & Contract Compatibility", "Performance & Resilience"],
-    "ai": ["AI & Model Security", "AI Quality & Governance", "RAG & Chatbot Provenance", "Data & Privacy (PII)"],
-    "common": ["Requirements & Traceability", "Business Correctness", "Testing Quality", "Maintainability & Hygiene"],
-}
+from classify_change import (  # noqa: E402
+    CLASS_ORDER,
+    audit_depth_for,
+    classify,
+    collect_changes,
+    domain_applicability,
+    effective_classification,
+)
+from workspace_state import (  # noqa: E402
+    REPO_DOCS,
+    Change,
+    content_fingerprint,
+    head_sha,
+    is_preexisting,
+    merge_base,
+    sha256_file,
+)
 
-ALL_22_DOMAINS = [
-    "Requirements & Traceability",
-    "Business Correctness",
-    "Authentication & Sessions",
-    "Authorization & RBAC",
-    "Input & Output Safety",
-    "Evidence & File Handling",
-    "Data & Privacy (PII)",
-    "AI & Model Security",
-    "AI Quality & Governance",
-    "RAG & Chatbot Provenance",
-    "API & Contract Compatibility",
-    "Database & Migrations",
-    "Frontend UI States",
-    "Accessibility (WCAG 2.1 AA)",
-    "Performance & Resilience",
-    "Observability & Audit Log",
-    "Infrastructure & Containers",
-    "CI & Supply Chain",
-    "Dependencies & Licenses",
-    "Testing Quality",
-    "Maintainability & Hygiene",
-    "Backup & Recovery",
+DEFAULT_REPOS = ["smart5-backend", "smart5-frontend", "smart5-gateway"]
+SEVERITIES = ("P0", "P1", "P2", "P3")
+STATUSES = ("OPEN", "RESOLVED")
+SEMANTIC_REQUIRED_FROM = ("HEAVY", "CRITICAL")
+
+# Attribution phrases only. A document that merely mentions an "AI assistant" is not attribution.
+AI_ATTRIBUTION_PATTERNS = [
+    re.compile(r"generated (by|with|using) (an? )?(ai|claude|gemini|chatgpt|copilot|openai|anthropic)\b", re.IGNORECASE),
+    re.compile(r"co-authored-by:\s*(claude|gemini|chatgpt|copilot|openai|anthropic|ai)\b", re.IGNORECASE),
 ]
+
+
+class ReviewInputError(Exception):
+    """An input the review cannot trust. The command exits 2 and writes nothing."""
 
 
 def find_workspace_root(start_dir: Path | None = None) -> Path:
@@ -65,113 +70,98 @@ def find_workspace_root(start_dir: Path | None = None) -> Path:
     return current
 
 
+# Change collection --------------------------------------------------------------------
+
+
+def collect_review_changes(workspace_root: Path, repos: list[str]) -> tuple[list[Change], dict, list[str]]:
+    """Committed plus uncommitted changes of every named repository, with changed lines and warnings.
+
+    Task records under smart5-docs/agent-work (plans, audits, reviews, ledgers) are bookkeeping that
+    legitimately changes after the review, so they are not part of the reviewed content.
+    """
+    changes, lines, warnings = collect_changes(workspace_root, repos, include_worktree=True)
+
+    def bookkeeping(repo: str, path: str) -> bool:
+        return repo == REPO_DOCS and path.startswith("agent-work/")
+
+    changes = [c for c in changes if not bookkeeping(c.repo, c.path)]
+    lines = {key: value for key, value in lines.items() if not bookkeeping(*key)}
+    return changes, lines, warnings
+
+
+def files_by_repo(changes: list[Change]) -> dict[str, list[str]]:
+    files: dict[str, list[str]] = {}
+    for change in changes:
+        files.setdefault(change.repo, []).append(change.path)
+    return {repo: sorted(set(paths)) for repo, paths in files.items()}
+
+
 def get_affected_files_and_diff(workspace_root: Path, repos: list[str]) -> tuple[dict[str, list[str]], str]:
-    affected_files: dict[str, list[str]] = {}
-    combined_diff = []
+    """(files per repository, unified diff text). Committed work is included, not only uncommitted work."""
+    changes, _lines, _warnings = collect_review_changes(workspace_root, repos)
+    files = files_by_repo(changes)
+    sections = []
+    for repo_name in files:
+        repo = workspace_root / repo_name
+        base = merge_base(repo, "origin/main", "main")
+        chunks = []
+        if base:
+            committed = subprocess.run(
+                ["git", "-C", str(repo), "diff", base, "HEAD"], capture_output=True, text=True, check=False
+            ).stdout
+            chunks.append(committed)
+        pending = subprocess.run(
+            ["git", "-C", str(repo), "diff", "HEAD"], capture_output=True, text=True, check=False
+        ).stdout
+        if pending.strip():
+            chunks.append(pending)
+        sections.append(f"=== {repo_name} ===\n" + "\n".join(chunk for chunk in chunks if chunk.strip()))
+    return files, "\n\n".join(sections)
 
-    for repo_name in repos:
-        repo_path = workspace_root / repo_name
-        if not repo_path.is_dir() or not (repo_path / ".git").is_dir():
-            continue
 
-        # Get changed files (working tree + staged + branch diff against main)
-        files_res = subprocess.run(
-            ["git", "-C", str(repo_path), "status", "--porcelain", "-uall"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        changed_files = []
-        for line in files_res.stdout.splitlines():
-            line = line.strip()
-            if line:
-                parts = line.split(maxsplit=1)
-                if len(parts) == 2:
-                    p = repo_path / parts[1]
-                    if p.is_dir():
-                        for sub_f in p.rglob("*"):
-                            if sub_f.is_file():
-                                changed_files.append(str(sub_f.relative_to(repo_path)))
-                    else:
-                        changed_files.append(parts[1])
-        changed_files = list(dict.fromkeys(changed_files))
+def combined_fingerprint(workspace_root: Path, files: dict[str, list[str]]) -> str:
+    """One digest over every repository's content fingerprint (work-tree content, comparable with HEAD)."""
+    parts = [f"{repo}\0{content_fingerprint(workspace_root / repo, paths, rev=None)}" for repo, paths in sorted(files.items())]
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
-        # Also get diff against merge-base with main if on a branch
-        branch_res = subprocess.run(
-            ["git", "-C", str(repo_path), "branch", "--show-current"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        branch = branch_res.stdout.strip()
-        diff_cmd = ["git", "-C", str(repo_path), "diff"]
-        if branch and branch != "main":
-            # Compare working tree against main
-            diff_cmd = ["git", "-C", str(repo_path), "diff", "main...HEAD"]
-            # Also include unstaged/staged
-            worktree_diff_cmd = ["git", "-C", str(repo_path), "diff", "HEAD"]
-        else:
-            worktree_diff_cmd = ["git", "-C", str(repo_path), "diff", "HEAD"]
 
-        diff_res = subprocess.run(diff_cmd, capture_output=True, text=True, check=False)
-        work_diff_res = subprocess.run(worktree_diff_cmd, capture_output=True, text=True, check=False)
-
-        full_repo_diff = diff_res.stdout + ("\n" + work_diff_res.stdout if work_diff_res.stdout else "")
-        if changed_files or full_repo_diff.strip():
-            affected_files[repo_name] = changed_files
-            combined_diff.append(f"=== {repo_name} ===\n{full_repo_diff}")
-
-    return affected_files, "\n\n".join(combined_diff)
+# Scripted craftsmanship checks -----------------------------------------------------------
 
 
 def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str, list[str]]) -> list[dict]:
-    findings = []
-
-    ai_patterns = [
-        re.compile(r"generated by ai", re.IGNORECASE),
-        re.compile(r"co-authored-by:\s*(claude|gemini|chatgpt|copilot|ai)", re.IGNORECASE),
-        re.compile(r"ai assistant", re.IGNORECASE),
-    ]
-
+    findings: list[dict] = []
     for repo_name, files in affected_files.items():
         repo_dir = workspace_root / repo_name
         for rel_file in files:
             file_path = repo_dir / rel_file
             if not file_path.is_file():
                 continue
-
             try:
                 content = file_path.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
+            except OSError:
                 continue
-
             lines = content.splitlines()
 
-            # 1. AI Attribution check (All repos)
             for idx, line in enumerate(lines, 1):
-                for pat in ai_patterns:
-                    if pat.search(line):
-                        findings.append({
-                            "id": f"CRAFT-AI-{len(findings)+1:03d}",
-                            "domain": "Maintainability & Hygiene",
-                            "severity": "P1",
-                            "repo": repo_name,
-                            "file": rel_file,
-                            "line": idx,
-                            "rule": "NO_AI_ATTRIBUTION",
-                            "description": "Forbidden AI attribution or signature found in source code or comment.",
-                            "status": "OPEN",
-                        })
-                        break
+                if any(pattern.search(line) for pattern in AI_ATTRIBUTION_PATTERNS):
+                    findings.append({
+                        "id": f"CRAFT-AI-{len(findings) + 1:03d}",
+                        "domain": "Maintainability & Hygiene",
+                        "severity": "P1",
+                        "repo": repo_name,
+                        "file": rel_file,
+                        "line": idx,
+                        "rule": "NO_AI_ATTRIBUTION",
+                        "description": "Forbidden AI attribution or signature found in source code or comment.",
+                        "status": "OPEN",
+                    })
 
-            # 2. Backend strict typing and layering checks
             if repo_name == "smart5-backend" and rel_file.endswith(".py"):
                 for idx, line in enumerate(lines, 1):
-                    # Check for Any usage without suppression
                     if re.search(r":\s*Any\b", line) or re.search(r"->\s*Any\b", line):
                         if "# type: ignore" not in line and "typing.Any" not in line:
                             findings.append({
-                                "id": f"CRAFT-TYPE-{len(findings)+1:03d}",
+                                "id": f"CRAFT-TYPE-{len(findings) + 1:03d}",
                                 "domain": "Maintainability & Hygiene",
                                 "severity": "P1",
                                 "repo": repo_name,
@@ -181,10 +171,9 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                                 "description": "Forbidden `Any` type annotation found. Use strict types or explicit unions.",
                                 "status": "OPEN",
                             })
-                    # Check for bare except
                     if re.match(r"^\s*except\s*:\s*$", line) or re.match(r"^\s*except\s+Exception\s*:\s*pass\s*$", line):
                         findings.append({
-                            "id": f"CRAFT-EXC-{len(findings)+1:03d}",
+                            "id": f"CRAFT-EXC-{len(findings) + 1:03d}",
                             "domain": "Business Correctness",
                             "severity": "P1",
                             "repo": repo_name,
@@ -194,10 +183,9 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                             "description": "Bare except or silently swallowed Exception found.",
                             "status": "OPEN",
                         })
-                    # Layering check: app/api/ endpoints shouldn't run raw session.execute
                     if rel_file.startswith("app/api/") and "session.execute(" in line:
                         findings.append({
-                            "id": f"CRAFT-LAYER-{len(findings)+1:03d}",
+                            "id": f"CRAFT-LAYER-{len(findings) + 1:03d}",
                             "domain": "Maintainability & Hygiene",
                             "severity": "P2",
                             "repo": repo_name,
@@ -208,14 +196,12 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                             "status": "OPEN",
                         })
 
-            # 3. Frontend checks
             if repo_name == "smart5-frontend" and rel_file.endswith((".ts", ".tsx")):
                 for idx, line in enumerate(lines, 1):
-                    # Check for any usage
                     if re.search(r":\s*any\b", line) or re.search(r"<any>", line):
                         if "/* eslint-disable" not in line:
                             findings.append({
-                                "id": f"CRAFT-TYPE-{len(findings)+1:03d}",
+                                "id": f"CRAFT-TYPE-{len(findings) + 1:03d}",
                                 "domain": "Maintainability & Hygiene",
                                 "severity": "P1",
                                 "repo": repo_name,
@@ -225,10 +211,9 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                                 "description": "Forbidden `any` type found in TypeScript. Define an explicit interface.",
                                 "status": "OPEN",
                             })
-                    # Check for hardcoded backend ports
                     if re.search(r"http://localhost:8000", line) or re.search(r"http://backend:8000", line):
                         findings.append({
-                            "id": f"CRAFT-NET-{len(findings)+1:03d}",
+                            "id": f"CRAFT-NET-{len(findings) + 1:03d}",
                             "domain": "API & Contract Compatibility",
                             "severity": "P1",
                             "repo": repo_name,
@@ -238,108 +223,181 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                             "description": "Hardcoded backend host/port found. Frontend must call relative path `/api/v1/...`.",
                             "status": "OPEN",
                         })
-
     return findings
 
 
-def get_next_review_attempt_path(reviews_dir: Path, task_id: str) -> tuple[int, Path]:
-    task_dir = reviews_dir / task_id
-    task_dir.mkdir(parents=True, exist_ok=True)
+# Input validation ---------------------------------------------------------------------------
 
-    existing = list(task_dir.glob("review-attempt-*.md"))
-    numbers = []
-    for p in existing:
-        m = re.match(r"^review-attempt-(\d+)\.md$", p.name)
-        if m:
-            numbers.append(int(m.group(1)))
 
-    next_num = max(numbers, default=0) + 1
-    report_file = task_dir / f"review-attempt-{next_num:03d}.md"
-    return next_num, report_file
+def load_json_argument(value: str, label: str):
+    """A file path or an inline JSON string. Anything unreadable raises ReviewInputError."""
+    candidate = Path(value)
+    try:
+        if candidate.is_file():
+            return json.loads(candidate.read_text(encoding="utf-8"))
+        return json.loads(value)
+    except (OSError, ValueError) as error:
+        raise ReviewInputError(f"{label} is not readable JSON ({error})") from error
+
+
+def validate_findings(findings, label: str) -> list[dict]:
+    if not isinstance(findings, list):
+        raise ReviewInputError(f"{label} must be a JSON list of finding objects")
+    for index, finding in enumerate(findings):
+        if not isinstance(finding, dict):
+            raise ReviewInputError(f"{label}[{index}] must be an object")
+        name = finding.get("id", f"#{index}")
+        if finding.get("severity") not in SEVERITIES:
+            raise ReviewInputError(f"{label} finding {name}: severity must be one of {', '.join(SEVERITIES)}")
+        if finding.get("status") not in STATUSES:
+            raise ReviewInputError(f"{label} finding {name}: status must be one of {', '.join(STATUSES)}")
+    return findings
+
+
+def validate_classification(payload) -> str:
+    if not isinstance(payload, dict) or str(payload.get("classification", "")).upper() not in CLASS_ORDER:
+        raise ReviewInputError(f"--classification-json must be an object with classification in {', '.join(CLASS_ORDER)}")
+    return str(payload["classification"]).upper()
+
+
+def validate_semantic_review(payload, expected_fingerprint: str) -> dict:
+    label = "--semantic-review-json"
+    if not isinstance(payload, dict):
+        raise ReviewInputError(f"{label} must be a JSON object")
+    for key in ("reviewer", "model", "summary"):
+        if not isinstance(payload.get(key), str) or not payload[key].strip():
+            raise ReviewInputError(f"{label}: '{key}' is required")
+    if not isinstance(payload.get("degraded"), bool):
+        raise ReviewInputError(f"{label}: 'degraded' must be true or false")
+    domains = payload.get("domains_reviewed")
+    if not isinstance(domains, list) or not domains or not all(isinstance(d, str) for d in domains):
+        raise ReviewInputError(f"{label}: 'domains_reviewed' must list at least one domain")
+    for finding in validate_findings(payload.get("findings", []), f"{label} findings"):
+        finding.setdefault("source", "SEMANTIC_REVIEW")
+    recorded = payload.get("content_fingerprint")
+    if recorded and recorded != expected_fingerprint:
+        raise ReviewInputError(
+            f"{label}: content fingerprint {str(recorded)[:12]}... does not match the diff under review "
+            f"({expected_fingerprint[:12]}...); run the semantic review again on the current code"
+        )
+    return payload
+
+
+def validate_micro_reviews(payload) -> list[dict]:
+    if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
+        raise ReviewInputError("--micro-reviews-json must be a JSON list of objects")
+    return payload
+
+
+# Verdict ---------------------------------------------------------------------------------
+
+
+def is_blocking(finding: dict) -> bool:
+    return finding.get("status") == "OPEN" and finding.get("severity") in ("P0", "P1", "P2") and not is_preexisting(finding)
 
 
 def determine_verdict(findings: list[dict]) -> tuple[str, bool]:
-    blocking = [f for f in findings if f.get("status") == "OPEN" and f.get("severity") in ("P0", "P1", "P2")]
-    if not blocking:
-        return "APPROVED_TO_COMMIT", True
-    return "REMEDIATION_REQUIRED", False
+    if any(is_blocking(f) for f in findings):
+        return "REMEDIATION_REQUIRED", False
+    return "APPROVED_TO_COMMIT", True
 
 
-def generate_review_report(
-    task_id: str,
-    attempt: int,
-    reviewer: str,
-    repos: list[str],
-    affected_files: dict[str, list[str]],
-    micro_reviews: list[dict],
-    findings: list[dict],
-    report_path: Path,
-) -> str:
-    verdict, is_clean = determine_verdict(findings)
-    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def domain_treatments(changes: list[Change], lines: dict, semantic: dict | None) -> list[dict]:
+    reviewed = set(semantic["domains_reviewed"]) if semantic else set()
+    result = []
+    for entry in domain_applicability(changes, lines):
+        if not entry["applies"]:
+            treatment = "NOT_APPLICABLE"
+        elif entry["domain"] in reviewed:
+            treatment = "SEMANTIC_REVIEW"
+        else:
+            treatment = "MECHANICAL_ONLY"
+        result.append({"domain": entry["domain"], "applies": entry["applies"], "treatment": treatment, "reason": entry["reason"]})
+    return result
 
-    p0 = sum(1 for f in findings if f.get("status") == "OPEN" and f.get("severity") == "P0")
-    p1 = sum(1 for f in findings if f.get("status") == "OPEN" and f.get("severity") == "P1")
-    p2 = sum(1 for f in findings if f.get("status") == "OPEN" and f.get("severity") == "P2")
-    p3 = sum(1 for f in findings if f.get("status") == "OPEN" and f.get("severity") == "P3")
-    resolved = sum(1 for f in findings if f.get("status") == "RESOLVED")
 
-    # Group target domains
-    relevant_domains = list(DOMAINS_MAP["common"])
-    for r in repos:
-        if "backend" in r:
-            relevant_domains.extend(DOMAINS_MAP["db"])
-        if "frontend" in r:
-            relevant_domains.extend(DOMAINS_MAP["frontend"])
-        if "gateway" in r:
-            relevant_domains.extend(DOMAINS_MAP["gateway"])
-    relevant_domains = sorted(set(relevant_domains))
+# Attempt files ------------------------------------------------------------------------------
 
+
+def next_attempt_number(task_dir: Path) -> int:
+    numbers = []
+    if task_dir.is_dir():
+        for path in task_dir.iterdir():
+            match = re.match(r"^review-attempt-(\d+)\.(md|json)$", path.name)
+            if match:
+                numbers.append(int(match.group(1)))
+    return max(numbers, default=0) + 1
+
+
+def write_attempt(task_dir: Path, build_markdown, build_json) -> tuple[int, Path, Path]:
+    """Exclusive-create the .md and .json of the next attempt number; never overwrite an earlier attempt."""
+    task_dir.mkdir(parents=True, exist_ok=True)
+    while True:
+        number = next_attempt_number(task_dir)
+        md_path = task_dir / f"review-attempt-{number:03d}.md"
+        json_path = task_dir / f"review-attempt-{number:03d}.json"
+        try:
+            with open(json_path, "x", encoding="utf-8") as json_file:
+                with open(md_path, "x", encoding="utf-8") as md_file:
+                    md_file.write(build_markdown(number))
+                json_file.write(build_json(number))
+            return number, md_path, json_path
+        except FileExistsError:
+            continue
+
+
+# Report -------------------------------------------------------------------------------------
+
+
+def render_report(ctx: dict, number: int) -> str:
+    verdict, clean = ctx["verdict"], ctx["verdict"] == "APPROVED_TO_COMMIT"
+    findings = ctx["findings"]
+    p = {sev: sum(1 for f in findings if f["status"] == "OPEN" and f["severity"] == sev and not is_preexisting(f)) for sev in SEVERITIES}
+    pre = [f for f in findings if f["status"] == "OPEN" and is_preexisting(f)]
+    resolved = sum(1 for f in findings if f["status"] == "RESOLVED")
+    semantic = ctx["semantic"]
     lines = [
-        f"# Developer Code Review & Risk Audit Report: {task_id} — Attempt {attempt:03d}",
+        f"# Developer Code Review & Risk Audit Report: {ctx['task_id']} — Attempt {number:03d}",
         "",
         "| Review Metadata | Details |",
         "|---|---|",
-        f"| **Task ID** | `{task_id}` |",
-        f"| **Attempt Number** | `{attempt:03d}` |",
-        f"| **Review Mode** | `TASK_SCOPED_DEV_REVIEW` (Scoped Diff & Targeted Preflight) |",
-        f"| **Reviewer Identity** | `{reviewer}` |",
-        f"| **Timestamp (UTC)** | `{timestamp}` |",
-        f"| **Affected Repositories** | `{', '.join(repos) if repos else 'smart5-docs'}` |",
+        f"| **Task ID** | `{ctx['task_id']}` |",
+        f"| **Attempt Number** | `{number:03d}` |",
+        "| **Review Mode** | `TASK_SCOPED_DEV_REVIEW` (committed and uncommitted task diff) |",
+        f"| **Reviewer Identity** | `{ctx['reviewer']}` |",
+        f"| **Timestamp (UTC)** | `{ctx['timestamp']}` |",
+        f"| **Classification** | `{ctx['classification']}` (declared `{ctx['declared']}`, computed `{ctx['computed']}`), audit depth `{ctx['audit_depth']}` |",
+        f"| **Plan SHA-256** | `{(ctx['plan_sha256'] or 'not recorded')[:12]}` |",
+        f"| **Content fingerprint** | `{ctx['fingerprint'][:12]}` |",
+        f"| **Affected Repositories** | `{', '.join(ctx['files']) or REPO_DOCS}` |",
         f"| **Pre-Commit Verdict** | **`{verdict}`** |",
-        f"| **Commit Permission** | **{'PERMITTED' if is_clean else 'BLOCKED (Must resolve P0-P2 findings)'}** |",
+        f"| **Commit Permission** | **{'PERMITTED' if clean else 'BLOCKED (Must resolve P0-P2 findings)'}** |",
         "",
         "---",
         "",
         "## 1. Executive Summary",
         "",
-        f"Task-scoped code review and risk audit completed for `{task_id}` prior to local commit. "
-        f"Audit evaluated developer craftsmanship, coding standards, and risk-targeted domains.",
+        f"Task-scoped review of `{ctx['task_id']}` before the local commit, covering committed and uncommitted work.",
         "",
-        "### Findings Severity Breakdown",
-        f"- **P0 (Critical Blocker)**: {p0}",
-        f"- **P1 (High Severity)**: {p1}",
-        f"- **P2 (Medium Severity)**: {p2}",
-        f"- **P3 (Minor / Suggestion)**: {p3}",
+        "### Findings Severity Breakdown (task-related, open)",
+        f"- **P0 (Critical Blocker)**: {p['P0']}",
+        f"- **P1 (High Severity)**: {p['P1']}",
+        f"- **P2 (Medium Severity)**: {p['P2']}",
+        f"- **P3 (Minor / Suggestion)**: {p['P3']}",
+        f"- **Pre-existing (not blocking)**: {len(pre)}",
         f"- **Resolved Remediation Items**: {resolved}",
         "",
         "---",
         "",
         "## 2. Scoped Files Inspected",
         "",
-        "Review is strictly scoped to task-modified files (zero full-repo scan overhead):",
+        "Strictly the files changed by this task (commits since the merge base plus uncommitted work):",
         "",
     ]
-
-    for repo, files in affected_files.items():
-        lines.append(f"### `{repo}`")
-        if files:
-            for f in files:
-                lines.append(f"- `{f}`")
-        else:
-            lines.append("- *(No uncommitted changes detected)*")
+    for repo, info in ctx["repositories"].items():
+        lines.append(f"### `{repo}` (head `{info['head'][:8]}`, merge base `{(info['merge_base'] or 'none')[:8]}`)")
+        lines.extend(f"- `{path}`" for path in info["files"])
         lines.append("")
-
     lines.extend([
         "---",
         "",
@@ -348,167 +406,238 @@ def generate_review_report(
         "| Batch # | Phase | Target Module | Contract Asserted | Micro-Review Result |",
         "|:---:|:---:|:---|:---|:---:|",
     ])
-
-    if micro_reviews:
-        for idx, mr in enumerate(micro_reviews, 1):
-            phase = mr.get("phase", "TDD Batch")
-            target = mr.get("target", "N/A")
-            contract = mr.get("contract", "N/A")
-            res = mr.get("result", "PASS")
-            lines.append(f"| {idx} | `{phase}` | `{target}` | {contract} | **{res}** |")
+    if ctx["micro_reviews"]:
+        for idx, item in enumerate(ctx["micro_reviews"], 1):
+            lines.append(f"| {idx} | `{item.get('phase', 'TDD Batch')}` | `{item.get('target', 'N/A')}` | {item.get('contract', 'N/A')} | **{item.get('result', 'NOT_RECORDED')}** |")
     else:
-        lines.append("| 1 | `TDD Batch` | `Task Implementation Scope` | Functional unit verification | **PASS** |")
+        lines.append("| – | – | – | No micro-review log was supplied | **NOT_RECORDED** |")
+    findings_rules = {f.get("rule", "") for f in findings}
+
+    def status(rule_test) -> str:
+        return "FAIL" if any(rule_test(rule) for rule in findings_rules) else "PASS"
 
     lines.extend([
         "",
         "---",
         "",
-        "## 4. Developer Craftsmanship & Conventions Checklist",
+        "## 4. Scripted Craftsmanship Checks",
         "",
-        "| Check Item | Standard | Status | Notes |",
-        "|---|---|:---:|---|",
-        "| **Layering Rules** | `app/api/` (validation/DI) vs `app/modules/` (domain/service) | " + ("PASS" if not any(f.get("rule") == "BACKEND_LAYERING" for f in findings) else "FAIL") + " | Architecture separation respected |",
-        "| **Strict Typing** | No `Any` in Python or TypeScript | " + ("PASS" if not any("TYPING" in f.get("rule", "") for f in findings) else "FAIL") + " | Strict type contracts enforced |",
-        "| **Error Handling** | No bare `except:`, structured error envelopes | " + ("PASS" if not any(f.get("rule") == "NO_BARE_EXCEPT" for f in findings) else "FAIL") + " | Safe exception handling |",
-        "| **AI Attribution** | Zero AI generated signatures or co-authored headers | " + ("PASS" if not any(f.get("rule") == "NO_AI_ATTRIBUTION" for f in findings) else "FAIL") + " | Clean commit/source hygiene |",
-        "| **Relative APIs** | Frontend calls relative `/api/v1/...` | " + ("PASS" if not any(f.get("rule") == "RELATIVE_API_PATHS" for f in findings) else "FAIL") + " | Network reverse proxy transparent |",
+        "| Check | Standard | Status |",
+        "|---|---|:---:|",
+        f"| **Layering** | `app/api/` holds no raw queries | {status(lambda r: r == 'BACKEND_LAYERING')} |",
+        f"| **Strict typing** | No `Any` in Python, no `any` in TypeScript | {status(lambda r: 'TYPING' in r)} |",
+        f"| **Error handling** | No bare `except:` | {status(lambda r: r == 'NO_BARE_EXCEPT')} |",
+        f"| **Attribution** | No AI attribution in code or comments | {status(lambda r: r == 'NO_AI_ATTRIBUTION')} |",
+        f"| **Relative API paths** | Frontend calls `/api/v1/...` | {status(lambda r: r == 'RELATIVE_API_PATHS')} |",
         "",
         "---",
         "",
-        "## 5. Risk-Scoped Audit Preflight Ledger",
+        "## 5. Independent Semantic Review",
         "",
-        "| # | Target Domain | Preflight Status | Risk Evaluation / Notes |",
+    ])
+    if semantic:
+        lines.extend([
+            f"- **Reviewer**: `{semantic['reviewer']}` (model `{semantic['model']}`)",
+            f"- **Mode**: {'DEGRADED_VERIFICATION' + (' (' + semantic['degraded_reason'] + ')' if semantic.get('degraded_reason') else '') if semantic['degraded'] else 'independent'}",
+            f"- **Domains reviewed**: {', '.join(semantic['domains_reviewed'])}",
+            f"- **Summary**: {semantic['summary']}",
+            "",
+        ])
+    elif ctx["classification"] in SEMANTIC_REQUIRED_FROM:
+        lines.extend(["Required for this classification but not supplied.", ""])
+    else:
+        lines.extend([f"Not required for classification `{ctx['classification']}`; the domain table below shows scripted coverage only.", ""])
+    lines.extend([
+        "## 6. Domain Treatment",
+        "",
+        "| # | Domain | Treatment | Basis |",
         "|---|---|:---:|---|",
     ])
-
-    for idx, d in enumerate(relevant_domains, 1):
-        lines.append(f"| {idx} | {d} | **PREFLIGHT_PASS** | Scoped inspection clean; final verification in audit-task |")
-
+    for idx, item in enumerate(ctx["domains"], 1):
+        lines.append(f"| {idx} | {item['domain']} | **{item['treatment']}** | {item['reason']} |")
     lines.extend([
+        "",
+        "`MECHANICAL_ONLY` means only the scripted checks above looked at the domain; `audit-task` performs the full domain audit.",
         "",
         "---",
         "",
-        "## 6. Findings Ledger & Remediation",
+        "## 7. Findings Ledger & Remediation",
         "",
-        "| Finding ID | Severity | Domain | Location | Description | Remediation Status |",
+        "| Finding ID | Severity | Domain | Location | Description | Status |",
         "|---|:---:|---|---|---|:---:|",
     ])
-
     if findings:
         for f in findings:
-            fid = f.get("id", "F-000")
-            sev = f.get("severity", "P2")
-            dom = f.get("domain", "General")
-            loc = f"`{f.get('repo', '')}:{f.get('file', '')}:{f.get('line', '')}`"
-            desc = f.get("description", "")
-            stat = f.get("status", "OPEN")
-            lines.append(f"| `{fid}` | **{sev}** | {dom} | {loc} | {desc} | **{stat}** |")
+            location = f.get("location") or f"{f.get('repo', '')}:{f.get('file', '')}:{f.get('line', '')}"
+            note = " (pre-existing)" if is_preexisting(f) else ""
+            lines.append(f"| `{f.get('id', 'F-000')}` | **{f['severity']}** | {f.get('domain', 'General')} | `{location}` | {f.get('description', '')}{note} | **{f['status']}** |")
     else:
-        lines.append("| — | — | — | — | Zero findings detected. Code meets all quality standards. | — |")
-
+        lines.append("| — | — | — | — | No findings recorded. | — |")
     lines.extend([
         "",
         "---",
         "",
-        "## 7. Pre-Commit Gate Decision",
+        "## 8. Pre-Commit Gate Decision",
         "",
         f"- **Verdict**: `{verdict}`",
-        f"- **Action**: {'Proceed to local commit under pick-task Step 11.' if is_clean else 'STOP: Remediate open P0-P2 findings before committing.'}",
-        f"- **Subsequent Requirement**: `audit-task {task_id}` remains mandatory after commit as the final independent audit.",
+        f"- **Action**: {'Proceed to the local commit under pick-task Step 11.' if clean else 'STOP: remediate open task-related P0-P2 findings before committing.'}",
+        f"- **Binding**: this review covers content fingerprint `{ctx['fingerprint'][:12]}`; `audit_preflight.py` compares it with HEAD.",
+        f"- **Next**: `audit-task {ctx['task_id']}` remains mandatory after the commit.",
         "",
     ])
+    return "\n".join(lines)
 
-    content = "\n".join(lines)
-    report_path.write_text(content, encoding="utf-8")
-    return content
+
+def render_sidecar(ctx: dict, number: int) -> str:
+    findings = ctx["findings"]
+    payload = {
+        "schema_version": 1,
+        "task_id": ctx["task_id"],
+        "attempt": number,
+        "timestamp_utc": ctx["timestamp"],
+        "reviewer": ctx["reviewer"],
+        "verdict": ctx["verdict"],
+        "classification": ctx["classification"],
+        "classification_declared": ctx["declared"],
+        "classification_computed": ctx["computed"],
+        "audit_depth": ctx["audit_depth"],
+        "requires_pg_evidence": ctx["requires_pg"],
+        "risk_signals": ctx["risk_signals"],
+        "plan_sha256": ctx["plan_sha256"],
+        "repositories": ctx["repositories"],
+        "combined_fingerprint": ctx["fingerprint"],
+        "semantic_review": ctx["semantic"],
+        "domains": ctx["domains"],
+        "findings": findings,
+        "blocking_findings": sum(1 for f in findings if is_blocking(f)),
+        "pre_existing_findings": sum(1 for f in findings if f["status"] == "OPEN" and is_preexisting(f)),
+    }
+    identity = json.dumps([ctx["task_id"], number, ctx["fingerprint"], ctx["verdict"], findings], sort_keys=True, ensure_ascii=False)
+    payload["review_id"] = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+# Command line ----------------------------------------------------------------------------------
+
+
+def fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    return 2
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Task-scoped code review and risk audit preflight.")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task-id", required=True, help="Task ID (e.g. TASK-E00-006)")
     parser.add_argument("--workspace", default=None, help="Workspace root directory")
     parser.add_argument("--reviews-dir", default=None, help="Reviews directory in smart5-docs")
     parser.add_argument("--reviewer", default="Billy (Tech Lead developer review)", help="Reviewer identifier")
-    parser.add_argument("--repos", nargs="*", default=None, help="List of affected repositories")
-    parser.add_argument("--findings-json", default=None, help="Optional external findings JSON file or string")
-    parser.add_argument("--micro-reviews-json", default=None, help="Optional micro-reviews JSON file or string")
+    parser.add_argument("--repos", nargs="*", default=None, help="Affected repositories (default: backend, frontend, gateway)")
+    parser.add_argument("--findings-json", default=None, help="Extra findings: JSON file path or inline JSON list")
+    parser.add_argument("--micro-reviews-json", default=None, help="TDD micro-review log: JSON file path or inline JSON list")
+    parser.add_argument("--classification-json", default=None, help="classify_change.py output (required for evaluate)")
+    parser.add_argument("--semantic-review-json", default=None, help="Independent semantic review (required for HEAVY and CRITICAL)")
+    parser.add_argument("--plan-sha256", default=None, help="SHA-256 of the approved plan (default: read from smart5-docs)")
     parser.add_argument("--action", choices=["diff", "preflight", "evaluate"], default="evaluate", help="Action to perform")
-
     args = parser.parse_args()
+
     workspace_root = find_workspace_root(Path(args.workspace) if args.workspace else None)
+    repos = args.repos or list(DEFAULT_REPOS)
 
-    # Resolve target repos
-    repos = args.repos
-    if not repos:
-        # Default all 3 code repos + docs
-        repos = ["smart5-backend", "smart5-frontend", "smart5-gateway"]
-
-    affected_files, combined_diff = get_affected_files_and_diff(workspace_root, repos)
+    changes, lines, warnings = collect_review_changes(workspace_root, repos)
+    files = files_by_repo(changes)
 
     if args.action == "diff":
+        _files, combined_diff = get_affected_files_and_diff(workspace_root, repos)
         print(f"=== Task-Scoped Diff for {args.task_id} ===")
-        for r, flist in affected_files.items():
-            print(f"Repo {r}: {len(flist)} files changed: {flist}")
+        for repo, paths in files.items():
+            print(f"Repo {repo}: {len(paths)} files changed: {paths}")
         print("\n" + combined_diff)
         return 0
 
-    # Auto-scan craftsmanship violations
-    auto_findings = scan_craftsmanship_violations(workspace_root, affected_files)
-
-    # Parse additional findings if provided
-    extra_findings = []
-    if args.findings_json:
-        try:
-            if Path(args.findings_json).is_file():
-                extra_findings = json.loads(Path(args.findings_json).read_text(encoding="utf-8"))
-            else:
-                extra_findings = json.loads(args.findings_json)
-        except Exception as e:
-            print(f"Warning: Failed to parse findings-json: {e}", file=sys.stderr)
-
-    all_findings = auto_findings + extra_findings
-
-    micro_reviews = []
-    if args.micro_reviews_json:
-        try:
-            if Path(args.micro_reviews_json).is_file():
-                micro_reviews = json.loads(Path(args.micro_reviews_json).read_text(encoding="utf-8"))
-            else:
-                micro_reviews = json.loads(args.micro_reviews_json)
-        except Exception as e:
-            print(f"Warning: Failed to parse micro-reviews-json: {e}", file=sys.stderr)
+    auto_findings = scan_craftsmanship_violations(workspace_root, files)
 
     if args.action == "preflight":
         print(f"Craftsmanship scan found {len(auto_findings)} issue(s):")
         for f in auto_findings:
             print(f"  [{f['severity']}] ({f.get('rule', '')}) {f['repo']}:{f['file']}:{f['line']} - {f['description']}")
-        return 0 if not any(f['severity'] in ('P0', 'P1', 'P2') for f in auto_findings) else 1
+        return 0 if not any(f["severity"] in ("P0", "P1", "P2") for f in auto_findings) else 1
 
-    # Action == 'evaluate': Generate review report
-    reviews_dir = Path(args.reviews_dir) if args.reviews_dir else workspace_root / "smart5-docs" / "agent-work" / "reviews"
-    reviews_dir.mkdir(parents=True, exist_ok=True)
+    # evaluate: validate every input before anything is written.
+    try:
+        if not args.classification_json:
+            raise ReviewInputError("evaluate requires --classification-json (output of classify_change.py)")
+        declared = validate_classification(load_json_argument(args.classification_json, "--classification-json"))
+        extra = validate_findings(load_json_argument(args.findings_json, "--findings-json"), "--findings-json") if args.findings_json else []
+        micro = validate_micro_reviews(load_json_argument(args.micro_reviews_json, "--micro-reviews-json")) if args.micro_reviews_json else []
+        if not changes:
+            raise ReviewInputError("no changed files were found in " + ", ".join(repos) + "; nothing to review")
+        blocked_repos = [w for w in warnings if "merge base" in w]
+        if blocked_repos:
+            raise ReviewInputError("committed work could not be read: " + "; ".join(blocked_repos))
+        computed_result = classify(changes, lines)
+        effective = effective_classification(declared, computed_result.classification)
+        fingerprint = combined_fingerprint(workspace_root, files)
+        semantic = None
+        if args.semantic_review_json:
+            semantic = validate_semantic_review(load_json_argument(args.semantic_review_json, "--semantic-review-json"), fingerprint)
+        elif effective in SEMANTIC_REQUIRED_FROM:
+            raise ReviewInputError(
+                f"classification {effective} (declared {declared}, computed {computed_result.classification}) "
+                "requires an independent semantic review: pass --semantic-review-json"
+            )
+    except ReviewInputError as error:
+        return fail(str(error))
 
-    attempt, report_path = get_next_review_attempt_path(reviews_dir, args.task_id)
-    generate_review_report(
-        task_id=args.task_id,
-        attempt=attempt,
-        reviewer=args.reviewer,
-        repos=repos,
-        affected_files=affected_files,
-        micro_reviews=micro_reviews,
-        findings=all_findings,
-        report_path=report_path,
+    all_findings = auto_findings + extra + (semantic["findings"] if semantic else [])
+    verdict, _clean = determine_verdict(all_findings)
+    repositories = {}
+    for repo, paths in files.items():
+        repo_path = workspace_root / repo
+        repositories[repo] = {
+            "head": head_sha(repo_path),
+            "merge_base": merge_base(repo_path, "origin/main", "main"),
+            "files": paths,
+            "content_fingerprint": content_fingerprint(repo_path, paths, rev=None),
+        }
+    docs = workspace_root / REPO_DOCS
+    plan_sha = args.plan_sha256 or sha256_file(docs / "agent-work" / "plans" / f"{args.task_id}.md")
+    ctx = {
+        "task_id": args.task_id,
+        "reviewer": args.reviewer,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "classification": effective,
+        "declared": declared,
+        "computed": computed_result.classification,
+        "audit_depth": audit_depth_for(effective),
+        "requires_pg": computed_result.requires_pg_evidence,
+        "risk_signals": computed_result.risk_signals,
+        "plan_sha256": plan_sha,
+        "fingerprint": fingerprint,
+        "files": files,
+        "repositories": repositories,
+        "semantic": semantic,
+        "micro_reviews": micro,
+        "domains": domain_treatments(changes, lines, semantic),
+        "findings": all_findings,
+        "verdict": verdict,
+    }
+    reviews_dir = Path(args.reviews_dir) if args.reviews_dir else docs / "agent-work" / "reviews"
+    number, md_path, json_path = write_attempt(
+        reviews_dir / args.task_id, lambda n: render_report(ctx, n), lambda n: render_sidecar(ctx, n)
     )
-
-    verdict, is_clean = determine_verdict(all_findings)
-    print(f"Generated review report: {report_path}")
-    print(f"Review Verdict: {verdict} (Attempt {attempt:03d})")
-    print(f"Findings: P0={sum(1 for f in all_findings if f['status'] == 'OPEN' and f['severity'] == 'P0')}, "
-          f"P1={sum(1 for f in all_findings if f['status'] == 'OPEN' and f['severity'] == 'P1')}, "
-          f"P2={sum(1 for f in all_findings if f['status'] == 'OPEN' and f['severity'] == 'P2')}, "
-          f"P3={sum(1 for f in all_findings if f['status'] == 'OPEN' and f['severity'] == 'P3')}")
-
-    return 0 if is_clean else 1
+    blocking = [f for f in all_findings if is_blocking(f)]
+    print(f"Generated review report: {md_path}")
+    print(f"Generated review sidecar: {json_path}")
+    print(f"Review Verdict: {verdict} (Attempt {number:03d})")
+    print(
+        f"Findings: P0={sum(1 for f in blocking if f['severity'] == 'P0')}, P1={sum(1 for f in blocking if f['severity'] == 'P1')}, "
+        f"P2={sum(1 for f in blocking if f['severity'] == 'P2')}, "
+        f"P3={sum(1 for f in all_findings if f['status'] == 'OPEN' and f['severity'] == 'P3' and not is_preexisting(f))}"
+    )
+    for f in blocking:
+        where = f.get("location") or f"{f.get('repo', '')}:{f.get('file', '')}:{f.get('line', '')}"
+        print(f"  BLOCKING [{f['severity']}] {f.get('rule', f.get('id', ''))} {where} - {f.get('description', '')}")
+    return 0 if verdict == "APPROVED_TO_COMMIT" else 1
 
 
 if __name__ == "__main__":

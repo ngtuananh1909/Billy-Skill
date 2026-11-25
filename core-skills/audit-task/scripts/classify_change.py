@@ -213,6 +213,63 @@ def classify(
     )
 
 
+# Domain applicability -------------------------------------------------------------------
+
+
+def _is_code_file(path: str, rules: dict) -> bool:
+    return any(path.lower().endswith(ext) for ext in rules["code_extensions"])
+
+
+def domain_applicability(
+    changes: list[Change],
+    changed_lines: dict | None = None,
+    rules: dict | None = None,
+) -> list[dict]:
+    """For each of the 22 audit domains: does the change touch it, and why (or why not).
+
+    Domains that do not apply carry an `AUTO: <reason> [<rule id>]` justification that the audit can
+    record as a not-applicable entry. Names and order equal validate_audit_evidence.ALL_22_DOMAINS.
+    """
+    rules = rules or load_rules()
+    lines = changed_lines or {}
+    result = []
+    for entry in rules["domains"]:
+        trigger = ""
+        if entry["always"]:
+            trigger = "applies to every change"
+        if not trigger and entry["any_code"]:
+            code = next((c for c in changes if _is_code_file(c.path, rules)), None)
+            if code:
+                trigger = f"{code.repo}:{code.path} is a code or test file"
+        if not trigger:
+            for change in changes:
+                for candidate in [change.path] + ([change.old_path] if change.old_path else []):
+                    for path_rule in entry["paths"]:
+                        if path_rule["repo"] in (change.repo, "*") and _matches_any(path_rule["patterns"], candidate):
+                            trigger = f"{change.repo}:{candidate} matches"
+                            break
+                    if trigger:
+                        break
+                if trigger:
+                    break
+        if not trigger:
+            for change in changes:
+                for line_rule in entry["lines"]:
+                    if line_rule["repo"] not in (change.repo, "*") or not _matches_any(line_rule["paths"], change.path):
+                        continue
+                    pattern = re.compile(line_rule["regex"])
+                    if any(pattern.search(text) for text in lines.get((change.repo, change.path), [])):
+                        trigger = f"changed lines in {change.repo}:{change.path} match"
+                        break
+                if trigger:
+                    break
+        if trigger:
+            result.append({"domain": entry["domain"], "id": entry["id"], "applies": True, "rule_id": entry["id"], "reason": f"{trigger} [{entry['id']}]"})
+        else:
+            result.append({"domain": entry["domain"], "id": entry["id"], "applies": False, "rule_id": entry["id"], "reason": f"AUTO: {entry['na_reason']} [{entry['id']}]"})
+    return result
+
+
 # Changed lines ------------------------------------------------------------------------
 
 
@@ -332,6 +389,7 @@ def main() -> int:
     parser.add_argument("--base", default=None, help="Base commit (default: merge base with origin/main or main)")
     parser.add_argument("--head", default=None, help="Head commit (default: HEAD); use with --base to classify an older range")
     parser.add_argument("--include-worktree", action="store_true", help="Also read uncommitted and untracked changes")
+    parser.add_argument("--with-domains", action="store_true", help="Also print which of the 22 audit domains the change touches")
     parser.add_argument("--declared", default="", help="Class declared in the plan header; the result never goes below it")
     args = parser.parse_args()
 
@@ -370,6 +428,8 @@ def main() -> int:
             "warnings": warnings,
         }
     )
+    if args.with_domains:
+        payload["domains"] = domain_applicability(changes, lines, rules)
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0
 

@@ -52,6 +52,8 @@ python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --t
 | `PLAN_SCOPE` | production code changed outside the plan's `declared_files` (tests and documents only warn; a `LIGHT` task only warns; `--accept-undeclared repo:path` records an agreed exception) |
 | `KB_VALID` | `smart5-kb/scripts/validate_kb.py` exits non-zero |
 | `KB_PINS` | a KB entry pins a changed file and the plan says `KB Impact: NONE`, or says `UPDATE_REQUIRED` but a pin is stale or `smart5-kb` has no commit (`VERIFY_ONLY` warns) |
+| `REVIEW_PRESENT` | no pre-commit review exists, it is not `APPROVED_TO_COMMIT`, or the content fingerprints in its JSON sidecar no longer match HEAD (a review without a sidecar only warns) |
+| `SEMANTIC_REVIEW` | the class computed from the diff is `HEAVY` or `CRITICAL` and the review has no independent semantic review (`DEGRADED_VERIFICATION` warns) |
 | `GATES_AT_COMMIT` | with `--run-gates`: a repository gate fails when run one command at a time at HEAD (a failing full Smart5-Skill suite only warns) |
 | `PG_EVIDENCE` | the diff touches PostgreSQL-only code and no PostgreSQL is available, or, with `--run-gates`, the PostgreSQL run skipped, failed or errored a test |
 

@@ -1,0 +1,444 @@
+"""Tests for the rewritten task_reviewer.py (TASK-E00-013, Task 6).
+
+Regressions covered: the E03-008 pre-commit review scanned zero files because it only read
+uncommitted changes, wrote PREFLIGHT_PASS for every domain, and APPROVED a commit after the
+findings JSON failed to parse. The review now sees committed work, fails closed, and leaves a
+JSON sidecar whose content fingerprints can be compared with HEAD.
+"""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PICK_SCRIPTS = REPO_ROOT / "core-skills" / "pick-task" / "scripts"
+sys.path.insert(0, str(PICK_SCRIPTS))
+
+import task_reviewer as tr  # noqa: E402
+import workspace_state as ws  # noqa: E402
+
+TASK = "TASK-E00-099"
+PLAN_SHA = "ab" * 32
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {result.stderr}")
+    return result.stdout.strip()
+
+
+def init_repo(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-b", "main")
+    git(path, "config", "user.name", "Tester")
+    git(path, "config", "user.email", "tester@test.local")
+    (path / "README.md").write_text("# base\n", encoding="utf-8")
+    git(path, "add", "-A")
+    git(path, "commit", "-m", "base")
+
+
+def write(repo: Path, rel: str, content: str) -> None:
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+class ReviewFixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = Path(self.tmp.name) / "workspace"
+        self.reviews = self.ws / "smart5-docs" / "agent-work" / "reviews"
+        self.reviews.mkdir(parents=True)
+        (self.ws / "smart5-docs" / "agent-work" / "plans").mkdir(parents=True)
+        self.backend = self.ws / "smart5-backend"
+        init_repo(self.backend)
+        self.out = Path(self.tmp.name) / "out"
+        self.out.mkdir()
+
+    def commit_work(self, files: dict[str, str]) -> str:
+        git(self.backend, "switch", "-c", "task")
+        for rel, content in files.items():
+            write(self.backend, rel, content)
+        git(self.backend, "add", "-A")
+        git(self.backend, "commit", "-m", "task work")
+        return git(self.backend, "rev-parse", "HEAD")
+
+    def json_file(self, name: str, payload) -> str:
+        path = self.out / name
+        path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+        return str(path)
+
+    def run_cli(self, *args: str):
+        return subprocess.run(
+            [sys.executable, str(PICK_SCRIPTS / "task_reviewer.py"), "--task-id", TASK, "--workspace", str(self.ws), "--reviews-dir", str(self.reviews), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def classification(self, value="MEDIUM") -> str:
+        return self.json_file("classification.json", {"classification": value, "audit_depth": "MEDIUM", "requires_pg_evidence": False, "risk_signals": []})
+
+    def semantic(self, **overrides) -> str:
+        payload = {
+            "reviewer": "fresh read-only subagent",
+            "model": "test-model",
+            "degraded": False,
+            "domains_reviewed": ["Business Correctness", "Authentication & Sessions"],
+            "findings": [],
+            "summary": "reviewed the whole diff",
+        }
+        payload.update(overrides)
+        return self.json_file("semantic.json", payload)
+
+    def evaluate(self, *extra: str, classification="MEDIUM", with_classification=True):
+        args = ["--action", "evaluate", "--repos", "smart5-backend", "--plan-sha256", PLAN_SHA]
+        if with_classification:
+            args += ["--classification-json", self.classification(classification)]
+        return self.run_cli(*args, *extra)
+
+    def sidecar(self, number: int = 1) -> dict:
+        return json.loads((self.reviews / TASK / f"review-attempt-{number:03d}.json").read_text(encoding="utf-8"))
+
+
+class TestChangeCollection(ReviewFixture):
+    def test_committed_work_is_reviewed_not_ignored(self):
+        """The E03-008 review listed '(No uncommitted changes detected)' after the work was committed."""
+        self.commit_work({"app/modules/cycles/service.py": "def add(a: int, b: int) -> int:\n    return a + b\n"})
+        files, _diff = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        self.assertEqual(files["smart5-backend"], ["app/modules/cycles/service.py"])
+
+    def test_committed_and_uncommitted_work_are_both_listed(self):
+        self.commit_work({"app/a.py": "a = 1\n"})
+        write(self.backend, "app/b.py", "b = 2\n")
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        self.assertEqual(sorted(files["smart5-backend"]), ["app/a.py", "app/b.py"])
+
+    def test_deleted_files_are_not_scanned_but_are_listed(self):
+        git(self.backend, "switch", "-c", "task")
+        git(self.backend, "rm", "-q", "README.md")
+        git(self.backend, "commit", "-m", "remove")
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        self.assertEqual(files["smart5-backend"], ["README.md"])
+        self.assertEqual(tr.scan_craftsmanship_violations(self.ws, files), [])
+
+    def test_unicode_and_space_paths_survive(self):
+        self.commit_work({"app/Tiếng Việt (1).py": "x = 1\n"})
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        self.assertEqual(files["smart5-backend"], ["app/Tiếng Việt (1).py"])
+
+    def test_renamed_file_is_one_entry_with_its_new_path(self):
+        write(self.backend, "app/old.py", "x = 1\n" * 40)
+        git(self.backend, "add", "-A")
+        git(self.backend, "commit", "-m", "add")
+        git(self.backend, "switch", "-c", "task")
+        git(self.backend, "mv", "app/old.py", "app/new.py")
+        git(self.backend, "commit", "-m", "rename")
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        self.assertEqual(files["smart5-backend"], ["app/new.py"])
+
+    def test_committed_violation_is_found_by_the_scan(self):
+        self.commit_work({"app/modules/x.py": "def f(a: Any) -> Any:\n    return a\n"})
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        rules = {f["rule"] for f in tr.scan_craftsmanship_violations(self.ws, files)}
+        self.assertIn("STRICT_TYPING_NO_ANY", rules)
+
+    def test_repository_that_is_not_a_git_repo_is_skipped(self):
+        (self.ws / "smart5-frontend").mkdir()
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-frontend"])
+        self.assertEqual(files, {})
+
+
+class TestAttributionRegex(unittest.TestCase):
+    def scan(self, text: str) -> list[dict]:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_root = Path(tmp)
+            (ws_root / "smart5-docs").mkdir()
+            (ws_root / "smart5-docs" / "note.md").write_text(text, encoding="utf-8")
+            return tr.scan_craftsmanship_violations(ws_root, {"smart5-docs": ["note.md"]})
+
+    def test_attribution_phrases_are_found(self):
+        # Built at run time so this file does not itself contain attribution text.
+        samples = [
+            "# Generated " + "by AI",
+            "Co-authored" + "-by: Claude <x@y>",
+            "co-authored" + "-by: Gemini",
+            "Generated " + "with ChatGPT",
+            "Co-Authored" + "-By: Copilot",
+        ]
+        for text in samples:
+            with self.subTest(text=text):
+                self.assertTrue(self.scan(text), text)
+
+    def test_ordinary_documents_about_ai_assistants_are_not_flagged(self):
+        for text in ["The AI assistant routing rules are in the KB.", "Use an AI assistant to draft; humans approve.", "ai assistant", "Billy owns the AI pipeline."]:
+            with self.subTest(text=text):
+                self.assertEqual(self.scan(text), [], text)
+
+
+class TestFailClosed(ReviewFixture):
+    def test_clean_committed_work_is_approved_and_writes_both_files(self):
+        self.commit_work({"app/modules/clean.py": "def add(a: int, b: int) -> int:\n    return a + b\n"})
+        result = self.evaluate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("APPROVED_TO_COMMIT", result.stdout)
+        self.assertTrue((self.reviews / TASK / "review-attempt-001.md").is_file())
+        self.assertTrue((self.reviews / TASK / "review-attempt-001.json").is_file())
+
+    def test_malformed_findings_json_exits_two_and_writes_nothing(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--findings-json", self.json_file("bad.json", "{not json"))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("findings", result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_findings_that_are_not_a_list_exit_two(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--findings-json", self.json_file("dict.json", {"id": "F-1"}))
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_finding_missing_severity_or_status_exits_two_before_any_write(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        for finding in [{"id": "F-1", "status": "OPEN"}, {"id": "F-2", "severity": "P1"}, {"id": "F-3", "severity": "P9", "status": "OPEN"}, {"id": "F-4", "severity": "P1", "status": "MAYBE"}]:
+            with self.subTest(finding=finding):
+                result = self.evaluate("--findings-json", self.json_file("f.json", [finding]))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse((self.reviews / TASK).exists())
+
+    def test_inline_json_string_is_still_accepted(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        inline = json.dumps([{"id": "F-1", "severity": "P3", "status": "OPEN", "domain": "Maintainability & Hygiene", "description": "nit"}])
+        result = self.evaluate("--findings-json", inline)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_open_p1_finding_requires_remediation_and_exit_one(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        finding = [{"id": "F-1", "severity": "P1", "status": "OPEN", "domain": "Authorization & RBAC", "description": "missing check"}]
+        result = self.evaluate("--findings-json", self.json_file("f.json", finding))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("REMEDIATION_REQUIRED", result.stdout)
+        self.assertEqual(self.sidecar()["verdict"], "REMEDIATION_REQUIRED")
+
+    def test_pre_existing_p2_does_not_block_and_is_listed_separately(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        findings = [
+            {"id": "PRE-1", "severity": "P2", "status": "OPEN", "domain": "CI & Supply Chain", "description": "old", "scope_classification": "PRE_EXISTING_OUT_OF_SCOPE"},
+            {"id": "REQ-1", "severity": "P1", "status": "OPEN", "domain": "Security", "description": "dep", "is_preexisting": True, "scope_classification": "REQUIRED_DEPENDENCY"},
+        ]
+        result = self.evaluate("--findings-json", self.json_file("f.json", findings))
+        self.assertEqual(result.returncode, 1, "a REQUIRED_DEPENDENCY finding still blocks")
+        only_pre = self.evaluate("--findings-json", self.json_file("g.json", findings[:1]))
+        self.assertEqual(only_pre.returncode, 0, only_pre.stdout + only_pre.stderr)
+        self.assertEqual(self.sidecar(2)["blocking_findings"], 0)
+        self.assertEqual(self.sidecar(2)["pre_existing_findings"], 1)
+
+    def test_resolved_and_p3_findings_never_block(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        findings = [
+            {"id": "F-1", "severity": "P0", "status": "RESOLVED", "domain": "Business Correctness", "description": "fixed"},
+            {"id": "F-2", "severity": "P3", "status": "OPEN", "domain": "Maintainability & Hygiene", "description": "nit"},
+        ]
+        self.assertEqual(self.evaluate("--findings-json", self.json_file("f.json", findings)).returncode, 0)
+
+    def test_scripted_violation_in_committed_code_blocks(self):
+        self.commit_work({"app/modules/x.py": "def f(a: Any) -> Any:\n    return a\n"})
+        result = self.evaluate()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("STRICT_TYPING_NO_ANY", result.stdout)
+
+    def test_evaluate_without_a_classification_exits_two(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate(with_classification=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--classification-json", result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_classification_json_without_a_valid_class_exits_two(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        bad = self.json_file("c.json", {"classification": "SUPER"})
+        result = self.run_cli("--action", "evaluate", "--repos", "smart5-backend", "--classification-json", bad)
+        self.assertEqual(result.returncode, 2)
+
+    def test_no_changed_files_exits_two(self):
+        result = self.evaluate()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("no changed files", result.stderr)
+
+    def test_micro_review_json_must_be_a_list_of_objects(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--micro-reviews-json", self.json_file("m.json", {"phase": "x"}))
+        self.assertEqual(result.returncode, 2)
+
+    def test_attempt_numbers_increase_and_files_are_never_overwritten(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        self.evaluate()
+        first = (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8")
+        self.evaluate()
+        self.assertTrue((self.reviews / TASK / "review-attempt-002.md").is_file())
+        self.assertEqual((self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8"), first)
+
+
+class TestSemanticReview(ReviewFixture):
+    def test_heavy_without_a_semantic_review_exits_two(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate(classification="HEAVY")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--semantic-review-json", result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_critical_without_a_semantic_review_exits_two(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        self.assertEqual(self.evaluate(classification="CRITICAL").returncode, 2)
+
+    def test_medium_and_light_do_not_need_one(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        self.assertEqual(self.evaluate(classification="MEDIUM").returncode, 0)
+        self.assertEqual(self.evaluate(classification="LIGHT").returncode, 0)
+
+    def test_heavy_with_a_semantic_review_is_approved_and_recorded(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--semantic-review-json", self.semantic(), classification="HEAVY")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = self.sidecar()["semantic_review"]
+        self.assertEqual(record["reviewer"], "fresh read-only subagent")
+        self.assertFalse(record["degraded"])
+        self.assertIn("SEMANTIC_REVIEW", (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8"))
+
+    def test_semantic_findings_join_the_gate(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        finding = {"id": "SEM-1", "severity": "P2", "status": "OPEN", "domain": "Business Correctness", "description": "lost update", "location": "app/x.py:3"}
+        result = self.evaluate("--semantic-review-json", self.semantic(findings=[finding]), classification="CRITICAL")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.sidecar()["verdict"], "REMEDIATION_REQUIRED")
+
+    def test_degraded_review_is_recorded_not_hidden(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--semantic-review-json", self.semantic(degraded=True, degraded_reason="Sonnet quota 0%"), classification="HEAVY")
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(self.sidecar()["semantic_review"]["degraded"])
+        self.assertIn("DEGRADED_VERIFICATION", (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8"))
+
+    def test_semantic_review_missing_required_fields_exits_two(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--semantic-review-json", self.json_file("s.json", {"reviewer": "x"}), classification="HEAVY")
+        self.assertEqual(result.returncode, 2)
+
+    def test_a_semantic_review_that_reviewed_no_domain_is_rejected(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.evaluate("--semantic-review-json", self.semantic(domains_reviewed=[]), classification="HEAVY")
+        self.assertEqual(result.returncode, 2)
+
+    def test_the_review_class_is_never_below_the_computed_one(self):
+        """A migration is CRITICAL by path, so declaring MEDIUM cannot skip the semantic review."""
+        self.commit_work({"alembic/versions/0010_x.py": "x = 1\n"})
+        result = self.evaluate(classification="MEDIUM")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("CRITICAL", result.stderr)
+
+
+class TestSidecar(ReviewFixture):
+    def test_sidecar_binds_the_review_to_the_exact_content(self):
+        head = self.commit_work({"app/modules/clean.py": "x = 1\n", "app/modules/other.py": "y = 2\n"})
+        self.assertEqual(self.evaluate().returncode, 0)
+        data = self.sidecar()
+        repo = data["repositories"]["smart5-backend"]
+        self.assertEqual(data["task_id"], TASK)
+        self.assertEqual(data["plan_sha256"], PLAN_SHA)
+        self.assertEqual(data["classification"], "MEDIUM")
+        self.assertEqual(repo["head"], head)
+        self.assertEqual(repo["merge_base"], git(self.backend, "rev-parse", "main"))
+        self.assertEqual(sorted(repo["files"]), ["app/modules/clean.py", "app/modules/other.py"])
+        self.assertEqual(repo["content_fingerprint"], ws.content_fingerprint(self.backend, repo["files"], rev="HEAD"))
+        self.assertEqual(len(data["review_id"]), 64)
+
+    def test_fingerprint_taken_before_the_commit_matches_after_it(self):
+        git(self.backend, "switch", "-c", "task")
+        write(self.backend, "app/modules/clean.py", "x = 1\n")
+        self.assertEqual(self.evaluate().returncode, 0)
+        before = self.sidecar()["repositories"]["smart5-backend"]
+        git(self.backend, "add", "-A")
+        git(self.backend, "commit", "-m", "work")
+        self.assertEqual(before["content_fingerprint"], ws.content_fingerprint(self.backend, before["files"], rev="HEAD"))
+
+    def test_fingerprint_changes_when_the_code_is_edited_after_the_review(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        self.evaluate()
+        recorded = self.sidecar()["repositories"]["smart5-backend"]
+        write(self.backend, "app/modules/clean.py", "x = 2\n")
+        git(self.backend, "add", "-A")
+        git(self.backend, "commit", "-m", "late edit")
+        self.assertNotEqual(recorded["content_fingerprint"], ws.content_fingerprint(self.backend, recorded["files"], rev="HEAD"))
+
+    def test_sidecar_lists_domain_treatment_for_the_22_domains(self):
+        self.commit_work({"app/modules/auth/service.py": "x = 1\n"})
+        self.assertEqual(self.evaluate("--semantic-review-json", self.semantic(), classification="CRITICAL").returncode, 0)
+        domains = {d["domain"]: d for d in self.sidecar()["domains"]}
+        self.assertEqual(len(domains), 22)
+        self.assertEqual(domains["Authentication & Sessions"]["treatment"], "SEMANTIC_REVIEW")
+        self.assertEqual(domains["Backup & Recovery"]["treatment"], "NOT_APPLICABLE")
+
+    def test_without_a_semantic_review_applicable_domains_are_mechanical_only(self):
+        self.commit_work({"app/modules/cycles/service.py": "x = 1\n"})
+        self.assertEqual(self.evaluate().returncode, 0)
+        domains = {d["domain"]: d for d in self.sidecar()["domains"]}
+        self.assertEqual(domains["Business Correctness"]["treatment"], "MECHANICAL_ONLY")
+
+    def test_markdown_report_has_no_unconditional_preflight_pass_rows(self):
+        self.commit_work({"app/modules/cycles/service.py": "x = 1\n"})
+        self.evaluate()
+        report = (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8")
+        self.assertNotIn("PREFLIGHT_PASS", report)
+        self.assertIn("MECHANICAL_ONLY", report)
+        self.assertIn("NOT_APPLICABLE", report)
+        self.assertIn("app/modules/cycles/service.py", report)
+        self.assertIn(PLAN_SHA[:12], report)
+
+    def test_markdown_report_lists_committed_files_under_scoped_files(self):
+        self.commit_work({"app/modules/cycles/service.py": "x = 1\n"})
+        self.evaluate()
+        report = (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8")
+        self.assertNotIn("No uncommitted changes detected", report)
+
+    def test_a_semantic_review_is_bound_to_the_diff_it_reviewed(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        semantic = self.semantic(content_fingerprint="0" * 64)
+        result = self.evaluate("--semantic-review-json", semantic, classification="HEAVY")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("fingerprint", result.stderr)
+
+    def test_a_semantic_review_with_the_matching_fingerprint_is_accepted(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        fingerprint = tr.combined_fingerprint(self.ws, files)
+        result = self.evaluate("--semantic-review-json", self.semantic(content_fingerprint=fingerprint), classification="HEAVY")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class TestOtherActions(ReviewFixture):
+    def test_diff_action_lists_committed_files_and_prints_the_diff(self):
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("app/modules/clean.py", result.stdout)
+        self.assertIn("+x = 1", result.stdout)
+
+    def test_preflight_action_still_exits_one_on_a_violation_and_writes_nothing(self):
+        self.commit_work({"app/modules/x.py": "def f(a: Any):\n    return a\n"})
+        result = self.run_cli("--action", "preflight", "--repos", "smart5-backend")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("STRICT_TYPING_NO_ANY", result.stdout)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_default_repos_still_include_the_three_application_repositories(self):
+        result = self.run_cli("--action", "diff")
+        self.assertEqual(result.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,6 +17,7 @@ SCRIPTS_DIR = REPO_ROOT / "core-skills" / "audit-task" / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import classify_change as cc  # noqa: E402
+import validate_audit_evidence  # noqa: E402,F401
 from workspace_state import Change  # noqa: E402
 
 BE, FE, GW, DOCS, KB, SKILL = (
@@ -334,6 +335,107 @@ class TestSignals(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(payload))["classification"], "CRITICAL")
         self.assertEqual(payload["audit_depth"], "HIGH")
         self.assertTrue(payload["requires_pg_evidence"])
+
+
+class TestDomainApplicability(unittest.TestCase):
+    """The 22 audit domains: which ones a change touches, and an AUTO reason for the rest."""
+
+    def applicability(self, *specs, lines=None):
+        return {d["domain"]: d for d in cc.domain_applicability(changes(*specs), lines)}
+
+    def test_names_match_the_validator_canonical_list_in_order(self):
+        import validate_audit_evidence as vae
+
+        result = cc.domain_applicability(changes(f"{DOCS}:README.md"))
+        self.assertEqual([d["domain"] for d in result], vae.ALL_22_DOMAINS)
+
+    def test_a_documentation_change_applies_only_the_always_domains(self):
+        domains = self.applicability(f"{DOCS}:README.md")
+        applying = sorted(name for name, d in domains.items() if d["applies"])
+        self.assertEqual(applying, ["Maintainability & Hygiene", "Requirements, Traceability & KB Drift"])
+
+    def test_every_not_applicable_domain_has_an_auto_reason_with_its_rule_id(self):
+        for name, domain in self.applicability(f"{DOCS}:README.md").items():
+            if not domain["applies"]:
+                with self.subTest(domain=name):
+                    self.assertRegex(domain["reason"], r"^AUTO: .+ \[[A-Z0-9-]+\]$")
+                    self.assertTrue(domain["rule_id"])
+
+    def test_applying_domains_name_the_file_that_triggered_them(self):
+        domains = self.applicability(f"{BE}:alembic/versions/0010_x.py:A")
+        self.assertTrue(domains["Database & Migrations"]["applies"])
+        self.assertIn("alembic/versions/0010_x.py", domains["Database & Migrations"]["reason"])
+        self.assertTrue(domains["Backup & Recovery"]["applies"])
+
+    def test_code_applies_business_correctness_and_testing_quality(self):
+        domains = self.applicability(f"{BE}:app/modules/cycles/schemas.py")
+        self.assertTrue(domains["Business Correctness"]["applies"])
+        self.assertTrue(domains["Testing Quality"]["applies"])
+        self.assertFalse(domains["Database & Migrations"]["applies"])
+        self.assertFalse(domains["Frontend UI States"]["applies"])
+
+    def test_documentation_does_not_apply_business_correctness(self):
+        self.assertFalse(self.applicability(f"{DOCS}:README.md")["Business Correctness"]["applies"])
+
+    def test_auth_code_applies_authentication_authorization_and_pii(self):
+        domains = self.applicability(f"{BE}:app/modules/auth/service.py")
+        for name in ["Authentication & Sessions", "Data & Privacy (PII)"]:
+            self.assertTrue(domains[name]["applies"], name)
+
+    def test_route_decorator_line_applies_authorization_only_in_the_api_folder(self):
+        path = "app/api/v1/endpoints/cycles.py"
+        applies = self.applicability(f"{BE}:{path}", lines={(BE, path): ["@router.post('/x')"]})
+        plain = self.applicability(f"{BE}:{path}")
+        self.assertTrue(applies["Authorization & RBAC"]["applies"])
+        self.assertFalse(plain["Authorization & RBAC"]["applies"])
+
+    def test_frontend_components_apply_ui_states_and_accessibility(self):
+        domains = self.applicability(f"{FE}:src/features/cycles/CyclePage.tsx")
+        self.assertTrue(domains["Frontend UI States"]["applies"])
+        self.assertTrue(domains["Accessibility (WCAG 2.1 AA) & UX"]["applies"])
+
+    def test_workflow_and_dependency_files_apply_supply_chain_domains(self):
+        domains = self.applicability(f"{BE}:.github/workflows/ci.yml", f"{BE}:uv.lock")
+        self.assertTrue(domains["CI & Supply Chain"]["applies"])
+        self.assertTrue(domains["Dependencies & Licenses"]["applies"])
+
+    def test_dockerfile_from_line_applies_ci_supply_chain(self):
+        domains = self.applicability(f"{BE}:Dockerfile", lines={(BE, "Dockerfile"): ["FROM python:3.12-slim"]})
+        self.assertTrue(domains["CI & Supply Chain"]["applies"])
+        self.assertTrue(domains["Infrastructure & Containers"]["applies"])
+
+    def test_ai_domains_apply_to_the_jobs_module_only(self):
+        domains = self.applicability(f"{BE}:app/modules/jobs/service.py")
+        for name in ["AI & Model Security", "AI Quality & Governance", "RAG & Chatbot Provenance"]:
+            self.assertTrue(domains[name]["applies"], name)
+        quiet = self.applicability(f"{BE}:app/modules/cycles/service.py")
+        self.assertFalse(quiet["AI & Model Security"]["applies"])
+
+    def test_gateway_files_apply_infrastructure(self):
+        self.assertTrue(self.applicability(f"{GW}:compose.yaml")["Infrastructure & Containers"]["applies"])
+
+    def test_deleted_or_renamed_files_count(self):
+        result = {d["domain"]: d for d in cc.domain_applicability([Change(BE, "app/utils/x.py", "R", old_path="alembic/versions/0003_x.py")])}
+        self.assertTrue(result["Database & Migrations"]["applies"])
+
+    def test_rules_file_declares_exactly_the_22_domains(self):
+        rules = cc.load_rules()
+        self.assertEqual(len(rules["domains"]), 22)
+        self.assertEqual(len({d["domain"] for d in rules["domains"]}), 22)
+        for entry in rules["domains"]:
+            self.assertTrue(entry["id"] and entry["domain"], entry)
+
+    def test_result_is_included_in_the_classification_payload_via_the_cli(self):
+        out = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "classify_change.py"), "--paths", f"{BE}:alembic/versions/0010_x.py", "--with-domains"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        data = json.loads(out.stdout)
+        self.assertEqual(len(data["domains"]), 22)
+        self.assertTrue(next(d for d in data["domains"] if d["domain"] == "Database & Migrations")["applies"])
 
 
 class TestHistoryBacktest(unittest.TestCase):

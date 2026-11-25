@@ -1,6 +1,8 @@
 # Developer Code Review & Risk Audit Report Template
 
-Path: `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`
+Path: `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`, with a JSON sidecar `review-attempt-<NNN>.json` next to it.
+
+`task_reviewer.py evaluate` writes both files; this template documents the layout. The report lists committed and uncommitted files, the classification and audit depth, the plan and content fingerprints, an independent-semantic-review section (required for `HEAVY` and `CRITICAL`), and a domain table whose treatment is `SEMANTIC_REVIEW`, `MECHANICAL_ONLY` or `NOT_APPLICABLE`. It has no unconditional `PREFLIGHT_PASS` rows.
 
 ```markdown
 # Developer Code Review & Risk Audit Report: [TASK-ID] — Attempt [NNN]

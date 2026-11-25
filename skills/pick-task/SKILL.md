@@ -158,19 +158,24 @@ Before creating the local commit, perform an independent developer-grade code re
    - **Gateway**: Network isolation (`gateway_net` vs `internal_net`), zero host-published internal ports.
    - **All Repos**: Conventional commits, zero AI attribution in source comments or headers.
 3. **Risk-Scoped Audit Preflight**:
-   - Preflight the task diff against the relevant subset of the 22 expanded domains (e.g. Auth/Sessions for E01, Database/Migrations for schema tasks, Frontend UI States for UI tasks).
+   - Classify the diff: `python3 <skill-root>/scripts/classify_change.py --workspace <workspace-root> --repos <affected-repos> --include-worktree --declared <class from the plan header> --with-domains > classification.json`.
+   - **`HEAVY` or `CRITICAL`**: run the independent semantic review in `references/semantic-review.md` (a fresh read-only subagent) and keep its JSON. `evaluate` refuses to approve these tasks without it.
+   - **`MEDIUM` or `LIGHT`**: the scripted checks are the review; the audit performs the domain audit.
 4. **Execute Review Evaluation & Generate Evidence**:
    ```bash
    python3 <skill-root>/scripts/task_reviewer.py \
      --task-id <TASK-ID> \
      --reviewer "<member_id> (developer review)" \
      --repos <affected-repos> \
+     --classification-json classification.json \
+     [--semantic-review-json semantic.json] [--findings-json extra.json] [--micro-reviews-json micro.json] \
      --action evaluate
    ```
-   - Generates immutable review evidence at:
-     `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`
+   - The command reads committed and uncommitted work, so run it before or after the commit.
+   - Malformed JSON, a missing classification, a missing semantic review or no changed files exit 2 and write nothing. It never approves on an input it could not read.
+   - Generates immutable evidence at `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md` and `review-attempt-<NNN>.json` (plan digest, per-repository head and merge base, content fingerprints). `audit_preflight.py` compares those fingerprints with HEAD.
 5. **Enforce P0–P2 Remediation Gate**:
-   - **P0 (Blocker)** / **P1 (Critical)** / **P2 (Major)**: Automatically results in `REMEDIATION_REQUIRED`.
+   - **P0 (Blocker)** / **P1 (Critical)** / **P2 (Major)**: results in `REMEDIATION_REQUIRED` when the finding is task-related. A finding marked `PRE_EXISTING_OUT_OF_SCOPE` is recorded for the backlog and does not block (`REQUIRED_DEPENDENCY` always blocks).
    - **MANDATORY GATE — COMMIT BLOCKED**: The developer CANNOT commit code while any P0, P1, or P2 finding remains OPEN. Remediate issues immediately, re-run quality gates, and re-execute review evaluation until verdict is `APPROVED_TO_COMMIT`.
    - **P3 (Minor / Suggestion)**: Non-blocking; noted for future polish.
 

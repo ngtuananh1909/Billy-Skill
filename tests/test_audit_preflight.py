@@ -20,6 +20,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import audit_preflight as pf  # noqa: E402
 import pg_test_run  # noqa: E402
+import workspace_state as workspace_state_module  # noqa: E402
 
 TASK = "TASK-E00-001"
 AWAITING = "🧪 IMPLEMENTED_AWAITING_AUDIT"
@@ -133,6 +134,10 @@ class PreflightFixture(unittest.TestCase):
     def message_of(self, report, check_id: str) -> str:
         return next(c.message for c in report.checks if c.check_id == check_id)
 
+    def failed_ids(self, report) -> list[str]:
+        """Check ids that failed, ignoring the review checks (these fixtures have no pre-commit review)."""
+        return [c.check_id for c in report.checks if c.status == "FAIL" and c.check_id not in {"REVIEW_PRESENT", "SEMANTIC_REVIEW"}]
+
 
 class TestValidFixture(PreflightFixture):
     def test_valid_task_passes_every_check_and_exits_zero(self):
@@ -144,7 +149,7 @@ class TestValidFixture(PreflightFixture):
             [c.check_id for c in report.checks],
             [
                 "TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-                "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "GATES_AT_COMMIT", "PG_EVIDENCE",
+                "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
             ],
         )
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS")
@@ -357,7 +362,7 @@ class TestClassification(PreflightFixture):
         self.assertIn("LIGHT", message)
         self.assertIn("CRIT-MIGRATION", message)
         self.assertIn("PostgreSQL", message)
-        self.assertEqual(report.exit_code, 0, [(c.check_id, c.status, c.message) for c in report.checks])
+        self.assertNotIn("CLASSIFICATION", self.failed_ids(report))
 
     def test_declared_class_equal_to_computed_passes(self):
         self.build(repo_cell="Backend", plan_text=self.header("CRITICAL"), branch_work=self.MIGRATION)
@@ -518,7 +523,7 @@ class TestSkillGates(PreflightFixture):
         report, _ = self.skill_gates({"core-skills/pick-task/scripts/x.py": "x\n"}, RecordingRunner(fail={full: (1, "FAILED (failures=5)")}))
         self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "WARN")
         self.assertIn("full suite", self.message_of(report, "GATES_AT_COMMIT"))
-        self.assertEqual(report.exit_code, 0)
+        self.assertNotIn("GATES_AT_COMMIT", self.failed_ids(report))
 
     def test_a_targeted_module_failure_fails(self):
         failing = ("python3", "-m", "unittest", "tests.test_pick_task_review")
@@ -699,7 +704,7 @@ class TestPlanScope(PreflightFixture):
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
         self.assertIn("header", self.message_of(report, "PLAN_SCOPE"))
-        self.assertEqual(report.exit_code, 0)
+        self.assertNotIn("PLAN_SCOPE", self.failed_ids(report))
 
     def test_header_without_declared_files_warns(self):
         self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM"), branch_work={"smart5-backend": {"app/x.py": "x\n"}})
@@ -801,7 +806,7 @@ class TestKbPins(PreflightFixture):
     def test_impact_verify_only_warns(self):
         report = self.scenario(impact="VERIFY_ONLY")
         self.assertEqual(self.status_of(report, "KB_PINS"), "WARN")
-        self.assertEqual(report.exit_code, 0)
+        self.assertNotIn("KB_PINS", self.failed_ids(report))
 
     def test_update_required_with_a_stale_pin_fails(self):
         report = self.scenario(impact="UPDATE_REQUIRED", pin_content="v1\n")
@@ -868,6 +873,121 @@ class TestKbPins(PreflightFixture):
         report = self.scenario(impact="NONE", map_override="{not json")
         self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
         self.assertIn("KNOWLEDGE_MAP.json", self.message_of(report, "KB_PINS"))
+
+
+class TestReviewBinding(PreflightFixture):
+    """The pre-commit review must exist, cover the committed content, and (HEAVY or CRITICAL) include a semantic review."""
+
+    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    MIGRATION = {"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
+
+    def write_sidecar(self, info, *, classification="MEDIUM", files=None, fingerprint=None, verdict="APPROVED_TO_COMMIT", semantic=None, number=1, repo="smart5-backend"):
+        repo_path = self.ws / repo
+        paths = files or sorted(c.path for c in workspace_state_module.committed_changes(repo_path, workspace_state_module.merge_base(repo_path, "main", "origin/main"), "HEAD"))
+        actual = workspace_state_module.content_fingerprint(repo_path, paths, rev="HEAD")
+        payload = {
+            "schema_version": 1,
+            "task_id": TASK,
+            "attempt": number,
+            "verdict": verdict,
+            "classification": classification,
+            "semantic_review": semantic,
+            "repositories": {repo: {"files": paths, "content_fingerprint": fingerprint or actual, "head": "x", "merge_base": "y"}},
+        }
+        directory = info["docs"] / "agent-work" / "reviews" / TASK
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"review-attempt-{number:03d}.json").write_text(json.dumps(payload), encoding="utf-8")
+        (directory / f"review-attempt-{number:03d}.md").write_text("# review\n", encoding="utf-8")
+        git(info["docs"], "add", "-A")
+        git(info["docs"], "commit", "-m", f"review {number}")
+
+    def semantic(self, degraded=False):
+        return {"reviewer": "fresh subagent", "model": "m", "degraded": degraded, "domains_reviewed": ["Business Correctness"], "findings": [], "summary": "ok"}
+
+    def test_no_review_at_all_fails(self):
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL")
+        self.assertIn("no pre-commit review", self.message_of(report, "REVIEW_PRESENT"))
+
+    def test_matching_approved_review_passes(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.write_sidecar(info)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "PASS", self.message_of(report, "REVIEW_PRESENT"))
+        self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "SKIP")
+
+    def test_code_edited_after_the_review_fails_with_the_file_name(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.write_sidecar(info, fingerprint="0" * 64)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL")
+        self.assertIn("changed since the review", self.message_of(report, "REVIEW_PRESENT"))
+
+    def test_a_file_changed_that_the_review_never_listed_fails(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.write_sidecar(info, files=["README.md"])
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL")
+        self.assertIn("app/modules/cycles/schemas.py", self.message_of(report, "REVIEW_PRESENT"))
+
+    def test_remediation_required_verdict_fails(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.write_sidecar(info, verdict="REMEDIATION_REQUIRED")
+        self.assertEqual(self.status_of(self.run_preflight(), "REVIEW_PRESENT"), "FAIL")
+
+    def test_the_latest_attempt_is_the_one_that_counts(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.write_sidecar(info, verdict="REMEDIATION_REQUIRED", number=1)
+        self.write_sidecar(info, number=2)
+        self.assertEqual(self.status_of(self.run_preflight(), "REVIEW_PRESENT"), "PASS")
+
+    def test_legacy_markdown_only_review_warns(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        directory = info["docs"] / "agent-work" / "reviews" / TASK
+        directory.mkdir(parents=True)
+        (directory / "review-attempt-001.md").write_text("# legacy review\n", encoding="utf-8")
+        git(info["docs"], "add", "-A")
+        git(info["docs"], "commit", "-m", "legacy review")
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "WARN")
+        self.assertIn("no JSON sidecar", self.message_of(report, "REVIEW_PRESENT"))
+        self.assertEqual(report.exit_code, 0)
+
+    def test_corrupt_sidecar_fails(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        directory = info["docs"] / "agent-work" / "reviews" / TASK
+        directory.mkdir(parents=True)
+        (directory / "review-attempt-001.json").write_text("{broken", encoding="utf-8")
+        git(info["docs"], "add", "-A")
+        git(info["docs"], "commit", "-m", "bad")
+        self.assertEqual(self.status_of(self.run_preflight(), "REVIEW_PRESENT"), "FAIL")
+
+    def test_heavy_task_without_a_semantic_review_fails(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        self.write_sidecar(info, classification="CRITICAL", semantic=None)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "FAIL")
+        self.assertIn("CRITICAL", self.message_of(report, "SEMANTIC_REVIEW"))
+
+    def test_heavy_task_with_a_semantic_review_passes(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic())
+        self.assertEqual(self.status_of(self.run_preflight(), "SEMANTIC_REVIEW"), "PASS")
+
+    def test_degraded_semantic_review_warns(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic(degraded=True))
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "WARN")
+        self.assertIn("DEGRADED_VERIFICATION", self.message_of(report, "SEMANTIC_REVIEW"))
+        self.assertEqual(report.exit_code, 0)
+
+    def test_class_is_taken_from_the_real_diff_not_from_the_review_file(self):
+        """A review that claims MEDIUM for a migration cannot skip the semantic review."""
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        self.write_sidecar(info, classification="MEDIUM", semantic=None)
+        self.assertEqual(self.status_of(self.run_preflight(), "SEMANTIC_REVIEW"), "FAIL")
 
 
 class TestCommandLine(PreflightFixture):
