@@ -674,6 +674,31 @@ class TestScannerQuotingRound3(unittest.TestCase):
         self.assertEqual(self.scan(single), [])
 
 
+class TestPartialWriteRound4(unittest.TestCase):
+    def test_a_failed_write_removes_the_files_it_created(self):
+        import builtins
+        import unittest.mock
+
+        real_open = builtins.open
+        calls = {"count": 0}
+
+        def failing_open(path, mode="r", *args, **kwargs):
+            handle = real_open(path, mode, *args, **kwargs)
+            if str(path).endswith(".md") and "x" in mode:
+                calls["count"] += 1
+                handle.close()
+                raise OSError("disk full")
+            return handle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "TASK"
+            with unittest.mock.patch.object(tr, "open", failing_open, create=True):
+                with self.assertRaises(OSError):
+                    tr.write_attempt(directory, lambda n: "report", lambda n: "{}")
+            self.assertEqual(list(directory.glob("review-attempt-*")), [])
+        self.assertEqual(calls["count"], 1)
+
+
 class TestWriteFailureRound3(ReviewFixture):
     def test_an_unwritable_reviews_directory_exits_two_not_one(self):
         self.commit_work({"app/a.py": "a = 1\n"})

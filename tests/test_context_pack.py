@@ -319,6 +319,15 @@ class TestReceipt(PackFixture):
         # the only remaining conflict is the draft KB-PROD-001 entry of this fixture, not the SPEC
         self.assertIn("stale KB: KB-PROD-001", receipt)
 
+    def test_an_a_ext_task_that_only_reads_the_spec_still_needs_it(self):
+        (self.docs / "specs" / "SPEC-E02.md").unlink()
+        tasks = (self.docs / "agent-work" / "TASKS.md").read_text(encoding="utf-8")
+        tasks = tasks.replace("| TASK-E02-001 | Primary repo | SPEC-E02 | None | SPEC-E02 | B |", "| TASK-E02-001 | Primary repo | SPEC-E02 | None | SPEC-E02 | A-ext (security review) |")
+        (self.docs / "agent-work" / "TASKS.md").write_text(tasks, encoding="utf-8")
+        receipt = self.pack("TASK-E02-001").receipt
+        self.assertIn("SPEC-E02 file is missing", receipt)
+        self.assertIn("Decision: ASK_USER", receipt)
+
     def test_receipt_proceeds_when_nothing_is_blocking_or_stale(self):
         (self.docs / "agent-work" / "QUESTIONS.md").write_text("# Q\n", encoding="utf-8")
         (self.docs / "agent-work" / "DECISIONS.md").write_text(DECISIONS.replace("1" * 64, "1" * 64), encoding="utf-8")

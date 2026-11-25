@@ -53,7 +53,8 @@ PLACEHOLDER_PATTERNS = [
 
 
 
-# Free-form notes auditors attach to a BLOCKED or constrained attempt. They carry no verdict weight.
+# Free-form notes auditors attach to an attempt. `note` and `environment_constraint` carry no verdict weight;
+# `gate_integrity_blocker` is read by derive_verdict.py and always ends in BLOCKED.
 NOTE_RECORD_TYPES = frozenset({"note", "environment_constraint", "gate_integrity_blocker"})
 
 
@@ -133,7 +134,7 @@ def validate_evidence(
         elif rec_type == "command_evidence":
             command_records.append(rec)
         elif isinstance(rec_type, str) and rec_type in NOTE_RECORD_TYPES:
-            continue  # context for the reader; the verdict engine never reads it
+            continue  # context for the reader (derive_verdict.py reads only gate_integrity_blocker)
         else:
             # A record the verdict engine would ignore (for example a failed command typed "command") is
             # evidence that is silently lost, so it is rejected instead.

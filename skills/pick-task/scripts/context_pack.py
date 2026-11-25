@@ -194,7 +194,7 @@ def _spec_section(row: TaskRow, docs: Path, decisions: str) -> tuple[str, str, l
     if not ids:
         return "## SPEC\nThe task names no SPEC (Spec cell: " + (row.spec or "empty") + ").", "", []
     core, outline, conflicts = ["## SPEC"], ["## SPEC outline"], []
-    writes_the_spec = row.gate.strip().upper().startswith("A")
+    writes_the_spec = row.gate.strip().upper() == "A"  # "A-ext" tasks consume a SPEC; only a Gate A task writes it
     if writes_the_spec:
         core.append("- Gate A task: the SPEC is this task's own output, so a missing or unapproved SPEC is expected and is not a conflict.")
     for spec_id in ids:

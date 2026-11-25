@@ -109,11 +109,11 @@ flowchart TD
 
 | Verdict | Conditions | Next Proposed Status |
 | :--- | :--- | :--- |
-| **`PASS`** | 100% tasks v2 audited on `main`; zero task-related P0/P1/P2/P3 findings (pre-existing findings are only listed); clean integration. | `EPIC_READY` |
-| **`PASS_WITH_WARNINGS`** | 100% tasks v2 audited on `main`; zero task-related P0/P1/P2 findings; only P3 suggestions open. | `EPIC_READY` |
+| **`PASS`** | 100% tasks v2 audited on `main`; zero epic-level P0/P1/P2/P3 findings (each task's own pre-existing findings are listed in its attempt and do not count); clean integration. | `EPIC_READY` |
+| **`PASS_WITH_WARNINGS`** | 100% tasks v2 audited on `main`; zero epic-level P0/P1/P2 findings; only P3 suggestions open. | `EPIC_READY` |
 | **`PRE_INTEGRATION_PASSED`** | 100% tasks verified on feature branches; zero blocking findings. | `PRE_INTEGRATION_PASSED` |
 | **`INCOMPLETE`** | One or more tasks in epic are unfinished, unassigned, or legacy-v1 without retro-audit. | `EPIC_INCOMPLETE` |
-| **`EPIC_FAIL`** | One or more task-related P0, P1, or P2 findings discovered across tasks or integration boundaries. | `EPIC_FAIL` |
+| **`EPIC_FAIL`** | One or more P0, P1, or P2 findings discovered across tasks or integration boundaries (a task's own pre-existing findings do not count). | `EPIC_FAIL` |
 | **`BLOCKED`** | Dirty working tree in any repository, or missing required environment. | `BLOCKED` |
 | **`INVALID_EPIC`** | Epic ID not found in `TASKS.md` or governing SPEC file missing. | `INVALID_EPIC` |
 | **`STALE`** | Working tree or commit SHA modified during/after audit run. | `STALE` |

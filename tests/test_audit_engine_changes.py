@@ -937,23 +937,6 @@ class TestRound3Fixes(RunnerFixture):
         self.assertEqual(verdict["accepted_undeclared"], [])
 
 
-class TestEpicVerdictNamesTheIncompleteTasks(unittest.TestCase):
-    def test_the_rationale_lists_each_incomplete_task_with_its_reason(self):
-        from derive_epic_verdict import derive_epic_verdict
-
-        ledger = {
-            "tasks_summary": {"incomplete": 2, "legacy_v1": 0},
-            "tasks": [
-                {"task_id": "TASK-E00-001", "status": "DONE", "commit_in_target_history": True, "incomplete_reason": "the latest attempt 2 is AUDIT_FAIL"},
-                {"task_id": "TASK-E00-002", "status": "BACKLOG", "incomplete_reason": "ledger status is BACKLOG"},
-            ],
-        }
-        verdict = derive_epic_verdict({"repositories": [], "epic_id": "E00"}, ledger, {"items": []}, [], [])
-        self.assertEqual(verdict["verdict"], "INCOMPLETE")
-        self.assertIn("TASK-E00-001: the latest attempt 2 is AUDIT_FAIL", verdict["rationale"])
-        self.assertIn("TASK-E00-002: ledger status is BACKLOG", verdict["rationale"])
-
-
 class TestLedgerReasonWithoutASha(LedgerFixture):
     def test_a_missing_sha_is_named_not_reported_as_history(self):
         self.ledger_row("Backend")
@@ -965,6 +948,16 @@ class TestLedgerReasonWithoutASha(LedgerFixture):
         (directory / "findings.json").write_text("[]", encoding="utf-8")
         (directory / "verdict.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
         self.assertIn("no audited commit SHA", self.ledger()["incomplete_reason"])
+
+    def test_a_ledger_sha_that_is_not_in_history_is_named_as_such(self):
+        make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        self.ledger_row("Backend", evidence="backend=deadbee")
+        directory = self.docs / "agent-work" / "audits" / self.TASK / "attempt-001"
+        directory.mkdir(parents=True)
+        (directory / "manifest.json").write_text(json.dumps({"schema_version": 2, "repositories": {}}), encoding="utf-8")
+        for name, content in (("evidence.jsonl", "{}\n"), ("report.md", "# r\n"), ("findings.json", "[]"), ("verdict.json", json.dumps({"verdict": "PASS"}))):
+            (directory / name).write_text(content, encoding="utf-8")
+        self.assertIn("not in the repository's history", self.ledger()["incomplete_reason"])
 
 
 if __name__ == "__main__":

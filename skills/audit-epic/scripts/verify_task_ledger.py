@@ -260,7 +260,7 @@ def map_repo_name(repo_column: str) -> str:
     return "smart5-backend"
 
 
-def _incomplete_reason(task_status: str, audit_status: str, audit_info: dict, in_target: bool) -> str:
+def _incomplete_reason(task_status: str, audit_status: str, audit_info: dict, in_target: bool, commit_sha: str) -> str:
     """Why a task does not count as completed, in one phrase the epic report can show."""
     if task_status not in ("DONE", "READY_TO_PUBLISH"):
         return f"ledger status is {task_status}"
@@ -270,7 +270,7 @@ def _incomplete_reason(task_status: str, audit_status: str, audit_info: dict, in
         return "the latest attempt skipped the Phase 0 preflight (run without --workspace)"
     if audit_info["audit_verdict"] not in ("PASS", "PASS_WITH_WARNINGS"):
         return f"the latest attempt {audit_info.get('audit_attempt', '?')} is {audit_info['audit_verdict']}"
-    if not audit_info.get("commit_sha"):
+    if not commit_sha:
         return "no audited commit SHA is recorded"
     if not in_target:
         return "the audited commit is not in the repository's history"
@@ -341,7 +341,7 @@ def verify_task_ledger(
             completed_count += 1
         else:
             incomplete_count += 1
-            reason = _incomplete_reason(task_status, audit_status, audit_info, in_target)
+            reason = _incomplete_reason(task_status, audit_status, audit_info, in_target, commit_sha)
 
         tasks_evaluated.append(
             {

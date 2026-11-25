@@ -423,9 +423,14 @@ def write_attempt(task_dir: Path, build_markdown, build_json) -> tuple[int, Path
         markdown, sidecar = build_markdown(number), build_json(number)
         try:
             with open(json_path, "x", encoding="utf-8") as json_file:
-                with open(md_path, "x", encoding="utf-8") as md_file:
-                    md_file.write(markdown)
-                json_file.write(sidecar)
+                try:
+                    with open(md_path, "x", encoding="utf-8") as md_file:
+                        md_file.write(markdown)
+                    json_file.write(sidecar)
+                except OSError:
+                    for created in (md_path, json_path):
+                        created.unlink(missing_ok=True)
+                    raise
             return number, md_path, json_path
         except FileExistsError:
             continue
@@ -738,7 +743,7 @@ def main() -> int:
             reviews_dir / args.task_id, lambda n: render_report(ctx, n), lambda n: render_sidecar(ctx, n)
         )
     except (KeyError, TypeError, ValueError, AttributeError, OSError) as error:
-        return fail(f"the review could not be rendered or written, so no attempt exists ({type(error).__name__}: {error})")
+        return fail(f"the review could not be rendered or written, so no usable attempt was left behind ({type(error).__name__}: {error})")
     blocking = [f for f in all_findings if is_blocking(f)]
     print(f"Generated review report: {md_path}")
     print(f"Generated review sidecar: {json_path}")
