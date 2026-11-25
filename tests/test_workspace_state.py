@@ -216,6 +216,50 @@ class TestDigestBinding(unittest.TestCase):
         self.assertEqual(ws.find_digest_binding(text, "plan", "e" * 64), "DEC-AW-030")
 
 
+class TestSpecApprovalState(unittest.TestCase):
+    DIGEST = "1" * 64
+    OTHER = "2" * 64
+    DECISIONS = (
+        "### DEC-AW-003 — SPEC-E00 approved (Gate A)\n"
+        "- **Decision**: APPROVED as written.\n\n"
+        "### DEC-AW-007 — Approval of SPEC-E01 (Gate A)\n"
+        "- **Decision**: APPROVED by Billy.\n\n"
+        "### DEC-AW-008 — Approval of SPEC-E02 (Gate A — Re-confirmed with External Digest Binding)\n"
+        "- **Decision**: APPROVED with `spec_content_sha256: " + "1" * 64 + "`.\n\n"
+        "### DEC-AW-042 — Remediation batch\n"
+        "- `spec_content_sha256: " + "3" * 64 + "` binds specs/SPEC-E02-ADDENDUM-LAST-ADMIN-CONTINUITY.md\n\n"
+        "### DEC-AW-044 — Approval of SPEC-E03-ADDENDUM-ACCOUNT-PURGE (Gate A)\n"
+        "- `spec_content_sha256: " + "4" * 64 + "`\n"
+    )
+
+    def test_exact_digest_is_bound_even_when_the_heading_names_another_spec(self):
+        self.assertEqual(
+            ws.spec_approval_state(self.DECISIONS, "SPEC-E02-ADDENDUM-LAST-ADMIN-CONTINUITY", "3" * 64),
+            ("BOUND", "DEC-AW-042"),
+        )
+
+    def test_current_digest_matching_the_recorded_one_is_bound(self):
+        self.assertEqual(ws.spec_approval_state(self.DECISIONS, "SPEC-E02", self.DIGEST), ("BOUND", "DEC-AW-008"))
+
+    def test_spec_changed_after_approval_is_not_confused_with_a_legacy_spec(self):
+        state, dec = ws.spec_approval_state(self.DECISIONS, "SPEC-E02", self.OTHER)
+        self.assertEqual((state, dec), ("CHANGED_AFTER_APPROVAL", "DEC-AW-008"))
+
+    def test_spec_approved_before_digest_binding_is_legacy(self):
+        self.assertEqual(ws.spec_approval_state(self.DECISIONS, "SPEC-E00", self.OTHER), ("LEGACY_UNBOUND", "DEC-AW-003"))
+        self.assertEqual(ws.spec_approval_state(self.DECISIONS, "SPEC-E01", self.OTHER), ("LEGACY_UNBOUND", "DEC-AW-007"))
+
+    def test_spec_without_any_approval_entry_is_not_approved(self):
+        self.assertEqual(ws.spec_approval_state(self.DECISIONS, "SPEC-E09", self.OTHER), ("NOT_APPROVED", ""))
+
+    def test_a_longer_spec_id_does_not_count_for_its_prefix(self):
+        state, _ = ws.spec_approval_state(self.DECISIONS, "SPEC-E03", self.OTHER)
+        self.assertEqual(state, "NOT_APPROVED")
+
+    def test_missing_spec_file_has_no_digest_and_is_not_approved(self):
+        self.assertEqual(ws.spec_approval_state(self.DECISIONS, "SPEC-E02", "")[0], "CHANGED_AFTER_APPROVAL")
+
+
 class TestPlanHeader(unittest.TestCase):
     def test_front_matter_is_parsed_into_typed_fields(self):
         text = (
@@ -281,6 +325,18 @@ class TestGitHelpers(unittest.TestCase):
         (claims / "TASK-X.json").write_text("{}", encoding="utf-8")
         self.assertFalse(ws.is_clean(self.repo))
         self.assertTrue(ws.is_clean(self.repo, ignore=["agent-work/claims/*.json"]))
+
+    def test_dirty_paths_lists_changes_outside_the_ignore_patterns(self):
+        (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
+        claims = self.repo / "agent-work" / "claims"
+        claims.mkdir(parents=True)
+        (claims / "TASK-X.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(
+            sorted(ws.dirty_paths(self.repo, ignore=["agent-work/claims/*.json"])), ["a.txt"]
+        )
+        self.assertEqual(
+            sorted(ws.dirty_paths(self.repo)), ["a.txt", "agent-work/claims/TASK-X.json"]
+        )
 
     def test_head_sha_of_a_non_repository_is_empty(self):
         with tempfile.TemporaryDirectory() as other:

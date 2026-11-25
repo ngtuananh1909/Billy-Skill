@@ -36,13 +36,22 @@ The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidenc
 ## 7-Phase Workflow (audit-task v2)
 
 ### Phase 0: Task Eligibility & Workspace Preflight
-Before inspecting any code, the audit engine verifies:
-1. **Task Ledger**: Task exists in `smart5-docs/agent-work/TASKS.md` with status `IMPLEMENTED_AWAITING_AUDIT`.
-2. **Approved Artifacts**: Governing `SPEC-E??.md` and implementation plan `agent-work/plans/<TASK-ID>.md` exist and their approved SHA-256 content hashes match.
-3. **Clean Worktrees**: Every target repository working tree must be 100% clean (`git status --porcelain` is empty). No unfinished merge, rebase, or cherry-pick.
-4. **Target SHA**: Exact local implementation commit SHA is identified for each affected repository.
+Run the preflight script before reading any code. It performs every Phase 0 check in one command:
+```bash
+python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID>
+```
+| Check | Fails when |
+|---|---|
+| `TASK_ROW` | the Task cell is missing from `TASKS.md`, or its status is not `IMPLEMENTED_AWAITING_AUDIT` |
+| `PLAN_BOUND` | the plan, or any `<TASK-ID>-remediation-*` plan, is missing or its SHA-256 is not recorded as `plan_content_sha256` in `DECISIONS.md` |
+| `SPEC_BOUND` | a named SPEC file is missing, has no Gate A entry, or changed after approval (a SPEC approved before digest binding only warns) |
+| `CLEAN_TREES` | a target repository, or `smart5-docs`, has uncommitted changes (atomic claim files are ignored) |
+| `TARGET_SHAS` | the SHA recorded in the ledger `Test evidence` cell is not the HEAD of a code repository |
+| `ENVIRONMENT` | `git`, `uv` with fastapi and sqlalchemy, `node`/`npm` with `node_modules`, or `docker compose` is missing for a repository the task touches |
 
-*If any check fails, audit terminates immediately with `INVALID_STATE` or `BLOCKED`.*
+- **Exit 0** (PASS, or WARN only): continue to Phase 1 and mention each WARN in the audit summary.
+- **Exit 1**: STOP. Report the failed checks to the human. Do not run Phases 1-7 and do not write an attempt directory. `audit_runner.py` repeats this preflight and refuses with `PREFLIGHT_FAILED` (exit 2).
+- To record an environment blocker anyway, run `audit_runner.py` with `--blocked '<reason>'`; that writes an immutable `BLOCKED` attempt.
 
 ### Phase 1: Freeze Scope Manifest (`manifest.json`)
 Run scope resolution to lock the audited target:

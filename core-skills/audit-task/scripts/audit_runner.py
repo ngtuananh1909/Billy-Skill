@@ -22,6 +22,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from audit_preflight import format_report, run_preflight
 from derive_verdict import derive_verdict
 from render_audit_report import render_report
 from resolve_task_scope import resolve_scope
@@ -72,6 +73,32 @@ def main():
     args = parser.parse_args()
 
     workspace_root = args.workspace.resolve() if args.workspace else None
+
+    # 0. Phase 0 preflight. A failed precondition (unbound plan, wrong status, dirty tree, stale
+    # ledger SHA, missing tools) stops here, before any attempt directory exists. An auditor who
+    # explicitly records --blocked or --stale still gets an immutable attempt.
+    # Offline runs (pre-generated manifest, no --workspace) cannot read the ledger, so the preflight
+    # is skipped and the skip is recorded in the result instead of passing silently.
+    if args.blocked or args.stale:
+        preflight_state = "SKIPPED_BLOCKER_RECORD"
+    elif workspace_root is None:
+        preflight_state = "SKIPPED_NO_WORKSPACE"
+        print(
+            "PREFLIGHT_SKIPPED: no --workspace was given, so the ledger, plan digests and tree state "
+            "were not checked. Run audit_preflight.py first.",
+            file=sys.stderr,
+        )
+    else:
+        preflight = run_preflight(workspace_root, args.task_id)
+        if not preflight.ok:
+            print(format_report(preflight), file=sys.stderr)
+            print(
+                "PREFLIGHT_FAILED: no attempt directory was created. Fix the failed checks, "
+                "or record the blocker with --blocked '<reason>'.",
+                file=sys.stderr,
+            )
+            return 2
+        preflight_state = "WARN" if any(c.status == "WARN" for c in preflight.checks) else "PASS"
 
     # 1. Resolve or load manifest
     manifest_data = {}
@@ -185,6 +212,7 @@ def main():
         "findings_count": len(findings),
         "statistics": stats,
         "validation_passed": is_valid,
+        "preflight": preflight_state,
     }
 
     print(json.dumps(result, indent=2))

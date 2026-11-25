@@ -228,8 +228,22 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-_DEC_HEADING_RE = re.compile(r"^###\s+(DEC-AW-\d+)\b", re.MULTILINE)
+_DEC_HEADING_RE = re.compile(r"^###\s+(DEC-AW-\d+)\b[^\n]*", re.MULTILINE)
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _dec_sections(decisions_text: str) -> list[tuple[str, str, str]]:
+    """Split DECISIONS.md into (dec_id, heading line, body) sections, in file order."""
+    headings = list(_DEC_HEADING_RE.finditer(decisions_text))
+    sections = []
+    for position, heading in enumerate(headings):
+        end = headings[position + 1].start() if position + 1 < len(headings) else len(decisions_text)
+        sections.append((heading.group(1), heading.group(0), decisions_text[heading.end() : end]))
+    return sections
+
+
+def _binding_pattern(kind: str) -> re.Pattern[str]:
+    return re.compile(rf"{kind}_content_sha256\s*:\s*`?([0-9a-fA-F]{{64}})")
 
 
 def find_digest_binding(decisions_text: str, kind: str, digest: str) -> str | None:
@@ -243,14 +257,38 @@ def find_digest_binding(decisions_text: str, kind: str, digest: str) -> str | No
     wanted = (digest or "").strip().lower()
     if not _HEX64_RE.fullmatch(wanted):
         return None
-    binding = re.compile(rf"{kind}_content_sha256\s*:\s*`?([0-9a-fA-F]{{64}})")
-    headings = list(_DEC_HEADING_RE.finditer(decisions_text))
-    for position, heading in enumerate(headings):
-        end = headings[position + 1].start() if position + 1 < len(headings) else len(decisions_text)
-        for match in binding.finditer(decisions_text[heading.end() : end]):
+    binding = _binding_pattern(kind)
+    for dec_id, _heading, body in _dec_sections(decisions_text):
+        for match in binding.finditer(body):
             if match.group(1).lower() == wanted:
-                return heading.group(1)
+                return dec_id
     return None
+
+
+def spec_approval_state(decisions_text: str, spec_id: str, current_digest: str) -> tuple[str, str]:
+    """Classify the Gate A record of a SPEC as (state, dec_id).
+
+    BOUND                  the current file digest is recorded in DECISIONS.md
+    CHANGED_AFTER_APPROVAL an approval entry records a digest, but the file no longer matches it
+    LEGACY_UNBOUND         approved before external digest binding existed (SPEC-E00, SPEC-E01)
+    NOT_APPROVED           no approval entry names this SPEC
+    """
+    bound = find_digest_binding(decisions_text, "spec", current_digest)
+    if bound:
+        return "BOUND", bound
+    named = re.compile(rf"(?<![A-Z0-9-]){re.escape(spec_id)}(?![-A-Z0-9])")
+    binding = _binding_pattern("spec")
+    approvals = [
+        (dec_id, bool(binding.search(body)))
+        for dec_id, heading, body in _dec_sections(decisions_text)
+        if named.search(heading) and re.search(r"approv", heading, re.IGNORECASE)
+    ]
+    if not approvals:
+        return "NOT_APPROVED", ""
+    dec_id = approvals[-1][0]
+    if any(has_digest for _id, has_digest in approvals):
+        return "CHANGED_AFTER_APPROVAL", dec_id
+    return "LEGACY_UNBOUND", dec_id
 
 
 # Plan header ---------------------------------------------------------------------
@@ -383,13 +421,18 @@ def worktree_changes(repo: Path) -> list[Change]:
     return changes
 
 
+def dirty_paths(repo: Path, ignore: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Paths with staged, unstaged or untracked changes, minus those matching an `ignore` glob."""
+    return [
+        change.path
+        for change in worktree_changes(repo)
+        if not any(fnmatch.fnmatch(change.path, pattern) for pattern in ignore)
+    ]
+
+
 def is_clean(repo: Path, ignore: tuple[str, ...] | list[str] = ()) -> bool:
     """True when the work tree has no changes outside the `ignore` glob patterns."""
-    for change in worktree_changes(repo):
-        if any(fnmatch.fnmatch(change.path, pattern) for pattern in ignore):
-            continue
-        return False
-    return True
+    return not dirty_paths(repo, ignore)
 
 
 def committed_changes(repo: Path, base: str, head: str) -> list[Change]:

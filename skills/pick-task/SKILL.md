@@ -172,9 +172,14 @@ Before creating the local commit, perform an independent developer-grade code re
    git commit -m "[<TASK-ID>] feat(<scope>): <concise description>"
    ```
 4. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
-5. Record implementation commit SHA in `TASKS.md` and `CURRENT.md`.
-6. Update `HANDOFF.md`.
-7. **MANDATORY COMPLETION — STOP**:
-   - Inform the user that implementation and pre-commit review are complete and awaiting audit.
+5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md`).
+6. Update `HANDOFF.md`, then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report).
+7. **Audit preflight**: run it now, so an audit is never spent on a precondition a script can check:
+   ```bash
+   python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID>
+   ```
+   Fix every `FAIL` before handing over: a plan without a `plan_content_sha256` entry in `DECISIONS.md`, a SPEC changed after approval, a dirty tree, a ledger SHA that is not HEAD, or missing runtime tools. `WARN` lines go into the hand-over message.
+8. **MANDATORY COMPLETION — STOP**:
+   - Inform the user that implementation, pre-commit review and preflight are complete and awaiting audit.
    - Instruct user to run the final independent audit: `audit-task <TASK-ID>`.
    - **NEVER PUSH TO REMOTE** in this skill.

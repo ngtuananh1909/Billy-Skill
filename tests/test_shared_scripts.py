@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Extend this list whenever a script becomes shared between the two skills.
 SHARED_SCRIPTS = [
     "workspace_state.py",
+    "audit_preflight.py",
 ]
 
 TREES = ("core-skills", "skills")
