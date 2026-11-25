@@ -27,6 +27,7 @@ from derive_verdict import derive_verdict
 from render_audit_report import render_report
 from resolve_task_scope import resolve_scope
 from validate_audit_evidence import validate_evidence
+from workspace_state import read_evidence_file
 
 
 def get_next_attempt_target(audits_dir: Path, task_id: str) -> tuple[int, Path]:
@@ -69,10 +70,17 @@ def main():
     parser.add_argument("--blocked", type=str, default=None, help="Blocked reason if audit cannot proceed")
     parser.add_argument("--stale", action="store_true", help="Mark audit as stale")
     parser.add_argument("--summary", type=str, default="", help="Custom summary for audit report")
+    parser.add_argument(
+        "--accept-undeclared", action="append", default=[], metavar="REPO:PATH",
+        help="Agree that a changed file outside the plan's declared files is acceptable (repeatable); recorded in verdict.json",
+    )
 
     args = parser.parse_args()
 
     workspace_root = args.workspace.resolve() if args.workspace else None
+    # Only a blocker or stale record the auditor asked for may skip the evidence aborts below. The flags
+    # that validation itself derives later (MISSING_DOMAIN, STALE) must not.
+    recorded_blocker = bool(args.blocked) or args.stale
 
     # 0. Phase 0 preflight. A failed precondition (unbound plan, wrong status, dirty tree, stale
     # ledger SHA, missing tools) stops here, before any attempt directory exists. An auditor who
@@ -89,7 +97,7 @@ def main():
             file=sys.stderr,
         )
     else:
-        preflight = run_preflight(workspace_root, args.task_id)
+        preflight = run_preflight(workspace_root, args.task_id, accept_undeclared=args.accept_undeclared)
         if not preflight.ok:
             print(format_report(preflight), file=sys.stderr)
             print(
@@ -113,22 +121,9 @@ def main():
 
     # 2. Load evidence records. A line that is not a JSON object is reported, never skipped: a truncated
     # line may be the failing command the verdict depends on.
-    evidence_records = []
-    evidence_load_errors = []
-    if args.evidence_file and args.evidence_file.is_file():
-        for number, line in enumerate(args.evidence_file.read_text(encoding="utf-8").splitlines(), start=1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as error:
-                evidence_load_errors.append(f"INVALID_EVIDENCE_LINE: {args.evidence_file.name} line {number} is not valid JSON ({error.msg})")
-                continue
-            if not isinstance(record, dict):
-                evidence_load_errors.append(f"INVALID_EVIDENCE_LINE: {args.evidence_file.name} line {number} is not a JSON object")
-                continue
-            evidence_records.append(record)
+    evidence_records, evidence_load_errors = (
+        read_evidence_file(args.evidence_file) if args.evidence_file and args.evidence_file.is_file() else ([], [])
+    )
 
     # 3. Load findings
     findings = []
@@ -187,7 +182,7 @@ def main():
         for e in validation_errors
         if e.startswith(("INVALID_COMMAND_RECORD", "UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN", "INVALID_EVIDENCE_LINE", "UNKNOWN_EVIDENCE_TYPE"))
     ]
-    if aborting and not (blocked_reason or args.stale):
+    if aborting and not recorded_blocker:
         for error in aborting:
             print(f"ABORTED: {error}", file=sys.stderr)
         print("No attempt directory was created. Fix the evidence and run again.", file=sys.stderr)
@@ -234,6 +229,7 @@ def main():
         "classification": manifest_data.get("classification", ""),
         "audit_depth": manifest_data.get("audit_depth", ""),
         "preflight": preflight_state,
+        "accepted_undeclared": list(args.accept_undeclared),
         "statistics": stats,
         "validator_errors": validation_errors,
     }

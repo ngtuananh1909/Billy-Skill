@@ -513,8 +513,35 @@ class TestSemanticReviewFixes(unittest.TestCase):
         self.assertFalse(ws.is_preexisting({"is_preexisting": "true"}))
         self.assertFalse(ws.is_preexisting({"is_preexisting": 1}))
 
-    def test_predicate_blocks_an_unknown_scope_value(self):
-        self.assertFalse(ws.is_preexisting({"scope_classification": "WHATEVER", "is_preexisting": True}))
+    def test_a_scope_value_the_predicate_does_not_know_leaves_the_decision_to_the_flag(self):
+        """Auditors have written PRE_EXISTING_GOVERNANCE, IN_RANGE and other values; only the flag can say."""
+        self.assertTrue(ws.is_preexisting({"scope_classification": "PRE_EXISTING_GOVERNANCE", "is_preexisting": True}))
+        self.assertFalse(ws.is_preexisting({"scope_classification": "IN_RANGE"}))
+        self.assertFalse(ws.is_preexisting({"scope_classification": "WHATEVER", "is_preexisting": "yes"}))
+
+    def test_a_legacy_main_plan_keeps_the_whole_task_legacy_when_a_remediation_has_a_header(self):
+        legacy = ws.read_plan_header("# plan\n\nKB Impact: UPDATE_REQUIRED\n")
+        remediation = ws.read_plan_header("---\ntask_id: T\nclassification: MEDIUM\ndeclared_files: a/**\nkb_impact: VERIFY_ONLY\n---\n")
+        merged = ws.merge_plan_headers([legacy, remediation])
+        self.assertFalse(merged.has_header, "declared files of a legacy plan are unknown, so the scope cannot be compared")
+        self.assertEqual(merged.kb_impact, "UPDATE_REQUIRED")
+        self.assertEqual(merged.declared_files, ["a/**"])
+
+    def test_a_headerless_remediation_keeps_its_kb_impact(self):
+        main = ws.read_plan_header("---\ntask_id: T\nkb_impact: NONE\n---\n")
+        remediation = ws.read_plan_header("# remediation\n\nKB Impact: UPDATE_REQUIRED\n")
+        self.assertEqual(ws.merge_plan_headers([main, remediation]).kb_impact, "UPDATE_REQUIRED")
+
+    def test_read_evidence_file_reports_every_bad_line_with_its_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "evidence.jsonl"
+            path.write_text('{"type": "x"}\n\n{"type": "y"\n[1, 2]\n{"type": "z"}\n', encoding="utf-8")
+            records, errors = ws.read_evidence_file(path)
+        self.assertEqual([r["type"] for r in records], ["x", "z"])
+        self.assertEqual(len(errors), 2)
+        self.assertIn("line 3", errors[0])
+        self.assertIn("line 4", errors[1])
+        self.assertTrue(all(e.startswith("INVALID_EVIDENCE_LINE") for e in errors))
 
 
 if __name__ == "__main__":

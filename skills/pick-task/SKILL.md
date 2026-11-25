@@ -86,7 +86,7 @@ python3 <skill-root>/scripts/context_pack.py --task-id <TASK-ID> --workspace <wo
 The pack (default budget 40 000 bytes) contains:
 1. The task row and the rows of the tasks it depends on, with their status, so a blocker is visible.
 2. The tasks of its epic, one line each (other epics are not read).
-3. The SPEC outline, its acceptance-criteria ids, and whether the SPEC digest is still the one approved in `DECISIONS.md` (`BOUND`, `CHANGED_AFTER_APPROVAL`, `LEGACY_UNBOUND` or `NOT_APPROVED`).
+3. The SPEC outline, its acceptance-criteria ids, and whether the SPEC digest is still the one approved in `DECISIONS.md` (`BOUND`, `CHANGED_AFTER_APPROVAL`, `LEGACY_UNBOUND`, `UNBOUND_AFTER_BINDING` or `NOT_APPROVED`). `CHANGED_AFTER_APPROVAL`, `UNBOUND_AFTER_BINDING` and `NOT_APPROVED` are conflicts: the receipt says `ASK_USER`.
 4. The `DECISIONS.md`, `QUESTIONS.md` and `HANDOFF.md` entries that name the task, its dependencies or its SPEC (blocking questions are flagged). Entries cut for the budget are counted under "Omitted", with the first 12 ids: open the source file if one of them matters. A blocking question that was cut still turns the receipt into `ASK_USER`.
 5. The knowledge-base files to read: the core pack plus the routes for the repositories the task touches, with overdue or non-approved entries flagged `STALE`. The map itself is not copied.
 6. A `KB_READ_RECEIPT` already filled from those facts. Its `Decision` is `ASK_USER` when a blocking question, a stale KB entry or a SPEC conflict exists, otherwise `PROCEED`.
@@ -101,7 +101,7 @@ Then:
 Each approval gate leaves exactly one `smart5-docs` commit, made when the gate is passed, not one commit per edited file:
 - Gate A: the SPEC and its `DECISIONS.md` entry.
 - Gate B: the plan, its `DECISIONS.md` entry (with `plan_content_sha256`) and the claim row in `TASKS.md`.
-- Checkpoint (Step 11): `TASKS.md` status and SHAs, the review report and sidecar, and `HANDOFF.md`.
+- Checkpoint (Step 11): `TASKS.md` status and SHAs, and the review report and sidecar. `HANDOFF.md` is local-only (gitignored): update it, but it is not part of the commit.
 This keeps the docs history readable (in the first 35 tasks the docs repository received more commits than the code repositories).
 
 ### Step 6: Blocker Escalation
@@ -203,7 +203,7 @@ Before creating the local commit, perform an independent developer-grade code re
    ```
 4. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
 5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md` when it exists).
-6. Update `HANDOFF.md`, then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report).
+6. Update the local-only `HANDOFF.md` (it is gitignored, so it is not committed), then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report and sidecar).
 7. **Audit preflight**: run it now, so an audit is never spent on a precondition a script can check:
    ```bash
    python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID> --run-gates

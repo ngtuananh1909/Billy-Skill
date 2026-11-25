@@ -93,6 +93,8 @@ Each line in `evidence.jsonl` records one automated verification command execute
 }
 ```
 
+Besides `domain_coverage` and `command_evidence`, an attempt may carry note records of type `note`, `environment_constraint` or `gate_integrity_blocker` (free text about a blocker; the verdict never reads them). Any other `type`, or a line that is not a JSON object, stops `audit_runner.py` with exit 2 (`UNKNOWN_EVIDENCE_TYPE`, `INVALID_EVIDENCE_LINE`) unless `--blocked` or `--stale` was given.
+
 `commit_sha` must be a real commit SHA that is a prefix of a manifest `target_sha`, and `command` must not be empty; otherwise the validator reports `INVALID_COMMAND_RECORD` and `audit_runner.py` exits 2 without writing an attempt.
 
 ### Coverage Record in `evidence.jsonl`

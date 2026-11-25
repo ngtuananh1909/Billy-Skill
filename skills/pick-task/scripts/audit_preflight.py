@@ -80,9 +80,15 @@ SKILL_MODULES = {
     ],
     "audit-epic": ["test_audit_epic", "test_audit_engine_changes"],
     "safe-git-pr": ["test_status_and_branch_flow"],
+    "jira-sync": ["test_jira_sync"],
 }
-# Modules for skills outside the audit workflow; they only run in the advisory full suite.
-SKILL_FULL_SUITE_ONLY = ["test_installer", "test_jira_sync", "test_swarm_model_routing"]
+# Files outside core-skills/<skill>/ that have their own test module.
+SKILL_PATH_MODULES = [
+    (r"^(install|update|uninstall|verify)\.(sh|ps1)$", ["test_installer"]),
+    (r"^(MANIFEST|plugin)\.json$", ["test_installer", "test_skills_frontmatter"]),
+    (r"^config/", ["test_jira_sync"]),
+    (r"^antigravity-global-final/", ["test_swarm_model_routing"]),
+]
 # Tests that read ~/.gemini or the live smart5-docs ledger, so they fail on a clean clone (TASK-E00-014).
 # A targeted module whose only failures are in this list warns instead of failing. Remove the list
 # when TASK-E00-014 makes those tests hermetic.
@@ -630,6 +636,9 @@ def _skill_test_modules(changes: list[Change]) -> list[str]:
         skill = _SKILL_PATH_RE.match(change.path)
         if skill:
             modules.extend(SKILL_MODULES.get(skill.group(1), []))
+        for pattern, mapped in SKILL_PATH_MODULES:
+            if re.match(pattern, change.path):
+                modules.extend(mapped)
         test_file = _TEST_FILE_RE.match(change.path)
         if test_file and change.change_type != "D":
             modules.append(test_file.group(1))

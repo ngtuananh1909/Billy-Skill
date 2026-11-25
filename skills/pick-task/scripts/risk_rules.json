@@ -359,7 +359,9 @@
           "patterns": [
             "app/modules/auth/**",
             "app/api/v1/endpoints/auth.py",
-            "app/core/config.py"
+            "app/core/config.py",
+            "app/cli/**",
+            ".env.example"
           ]
         },
         {
@@ -389,7 +391,8 @@
             "app/api/v1/endpoints/users.py",
             "app/api/v1/endpoints/role_assignments.py",
             "app/api/v1/endpoints/support_grants.py",
-            "app/api/v1/endpoints/organizations.py"
+            "app/api/v1/endpoints/organizations.py",
+            "app/cli/**"
           ]
         },
         {
@@ -397,7 +400,8 @@
           "patterns": [
             "src/features/rbac/**",
             "src/components/auth/**",
-            "src/app/router.tsx"
+            "src/app/router.tsx",
+            "src/features/support-grants/**"
           ]
         }
       ],
@@ -478,7 +482,8 @@
             "app/modules/users/**",
             "app/modules/auth/**",
             "app/modules/audit/**",
-            "tests/fixtures/**"
+            "tests/fixtures/**",
+            "app/cli/**"
           ]
         },
         {
@@ -486,7 +491,8 @@
           "patterns": [
             "src/features/auth/**",
             "src/features/users/**",
-            "tests/fixtures/**"
+            "tests/fixtures/**",
+            "src/features/support-grants/**"
           ]
         }
       ],
@@ -722,6 +728,12 @@
           "patterns": [
             "**"
           ]
+        },
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            ".env.example"
+          ]
         }
       ],
       "lines": [],
@@ -798,7 +810,8 @@
           "repo": "smart5-backend",
           "patterns": [
             "alembic/**",
-            "app/modules/users/purge_service.py"
+            "app/modules/users/purge_service.py",
+            "app/cli/**"
           ]
         },
         {

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import fnmatch
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -381,11 +382,17 @@ def merge_plan_headers(headers: list[PlanHeader]) -> PlanHeader:
     Declared files and KB files are the union, because an approved remediation plan may extend the
     scope. The class and the KB impact keep the strongest value any plan declares.
     """
+    if not headers:
+        return PlanHeader()
     present = [header for header in headers if header.has_header]
-    if not present:
-        return headers[0] if headers else PlanHeader()
-    merged = PlanHeader(has_header=True, task_id=present[0].task_id, raw=dict(present[0].raw))
-    for header in present:
+    # The scope can only be compared when every plan declares its files. One legacy plan without front matter
+    # makes the whole task legacy: declared files stay unknown and the scope check only warns.
+    merged = PlanHeader(
+        has_header=all(header.has_header for header in headers),
+        task_id=present[0].task_id if present else "",
+        raw=dict(present[0].raw) if present else {},
+    )
+    for header in headers:
         merged.repos = list(dict.fromkeys([*merged.repos, *header.repos]))
         merged.declared_files = list(dict.fromkeys([*merged.declared_files, *header.declared_files]))
         merged.kb_files = list(dict.fromkeys([*merged.kb_files, *header.kb_files]))
@@ -535,21 +542,104 @@ def content_fingerprint(repo: Path, paths: list[str] | tuple[str, ...], rev: str
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
+# Evidence files -------------------------------------------------------------------
+
+
+def read_evidence_file(path: Path) -> tuple[list[dict], list[str]]:
+    """The records of an evidence.jsonl and one error per line that is not a JSON object.
+
+    A line is never dropped silently: a truncated line may be the failing command the verdict depends on.
+    """
+    records: list[dict] = []
+    errors: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not valid JSON ({error.msg})")
+            continue
+        if not isinstance(record, dict):
+            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not a JSON object")
+            continue
+        records.append(record)
+    return records, errors
+
+
+# Evidence files -------------------------------------------------------------------
+
+
+def read_evidence_file(path: Path) -> tuple[list[dict], list[str]]:
+    """The records of an evidence.jsonl and one error per line that is not a JSON object.
+
+    A line is never dropped silently: a truncated line may be the failing command the verdict depends on.
+    """
+    records: list[dict] = []
+    errors: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not valid JSON ({error.msg})")
+            continue
+        if not isinstance(record, dict):
+            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not a JSON object")
+            continue
+        records.append(record)
+    return records, errors
+
+
+# Evidence files -------------------------------------------------------------------
+
+
+def read_evidence_file(path: Path) -> tuple[list[dict], list[str]]:
+    """The records of an evidence.jsonl and one error per line that is not a JSON object.
+
+    A line is never dropped silently: a truncated line may be the failing command the verdict depends on.
+    """
+    records: list[dict] = []
+    errors: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not valid JSON ({error.msg})")
+            continue
+        if not isinstance(record, dict):
+            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not a JSON object")
+            continue
+        records.append(record)
+    return records, errors
+
+
 # Findings ------------------------------------------------------------------------
 
 PRE_EXISTING_SCOPE = "PRE_EXISTING_OUT_OF_SCOPE"
 REQUIRED_DEPENDENCY_SCOPE = "REQUIRED_DEPENDENCY"
 
 
+TASK_CAUSED_SCOPES = frozenset({REQUIRED_DEPENDENCY_SCOPE, "INTRODUCED_BY_TASK", "EXPOSED_BY_TASK"})
+
+
 def is_preexisting(finding: dict) -> bool:
     """The one predicate for "this finding does not block the task".
 
-    The scope classification decides when it is present: PRE_EXISTING_OUT_OF_SCOPE does not block;
-    REQUIRED_DEPENDENCY, INTRODUCED_BY_TASK and EXPOSED_BY_TASK always block, even when the
-    `is_preexisting` flag contradicts them; an unknown value blocks. Without a scope classification
-    the flag decides, and only a real boolean true counts (the string "false" is truthy).
+    REQUIRED_DEPENDENCY, INTRODUCED_BY_TASK and EXPOSED_BY_TASK always block, even when the `is_preexisting`
+    flag contradicts them. PRE_EXISTING_OUT_OF_SCOPE does not block. Any other scope value (auditors have
+    written IN_RANGE, PRE_EXISTING_GOVERNANCE and others) and a missing scope leave the decision to the
+    flag, and only a real boolean true counts (the string "false" is truthy).
     """
     scope = str(finding.get("scope_classification") or "").strip().upper()
-    if scope:
-        return scope == PRE_EXISTING_SCOPE
+    if scope in TASK_CAUSED_SCOPES:
+        return False
+    if scope == PRE_EXISTING_SCOPE:
+        return True
     return finding.get("is_preexisting") is True

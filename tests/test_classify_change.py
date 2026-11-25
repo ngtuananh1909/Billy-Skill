@@ -767,5 +767,59 @@ class TestRulesFile(unittest.TestCase):
                 seen.add(rule["id"])
 
 
+class TestCriticalFilesReachASecurityDomain(unittest.TestCase):
+    """A file the classifier rates CRITICAL must not leave every security-related domain not applicable."""
+
+    @staticmethod
+    def sample(pattern: str) -> str:
+        if "*" not in pattern:
+            return pattern
+        path = pattern.replace("**/", "x/").replace("**", "x").replace("*", "x")
+        return path if path.rsplit(".", 1)[-1] in ("py", "ts", "tsx", "json", "yml", "yaml", "toml") else path + ".py"
+
+    def test_every_critical_path_pattern_applies_a_domain_beyond_the_baseline(self):
+        rules = cc.load_rules()
+        baseline = {d["domain"] for d in rules["domains"] if d["always"] or d["any_code"]}
+        gaps = []
+        for rule in rules["critical_paths"]:
+            repo = rule["repo"] if rule["repo"] != "*" else BE
+            for pattern in rule["patterns"]:
+                result = cc.domain_applicability([Change(repo, self.sample(pattern), "M")])
+                if not any(d["applies"] and d["domain"] not in baseline for d in result):
+                    gaps.append(f"{rule['id']} {repo}:{pattern}")
+        self.assertEqual(gaps, [])
+
+    def test_password_reset_and_seeding_commands_apply_authentication_authorization_and_pii(self):
+        result = {d["domain"]: d["applies"] for d in cc.domain_applicability([Change(BE, "app/cli/reset_password.py", "M")])}
+        for domain in ("Authentication & Sessions", "Authorization & RBAC", "Data & Privacy (PII)"):
+            self.assertTrue(result[domain], domain)
+
+
+class TestWithDomainsSeesImporters(unittest.TestCase):
+    def test_the_command_line_marks_a_domain_reached_through_an_importer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "smart5-backend"
+            (repo / "app" / "api" / "v1" / "endpoints").mkdir(parents=True)
+            (repo / "app" / "modules" / "cycles").mkdir(parents=True)
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "T")
+            git(repo, "config", "user.email", "t@t.local")
+            (repo / "app" / "api" / "v1" / "endpoints" / "cycles.py").write_text("from app.modules.cycles.service import run\n", encoding="utf-8")
+            (repo / "app" / "modules" / "cycles" / "service.py").write_text("def run():\n    pass\n", encoding="utf-8")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "base")
+            git(repo, "switch", "-c", "task")
+            (repo / "app" / "modules" / "cycles" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "work")
+            out = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "classify_change.py"), "--workspace", tmp, "--repos", "smart5-backend", "--with-domains"],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        api = next(d for d in json.loads(out.stdout)["domains"] if d["domain"] == "API & Contract Compatibility")
+        self.assertTrue(api["applies"], api)
+
+
 if __name__ == "__main__":
     unittest.main()

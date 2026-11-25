@@ -95,8 +95,10 @@ def is_preexisting_finding(finding: dict) -> bool:
     breaks a required dependency always counts, even when the underlying debt predates the task.
     """
     scope = str(finding.get("scope_classification") or "").strip().upper()
-    if scope:
-        return scope == "PRE_EXISTING_OUT_OF_SCOPE"
+    if scope in ("REQUIRED_DEPENDENCY", "INTRODUCED_BY_TASK", "EXPOSED_BY_TASK"):
+        return False
+    if scope == "PRE_EXISTING_OUT_OF_SCOPE":
+        return True
     return finding.get("is_preexisting") is True
 
 
@@ -258,6 +260,21 @@ def map_repo_name(repo_column: str) -> str:
     return "smart5-backend"
 
 
+def _incomplete_reason(task_status: str, audit_status: str, audit_info: dict, in_target: bool) -> str:
+    """Why a task does not count as completed, in one phrase the epic report can show."""
+    if task_status not in ("DONE", "READY_TO_PUBLISH"):
+        return f"ledger status is {task_status}"
+    if audit_status != "VALID_V2":
+        return f"audit status is {audit_status}"
+    if audit_info.get("preflight") == "SKIPPED_NO_WORKSPACE":
+        return "the latest attempt skipped the Phase 0 preflight (run without --workspace)"
+    if audit_info["audit_verdict"] not in ("PASS", "PASS_WITH_WARNINGS"):
+        return f"the latest attempt {audit_info.get('audit_attempt', '?')} is {audit_info['audit_verdict']}"
+    if not in_target:
+        return "the audited commit is not in the repository's history"
+    return "incomplete"
+
+
 def verify_task_ledger(
     workspace_root: Path,
     manifest: dict,
@@ -317,10 +334,12 @@ def verify_task_ledger(
         # A task whose latest attempt failed or is unusable is not complete, whatever the ledger status says.
         # An attempt written without --workspace never ran the Phase 0 preflight, so it cannot close a task.
         audit_passed = audit_info["audit_verdict"] in ("PASS", "PASS_WITH_WARNINGS") and audit_info.get("preflight") != "SKIPPED_NO_WORKSPACE"
+        reason = ""
         if is_done and audit_status == "VALID_V2" and audit_passed and in_target:
             completed_count += 1
         else:
             incomplete_count += 1
+            reason = _incomplete_reason(task_status, audit_status, audit_info, in_target)
 
         tasks_evaluated.append(
             {
@@ -333,6 +352,8 @@ def verify_task_ledger(
                 "audit_verdict": audit_info["audit_verdict"],
                 "commit_sha": commit_sha,
                 "commit_in_target_history": in_target,
+                "preflight": audit_info.get("preflight", ""),
+                "incomplete_reason": reason,
                 "evidence_valid": audit_info["evidence_valid"],
             }
         )

@@ -210,7 +210,7 @@ python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-ba
      --evidence-file evidence.jsonl \
      --findings-file findings.json
    ```
-   Always pass `--workspace`. Without it the preflight cannot read the ledger and is skipped; `verdict.json` then records `"preflight": "SKIPPED_NO_WORKSPACE"` and `audit-epic` does not count the attempt as a completed task. A line in `evidence.jsonl` that is not a JSON object, a record of an unknown type, or a command record without a real `commit_sha` stops the run with exit 2 and writes nothing. With `--blocked` or `--stale` the attempt is still written and the unusable records are listed in `validator_errors`.
+   Always pass `--workspace`. When the preflight fails only because production code lies outside the plan's declared files and the human agrees, repeat `--accept-undeclared <repo>:<path>` (the same option `audit_preflight.py` has); the agreed paths are recorded in `verdict.json` as `accepted_undeclared`. Without `--workspace` the preflight cannot read the ledger and is skipped; `verdict.json` then records `"preflight": "SKIPPED_NO_WORKSPACE"` and `audit-epic` does not count the attempt as a completed task. A line in `evidence.jsonl` that is not a JSON object, a record of an unknown type, or a command record without a real `commit_sha` stops the run with exit 2 and writes nothing. With `--blocked` or `--stale` the attempt is still written and the unusable records are listed in `validator_errors`.
 
 ---
 
@@ -224,7 +224,7 @@ python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-ba
 
 *Rule: Any open **task-related** P0, P1, or P2 finding triggers `AUDIT_FAIL`.*
 
-A finding that existed before the task and is not exposed by it is `PRE_EXISTING_OUT_OF_SCOPE` (`is_preexisting: true`). It is logged for the backlog and does **not** fail the audit. Each one names a `follow_up_task` (an existing `TASK-...` row) or `NEEDS_BACKLOG`, so debt is recorded once and not re-reported by every later audit. `REQUIRED_DEPENDENCY` findings (the task relies on the broken code), `INTRODUCED_BY_TASK` and `EXPOSED_BY_TASK` findings always block, even when `is_preexisting` says otherwise; a missing `scope_classification` leaves the decision to a boolean `is_preexisting: true`. `derive_verdict.py`, the report renderer and `audit-epic` use the same predicate (`workspace_state.is_preexisting`).
+A finding that existed before the task and is not exposed by it is `PRE_EXISTING_OUT_OF_SCOPE` (`is_preexisting: true`). It is logged for the backlog and does **not** fail the audit. Each one names a `follow_up_task` (an existing `TASK-...` row) or `NEEDS_BACKLOG`, so debt is recorded once and not re-reported by every later audit. `REQUIRED_DEPENDENCY` findings (the task relies on the broken code), `INTRODUCED_BY_TASK` and `EXPOSED_BY_TASK` findings always block, even when `is_preexisting` says otherwise; any other scope value (auditors have written `IN_RANGE`, `PRE_EXISTING_GOVERNANCE` and more) and a missing one leave the decision to a boolean `is_preexisting: true`, so write `PRE_EXISTING_OUT_OF_SCOPE` for debt that must not block. `derive_verdict.py`, the report renderer and `audit-epic` use the same predicate (`workspace_state.is_preexisting`).
 
 ### Verdict Matrix
 | Verdict | Condition | Resulting Task State | Next Step |

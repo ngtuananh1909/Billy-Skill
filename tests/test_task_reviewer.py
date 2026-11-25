@@ -593,5 +593,59 @@ class TestDiffActionContent(ReviewFixture):
         self.assertIn("au lait", result.stdout)
 
 
+class TestAttributionScannerRound2(unittest.TestCase):
+    def scan(self, rel, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "smart5-docs", rel, text)
+            return tr.scan_craftsmanship_violations(Path(tmp), {"smart5-docs": [rel]})
+
+    @staticmethod
+    def phrase(*parts):
+        return " ".join(parts)
+
+    def test_an_unquoted_claim_on_a_line_with_a_prohibition_word_is_still_flagged(self):
+        line = "This changelog was " + self.phrase("generated", "by", "Claude") + ". Do not edit by hand.\n"
+        self.assertEqual(len(self.scan("CHANGELOG.md", line)), 1)
+
+    def test_a_vietnamese_banner_with_the_word_khong_is_still_flagged(self):
+        line = "Tai lieu nay " + self.phrase("generated", "with", "ChatGPT") + ", khong chinh sua.\n"
+        self.assertEqual(len(self.scan("README.md", line)), 1)
+
+    def test_a_quoted_phrase_on_a_prohibition_line_is_the_rule(self):
+        line = 'Never include "' + self.phrase("generated", "by", "AI") + '" or `' + "Co-authored-by" + ": Claude` in commits.\n"
+        self.assertEqual(self.scan("AGENTS.md", line), [])
+
+    def test_the_skills_own_scripts_do_not_contain_an_attribution_phrase(self):
+        """The scanner once flagged a comment in its own source and so blocked the review of its own task."""
+        findings = []
+        for folder in ("pick-task", "audit-task"):
+            root = REPO_ROOT / "core-skills" / folder
+            relative = sorted(str(p.relative_to(REPO_ROOT)) for p in root.rglob("*") if p.suffix in (".py", ".md", ".json") and "__pycache__" not in p.parts)
+            findings += tr.scan_craftsmanship_violations(REPO_ROOT.parent, {REPO_ROOT.name: relative})
+        self.assertEqual([f"{f['file']}:{f['line']}" for f in findings if f["rule"] == "NO_AI_ATTRIBUTION"], [])
+
+
+class TestReviewerInputRound2(ReviewFixture):
+    CODE = {"app/modules/cycles/service.py": "def add(a: int, b: int) -> int:\n    return a + b\n"}
+
+    def test_a_finding_whose_rule_is_not_text_exits_two(self):
+        self.commit_work(self.CODE)
+        bad = [{"id": "X-1", "severity": "P3", "status": "OPEN", "rule": ["a"]}]
+        result = self.evaluate("--findings-json", self.json_file("extra.json", bad))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("'rule' must be text", result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_the_domain_table_counts_a_domain_reached_through_an_importer(self):
+        write(self.backend, "app/api/v1/endpoints/cycles.py", "from app.modules.cycles.service import add\n")
+        git(self.backend, "add", "-A")
+        git(self.backend, "commit", "-m", "importer on main")
+        self.commit_work({"app/modules/cycles/service.py": "def add(a: int, b: int) -> int:\n    return a + b + 1\n"})
+        # the importer is unchanged on the branch, so it can only matter through the dependency cone
+        self.assertEqual(self.evaluate().returncode, 0)
+        domains = {d["domain"]: d for d in self.sidecar()["domains"]}
+        self.assertTrue(domains["API & Contract Compatibility"]["applies"], domains["API & Contract Compatibility"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -297,6 +297,16 @@ class TestReceipt(PackFixture):
         self.assertIn("Q-002", receipt)
         self.assertIn("ASK_USER", receipt)
 
+    def test_a_spec_approved_after_digest_binding_without_a_digest_is_a_conflict(self):
+        late = DECISIONS.replace(
+            "### DEC-AW-008 — Approval of SPEC-E02 (Gate A)\n- **Decision**: APPROVED `spec_content_sha256: " + "1" * 64 + "`.",
+            "### DEC-AW-008 — Approval of SPEC-E02 (Gate A)\n- **Decision**: APPROVED as written.",
+        )
+        (self.docs / "agent-work" / "DECISIONS.md").write_text(late, encoding="utf-8")
+        receipt = self.pack("TASK-E02-004").receipt
+        self.assertIn("UNBOUND_AFTER_BINDING", receipt)
+        self.assertIn("ASK_USER", receipt)
+
     def test_receipt_proceeds_when_nothing_is_blocking_or_stale(self):
         (self.docs / "agent-work" / "QUESTIONS.md").write_text("# Q\n", encoding="utf-8")
         (self.docs / "agent-work" / "DECISIONS.md").write_text(DECISIONS.replace("1" * 64, "1" * 64), encoding="utf-8")

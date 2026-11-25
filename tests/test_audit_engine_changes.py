@@ -543,6 +543,9 @@ class TestOnePredicate(unittest.TestCase):
         ({"is_preexisting": True, "scope_classification": "EXPOSED_BY_TASK"}, False),
         ({"is_preexisting": "false"}, False),
         ({"scope_classification": " required_dependency ", "is_preexisting": True}, False),
+        ({"scope_classification": "PRE_EXISTING_GOVERNANCE", "is_preexisting": True}, True),
+        ({"scope_classification": "IN_RANGE_NONBLOCKING"}, False),
+        ({"scope_classification": "WHATEVER", "is_preexisting": "yes"}, False),
     ]
 
     def test_audit_epic_uses_the_same_answers_as_the_shared_predicate(self):
@@ -794,6 +797,105 @@ class TestLedgerVerdictCounts(LedgerFixture):
 
         shutil.rmtree(self.ws / "smart5-backend", ignore_errors=True)
         shutil.rmtree(self.docs / "agent-work" / "audits" / self.TASK, ignore_errors=True)
+
+
+class TestRunnerAbortsForRecordedBlockersOnly(RunnerFixture):
+    def test_a_fault_that_validation_turns_into_a_blocker_still_aborts(self):
+        """22 records of an unknown type also make every domain MISSING; that is not a blocker the auditor recorded."""
+        records = [{"type": "coverage", "domain": domain, "status": "N/A"} for domain in ALL_22_DOMAINS]
+        self.write(self.manifest(), records)
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse((self.audits / "TASK-TEST-009").exists())
+
+    def test_a_truncated_domain_line_aborts_instead_of_recording_a_blocked_attempt(self):
+        self.write(self.manifest(), full_coverage())
+        lines = (self.ws / "evidence.jsonl").read_text(encoding="utf-8").splitlines()
+        lines[3] = lines[3][:-9]
+        (self.ws / "evidence.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("INVALID_EVIDENCE_LINE", result.stderr)
+        self.assertFalse((self.audits / "TASK-TEST-009").exists())
+
+    def test_note_records_are_accepted_and_carry_no_weight(self):
+        notes = [
+            {"type": "environment_constraint", "detail": "no PostgreSQL in the sandbox"},
+            {"type": "gate_integrity_blocker", "detail": "ruff not installed"},
+            {"type": "note", "detail": "free text"},
+        ]
+        self.write(self.manifest(), full_coverage() + notes)
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_agreed_undeclared_paths_are_recorded_in_verdict_json(self):
+        self.write(self.manifest(), full_coverage())
+        self.run_runner(extra=["--accept-undeclared", "smart5-backend:app/zzz/x.py"])
+        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["accepted_undeclared"], ["smart5-backend:app/zzz/x.py"])
+
+    def test_accepted_undeclared_paths_default_to_an_empty_list_in_verdict_json(self):
+        self.write(self.manifest(), full_coverage())
+        self.run_runner()
+        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["accepted_undeclared"], [])
+
+
+class TestStandaloneCommandsFailClosed(RunnerFixture):
+    """SKILL.md Phase 7 tells the auditor to run these three before the runner; they must not say PASS for a bad file."""
+
+    def corrupt(self):
+        self.write(self.manifest(), full_coverage())
+        with open(self.ws / "evidence.jsonl", "a", encoding="utf-8") as handle:
+            handle.write('{"type": "command_evidence", "command_id": "C", "exit_code": 1, "command": "pytest"\n')
+
+    def run_script(self, name, *args):
+        return subprocess.run([sys.executable, str(AUDIT_SCRIPTS / name), *args], capture_output=True, text=True, check=False)
+
+    def test_the_validator_rejects_a_truncated_line(self):
+        self.corrupt()
+        result = self.run_script("validate_audit_evidence.py", "--manifest", str(self.ws / "manifest.json"), "--evidence", str(self.ws / "evidence.jsonl"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("INVALID_EVIDENCE_LINE", result.stdout)
+        self.assertNotIn("PASSED", result.stdout)
+
+    def test_the_verdict_command_refuses_to_derive_a_verdict(self):
+        self.corrupt()
+        result = self.run_script("derive_verdict.py", "--manifest", str(self.ws / "manifest.json"), "--evidence", str(self.ws / "evidence.jsonl"))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("INVALID_EVIDENCE_LINE", result.stderr)
+        self.assertNotIn('"verdict"', result.stdout)
+
+    def test_the_report_command_refuses_to_render(self):
+        self.corrupt()
+        output = self.ws / "report.md"
+        result = self.run_script(
+            "render_audit_report.py", "--task-id", "TASK-TEST-009", "--manifest", str(self.ws / "manifest.json"),
+            "--evidence", str(self.ws / "evidence.jsonl"), "--output", str(output),
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(output.exists())
+
+
+class TestLedgerExplainsIncompleteTasks(LedgerFixture):
+    def reason(self, **audit_kwargs):
+        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        self.ledger_row("Backend")
+        self.audit({"smart5-backend": {"target_sha": sha}}, **audit_kwargs)
+        return self.ledger()
+
+    def test_a_failed_latest_attempt_is_named(self):
+        task = self.reason(verdict="AUDIT_FAIL")
+        self.assertIn("AUDIT_FAIL", task["incomplete_reason"])
+        self.assertIn("attempt 1", task["incomplete_reason"])
+
+    def test_a_skipped_preflight_is_named_and_shown(self):
+        task = self.reason(verdict="PASS", preflight="SKIPPED_NO_WORKSPACE")
+        self.assertIn("--workspace", task["incomplete_reason"])
+        self.assertEqual(task["preflight"], "SKIPPED_NO_WORKSPACE")
+
+    def test_a_completed_task_has_no_reason(self):
+        self.assertEqual(self.reason(verdict="PASS", preflight="PASS")["incomplete_reason"], "")
 
 
 if __name__ == "__main__":

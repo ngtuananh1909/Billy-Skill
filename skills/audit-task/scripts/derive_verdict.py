@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workspace_state import is_preexisting  # noqa: E402
+from workspace_state import is_preexisting, read_evidence_file  # noqa: E402
 
 
 def derive_verdict(
@@ -124,15 +124,12 @@ def main():
     if args.manifest and args.manifest.is_file():
         manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
 
-    evidence_records = []
-    if args.evidence and args.evidence.is_file():
-        for line in args.evidence.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                try:
-                    evidence_records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
+    evidence_records, load_errors = read_evidence_file(args.evidence) if args.evidence and args.evidence.is_file() else ([], [])
+    if load_errors:
+        for error in load_errors:
+            print(error, file=sys.stderr)
+        print("No verdict was derived: fix the evidence file first.", file=sys.stderr)
+        return 2
 
     findings_data = []
     if args.findings and args.findings.is_file():

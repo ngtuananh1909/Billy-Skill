@@ -203,7 +203,7 @@ def _spec_section(row: TaskRow, docs: Path, decisions: str) -> tuple[str, str, l
         state, dec = spec_approval_state(decisions, spec_id, sha256_file(path))
         status = f"{state} ({dec})" if dec else state
         core.append(f"- {spec_id}: binding {status}; file `smart5-docs/specs/{spec_id}.md`")
-        if state in ("CHANGED_AFTER_APPROVAL", "NOT_APPROVED"):
+        if state in ("CHANGED_AFTER_APPROVAL", "NOT_APPROVED", "UNBOUND_AFTER_BINDING"):
             conflicts.append(f"{spec_id} is {state}")
         text = path.read_text(encoding="utf-8")
         headings = [line.strip() for line in text.splitlines() if re.match(r"^#{1,2}\s+\S", line)]

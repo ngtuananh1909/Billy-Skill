@@ -595,7 +595,11 @@ def main() -> int:
         }
     )
     if args.with_domains:
-        payload["domains"] = domain_applicability(changes, lines, rules)
+        related: list[Change] = []
+        if args.repos:
+            consumers = dependency_cone(args.workspace.resolve(), changes, rules)["consumers"]
+            related = [Change(*label.split(":", 1), "M") for label in consumers]
+        payload["domains"] = domain_applicability(changes, lines, rules, related=related)
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0
 

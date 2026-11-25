@@ -1262,9 +1262,25 @@ class TestSkillGateSelection(PreflightFixture):
         return self.run_preflight(runner=runner, run_gates=True), runner
 
     def test_every_test_module_is_mapped_to_a_skill_or_marked_full_suite_only(self):
-        mapped = set(pf.SKILL_CORE_MODULES) | {m for modules in pf.SKILL_MODULES.values() for m in modules} | set(pf.SKILL_FULL_SUITE_ONLY)
+        mapped = (
+            set(pf.SKILL_CORE_MODULES)
+            | {m for modules in pf.SKILL_MODULES.values() for m in modules}
+            | {m for _pattern, modules in pf.SKILL_PATH_MODULES for m in modules}
+        )
         on_disk = {path.stem for path in (REPO_ROOT / "tests").glob("test_*.py")}
-        self.assertEqual(sorted(on_disk - mapped), [], "a test module that no changed skill selects is only run by the advisory full suite")
+        self.assertEqual(sorted(on_disk - mapped), [], "a test module that no changed file selects is only run by the advisory full suite")
+
+    def test_the_jira_sync_skill_installer_and_routing_files_select_their_modules(self):
+        cases = {
+            "core-skills/jira-sync/scripts/x.py": "tests.test_jira_sync",
+            "install.sh": "tests.test_installer",
+            "config/smart5-docs-jira-status-map.json": "tests.test_jira_sync",
+            "antigravity-global-final/config/rules/swarm-model-routing.md": "tests.test_swarm_model_routing",
+        }
+        for path, module in cases.items():
+            with self.subTest(path=path):
+                modules = pf._skill_test_modules([pf.Change(pf.REPO_SKILL, path, "M")])
+                self.assertIn(module, modules)
 
     def test_new_pick_task_modules_are_selected(self):
         _report, runner = self.skill_gates({"core-skills/pick-task/scripts/task_reviewer.py": "x\n"}, RecordingRunner())
@@ -1316,6 +1332,37 @@ class TestKnownLiveDataTests(PreflightFixture):
 
     def test_a_failure_without_parseable_test_names_still_fails(self):
         self.assertEqual(self.status_of(self.run_with("ModuleNotFoundError: no module named x\n"), "GATES_AT_COMMIT"), "FAIL")
+
+
+class TestRunnerAcceptsAgreedUndeclaredPaths(PreflightFixture):
+    """The PLAN_SCOPE message names --accept-undeclared; the runner must honour the same agreement and record it."""
+
+    def build_with_undeclared_file(self):
+        self.build(
+            repo_cell="Backend",
+            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/a/**"),
+            branch_work={"smart5-backend": {"app/zzz/x.py": "x\n"}},
+        )
+
+    def run_runner(self, *extra):
+        audits = self.ws / "smart5-docs" / "agent-work" / "audits"
+        return audits, subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "audit_runner.py"), "--task-id", TASK, "--audits-dir", str(audits), "--workspace", str(self.ws), *extra],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_without_the_agreement_the_plan_scope_check_fails_and_nothing_is_written(self):
+        self.build_with_undeclared_file()
+        audits, result = self.run_runner()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("[FAIL] PLAN_SCOPE", result.stderr)
+        self.assertFalse((audits / TASK).exists())
+
+    def test_with_the_agreement_the_runner_passes_the_plan_scope_check(self):
+        """The other checks of this bare fixture (no backend environment, no review) still fail; scope must not."""
+        self.build_with_undeclared_file()
+        _audits, result = self.run_runner("--accept-undeclared", "smart5-backend:app/zzz/x.py")
+        self.assertIn("[PASS] PLAN_SCOPE", result.stderr, result.stderr)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workspace_state import read_evidence_file  # noqa: E402
 
 ALL_22_DOMAINS = [
     "Requirements, Traceability & KB Drift",
@@ -47,6 +49,12 @@ PLACEHOLDER_PATTERNS = [
     re.compile(r"\[todo\]", re.IGNORECASE),
     re.compile(r"\[brief title\]", re.IGNORECASE),
 ]
+
+
+
+
+# Free-form notes auditors attach to a BLOCKED or constrained attempt. They carry no verdict weight.
+NOTE_RECORD_TYPES = frozenset({"note", "environment_constraint", "gate_integrity_blocker"})
 
 
 def _has_override(reason: str) -> bool:
@@ -124,12 +132,14 @@ def validate_evidence(
             coverage_map[dom] = rec
         elif rec_type == "command_evidence":
             command_records.append(rec)
+        elif rec_type in NOTE_RECORD_TYPES:
+            continue  # context for the reader; the verdict engine never reads it
         else:
             # A record the verdict engine would ignore (for example a failed command typed "command") is
             # evidence that is silently lost, so it is rejected instead.
             errors.append(
                 f"UNKNOWN_EVIDENCE_TYPE: evidence record {position} has type {rec_type!r}; "
-                "expected 'domain_coverage' or 'command_evidence'"
+                "expected 'domain_coverage', 'command_evidence' or a note type (" + ", ".join(sorted(NOTE_RECORD_TYPES)) + ")"
             )
 
     # If coverage ledger is embedded in manifest or provided as a list
@@ -247,15 +257,7 @@ def main():
     if args.manifest.is_file():
         manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
 
-    evidence_records = []
-    if args.evidence and args.evidence.is_file():
-        for line in args.evidence.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                try:
-                    evidence_records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
+    evidence_records, load_errors = read_evidence_file(args.evidence) if args.evidence and args.evidence.is_file() else ([], [])
 
     findings_data = []
     if args.findings and args.findings.is_file():
@@ -270,7 +272,8 @@ def main():
         workspace_root=args.workspace,
     )
 
-    if not is_valid:
+    errors = [*load_errors, *errors]
+    if load_errors or not is_valid:
         print("EVIDENCE VALIDATION FAILED (Fail-Closed):")
         for err in errors:
             print(f"  - {err}")
