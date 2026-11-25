@@ -124,6 +124,16 @@ class TestLedgerRows(unittest.TestCase):
         )
         self.assertEqual([r.task_id for r in ws.parse_task_rows(text)], ["TASK-E00-001", "TASK-E00-002"])
 
+    def test_details_cell_is_exposed_when_the_header_names_it(self):
+        row = ws.find_task_row("\n".join([HEADER, SEPARATOR, ledger_row("TASK-E00-001")]), "TASK-E00-001")
+        self.assertEqual(row.details, "Mô tả")
+        self.assertEqual(row.columns["details"], 15)
+
+    def test_details_is_empty_for_a_ledger_without_that_column(self):
+        header = HEADER.rsplit("|", 2)[0] + "|"
+        line = "| TASK-E01-001 | Docs | Desc | None | SPEC-E01 | A | IMPLEMENTED_AWAITING_AUDIT | Billy | Billy | — | b | — | — | 2026-11-16 |"
+        self.assertEqual(ws.find_task_row("\n".join([header, SEPARATOR[:-4], line]), "TASK-E01-001").details, "")
+
     def test_find_task_row_reads_a_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "TASKS.md"

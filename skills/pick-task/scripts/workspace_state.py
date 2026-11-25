@@ -36,6 +36,7 @@ DEFAULT_COLUMNS = {
     "audit_status": 12,
     "test_evidence": 13,
     "updated": 14,
+    "details": 15,
 }
 
 _HEADER_KEYS = {
@@ -58,6 +59,8 @@ _HEADER_KEYS = {
     "audit status": "audit_status",
     "test evidence": "test_evidence",
     "updated": "updated",
+    "chi tiết & đầu ra (vi)": "details",
+    "details": "details",
 }
 
 _TASK_ID_RE = re.compile(r"^TASK-[A-Z0-9]+-\d+$", re.IGNORECASE)
@@ -84,6 +87,7 @@ class TaskRow:
     audit_status: str = ""
     test_evidence: str = ""
     updated: str = ""
+    details: str = ""
     line_index: int = -1
     columns: dict[str, int] = field(default_factory=dict)
 
@@ -151,6 +155,7 @@ def parse_task_rows(source: str | Path) -> list[TaskRow]:
                 audit_status=cell("audit_status"),
                 test_evidence=cell("test_evidence"),
                 updated=cell("updated"),
+                details=cell("details"),
                 line_index=line_index,
                 columns=dict(columns),
             )
@@ -232,7 +237,7 @@ _DEC_HEADING_RE = re.compile(r"^###\s+(DEC-AW-\d+)\b[^\n]*", re.MULTILINE)
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 
 
-def _dec_sections(decisions_text: str) -> list[tuple[str, str, str]]:
+def dec_sections(decisions_text: str) -> list[tuple[str, str, str]]:
     """Split DECISIONS.md into (dec_id, heading line, body) sections, in file order."""
     headings = list(_DEC_HEADING_RE.finditer(decisions_text))
     sections = []
@@ -258,7 +263,7 @@ def find_digest_binding(decisions_text: str, kind: str, digest: str) -> str | No
     if not _HEX64_RE.fullmatch(wanted):
         return None
     binding = _binding_pattern(kind)
-    for dec_id, _heading, body in _dec_sections(decisions_text):
+    for dec_id, _heading, body in dec_sections(decisions_text):
         for match in binding.finditer(body):
             if match.group(1).lower() == wanted:
                 return dec_id
@@ -280,7 +285,7 @@ def spec_approval_state(decisions_text: str, spec_id: str, current_digest: str) 
     binding = _binding_pattern("spec")
     approvals = [
         (dec_id, bool(binding.search(body)))
-        for dec_id, heading, body in _dec_sections(decisions_text)
+        for dec_id, heading, body in dec_sections(decisions_text)
         if named.search(heading) and re.search(r"approv", heading, re.IGNORECASE)
     ]
     if not approvals:

@@ -78,17 +78,24 @@ If the lock already exists for another member, report the claimant and stop.
    - Automatically updates `smart5-docs/agent-work/CURRENT.md`.
    - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), the script stops immediately and reports to Billy.
 
-### Step 5: Mandatory Pre-Implementation Reading (KB Gate + Token-Optimized Scoped Reading)
-To conserve context window and prevent invented facts, follow the Knowledge Base Gate before planning or coding:
-1. **Smart5 Knowledge Base (`smart5-kb/`)**: Read `smart5-kb/START_HERE.md`, the Mandatory Core Pack (`SOURCE_OF_TRUTH.md`, `GLOSSARY.md`, `core/{PROJECT_OVERVIEW,TEAM_AND_OWNERSHIP,ENGINEERING_PRINCIPLES,SECURITY_AND_PRIVACY,AGENT_OPERATING_MODEL}.md`), and the relevant domain pack(s) resolved via `smart5-kb/KNOWLEDGE_MAP.json`.
-2. **Target Epic in `TASKS.md`**: Read ONLY the specific Markdown section for the governing Epic (e.g. `## E00`, `## E01`) containing `<TASK-ID>` and its direct dependencies (`Depends on`). Do NOT read unrelated past or future Epics.
-3. **Current state (`CURRENT.md`)**: Read the active sprint status table (~20 lines).
-4. **Targeted Decisions & Questions**: In `DECISIONS.md` and `QUESTIONS.md`, read only entries relevant to the current Epic or affected repository.
-5. **Latest Handoff (`HANDOFF.md`)**: Read only the most recent handoff entry or entries specifically mentioning `<TASK-ID>`.
-6. **Governing Epic Specification**: Read only `smart5-docs/specs/SPEC-<EPIC>.md` for this task's Epic.
-7. **Traced Requirements**: Read only the specific requirement file section referenced by the task.
-8. **Codebase Context**: Read entrypoints, callers, API schemas, and existing tests in affected repositories.
-9. **Emit `KB_READ_RECEIPT`**: Output `KB_READ_RECEIPT` (per `smart5-kb/templates/KB_READ_RECEIPT_TEMPLATE.md`) before drafting any SPEC, plan, or code change. Pass a bounded context pack to any read-only subagent; subagents never write to `smart5-kb` or `smart5-docs` task state.
+### Step 5: Mandatory Pre-Implementation Reading (KB Gate via a Bounded Context Pack)
+The Knowledge Base Gate still applies in full. Reading the whole ledger and `KNOWLEDGE_MAP.json` is what made it slow (about 240 KB, roughly 60 000 tokens, before any code), so build a pack of the slices this task needs:
+```bash
+python3 <skill-root>/scripts/context_pack.py --task-id <TASK-ID> --workspace <workspace-root> --output context-pack.md
+```
+The pack (default budget 40 000 bytes) contains:
+1. The task row and the rows of the tasks it depends on, with their status, so a blocker is visible.
+2. The tasks of its epic, one line each (other epics are not read).
+3. The SPEC outline, its acceptance-criteria ids, and whether the SPEC digest is still the one approved in `DECISIONS.md` (`BOUND`, `CHANGED_AFTER_APPROVAL`, `LEGACY_UNBOUND` or `NOT_APPROVED`).
+4. The `DECISIONS.md`, `QUESTIONS.md` and `HANDOFF.md` entries that name the task, its dependencies or its SPEC (blocking questions are flagged). Entries cut for the budget are listed by id under "Omitted": open the source file if one of them matters.
+5. The knowledge-base files to read: the core pack plus the routes for the repositories the task touches, with overdue or non-approved entries flagged `STALE`. The map itself is not copied.
+6. A `KB_READ_RECEIPT` already filled from those facts. Its `Decision` is `ASK_USER` when a blocking question, a stale KB entry or a SPEC conflict exists, otherwise `PROCEED`.
+
+Then:
+1. **Read the files the pack points to**: `smart5-kb/START_HERE.md`, the core pack (`SOURCE_OF_TRUTH.md`, `GLOSSARY.md`, `core/{PROJECT_OVERVIEW,TEAM_AND_OWNERSHIP,ENGINEERING_PRINCIPLES,SECURITY_AND_PRIVACY,AGENT_OPERATING_MODEL}.md`) and the listed domain packs, plus the governing `SPEC-<EPIC>.md` and the requirement section the task traces to.
+2. **Read the codebase context**: entrypoints, callers, API schemas and existing tests in the affected repositories.
+3. **Emit the `KB_READ_RECEIPT`** from the pack (template: `smart5-kb/templates/KB_READ_RECEIPT_TEMPLATE.md`) before drafting any SPEC, plan or code change. Correct its `Conflicts` line if reading the code shows something the pack could not know. Pass a bounded context pack to any read-only subagent; subagents never write to `smart5-kb` or `smart5-docs` task state.
+4. If the receipt says `ASK_USER`, go to Step 6.
 
 ### Step 6: Blocker Escalation
 If any blocking ambiguity, missing/stale KB entry, or contradictory requirement is discovered during pre-reading:
