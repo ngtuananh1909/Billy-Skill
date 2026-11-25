@@ -1266,6 +1266,7 @@ class TestSkillGateSelection(PreflightFixture):
             set(pf.SKILL_CORE_MODULES)
             | {m for modules in pf.SKILL_MODULES.values() for m in modules}
             | {m for _pattern, modules in pf.SKILL_PATH_MODULES for m in modules}
+            | set(pf.SKILL_FULL_SUITE_ONLY)
         )
         on_disk = {path.stem for path in (REPO_ROOT / "tests").glob("test_*.py")}
         self.assertEqual(sorted(on_disk - mapped), [], "a test module that no changed file selects is only run by the advisory full suite")
@@ -1275,7 +1276,6 @@ class TestSkillGateSelection(PreflightFixture):
             "core-skills/jira-sync/scripts/x.py": "tests.test_jira_sync",
             "install.sh": "tests.test_installer",
             "config/smart5-docs-jira-status-map.json": "tests.test_jira_sync",
-            "antigravity-global-final/config/rules/swarm-model-routing.md": "tests.test_swarm_model_routing",
         }
         for path, module in cases.items():
             with self.subTest(path=path):
@@ -1363,6 +1363,13 @@ class TestRunnerAcceptsAgreedUndeclaredPaths(PreflightFixture):
         self.build_with_undeclared_file()
         _audits, result = self.run_runner("--accept-undeclared", "smart5-backend:app/zzz/x.py")
         self.assertIn("[PASS] PLAN_SCOPE", result.stderr, result.stderr)
+
+
+class TestSwarmRoutingModuleIsAdvisory(unittest.TestCase):
+    def test_a_change_under_the_routing_rules_does_not_select_a_module_that_reads_the_home_directory(self):
+        modules = pf._skill_test_modules([pf.Change(pf.REPO_SKILL, "antigravity-global-final/config/rules/swarm-model-routing.md", "M")])
+        self.assertNotIn("tests.test_swarm_model_routing", modules)
+        self.assertIn("test_swarm_model_routing", pf.SKILL_FULL_SUITE_ONLY)
 
 
 if __name__ == "__main__":

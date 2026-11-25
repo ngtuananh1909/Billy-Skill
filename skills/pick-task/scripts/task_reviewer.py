@@ -67,18 +67,19 @@ AI_ATTRIBUTION_PATTERNS = [
 # exemption, and neither does an unquoted claim such as a "generated file" banner.
 DOCUMENT_EXTENSIONS = (".md", ".txt", ".rst")
 PROHIBITION_RE = re.compile(
-    r"\b(never|forbid\w*|prohibit\w*|must not|do not|don't|not include|no ai attribution|zero ai attribution)\b|không|cấm",
+    r"\b(never|forbid\w*|prohibit\w*|must not|shall not|should not|may not|do not|don't|cannot|not allowed|"
+    r"not include|no ai attribution|zero ai attribution)\b|không|cấm",
     re.IGNORECASE,
 )
-QUOTE_MARKS = ('"', "`", "\u201c", "\u201d")
+# A quoted span: straight or curly double quotes, backticks, or single quotes that are not apostrophes.
+QUOTED_SPAN_RE = re.compile(r"\"[^\"]*\"|`[^`]*`|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019|(?<!\w)'[^']*'(?!\w)")
 
 
 def is_quoted_prohibition(line: str, match: re.Match) -> bool:
-    """True when the matched phrase sits inside quotation marks on a line that states a prohibition."""
+    """True when the whole matched phrase sits inside one quoted span on a line that states a prohibition."""
     if not PROHIBITION_RE.search(line):
         return False
-    before, after = line[: match.start()], line[match.end() :]
-    return any(mark in before and mark in after for mark in QUOTE_MARKS)
+    return any(span.start() <= match.start() and match.end() <= span.end() for span in QUOTED_SPAN_RE.finditer(line))
 
 
 class ReviewInputError(Exception):
@@ -206,7 +207,7 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
 
             is_document = rel_file.lower().endswith(DOCUMENT_EXTENSIONS)
             for idx, line in enumerate(lines, 1):
-                hits = [m for m in (pattern.search(line) for pattern in AI_ATTRIBUTION_PATTERNS) if m]
+                hits = [m for pattern in AI_ATTRIBUTION_PATTERNS for m in pattern.finditer(line)]
                 if hits and not (is_document and all(is_quoted_prohibition(line, m) for m in hits)):
                     findings.append({
                         "id": f"CRAFT-AI-{len(findings) + 1:03d}",
@@ -736,8 +737,8 @@ def main() -> int:
         number, md_path, json_path = write_attempt(
             reviews_dir / args.task_id, lambda n: render_report(ctx, n), lambda n: render_sidecar(ctx, n)
         )
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
-        return fail(f"the review could not be rendered, so nothing was written ({type(error).__name__}: {error})")
+    except (KeyError, TypeError, ValueError, AttributeError, OSError) as error:
+        return fail(f"the review could not be rendered or written, so no attempt exists ({type(error).__name__}: {error})")
     blocking = [f for f in all_findings if is_blocking(f)]
     print(f"Generated review report: {md_path}")
     print(f"Generated review sidecar: {json_path}")

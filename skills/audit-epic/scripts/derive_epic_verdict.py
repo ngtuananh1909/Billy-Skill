@@ -102,7 +102,9 @@ def derive_epic_verdict(
     if incomplete_tasks > 0 or legacy_tasks > 0:
         details = []
         if incomplete_tasks > 0:
-            details.append(f"{incomplete_tasks} task(s) incomplete or unaudited")
+            reasons = [f"{t.get('task_id')}: {t['incomplete_reason']}" for t in ledger.get("tasks", []) if t.get("incomplete_reason")]
+            shown = "; ".join(reasons[:8]) + (f"; and {len(reasons) - 8} more" if len(reasons) > 8 else "")
+            details.append(f"{incomplete_tasks} task(s) incomplete or unaudited" + (f" ({shown})" if shown else ""))
         if legacy_tasks > 0:
             details.append(f"{legacy_tasks} task(s) evaluated under legacy v1 rules without v2 retro-audit")
         return {

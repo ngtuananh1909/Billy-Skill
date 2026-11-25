@@ -527,6 +527,13 @@ class TestSemanticReviewFixes(unittest.TestCase):
         self.assertEqual(merged.kb_impact, "UPDATE_REQUIRED")
         self.assertEqual(merged.declared_files, ["a/**"])
 
+    def test_a_headerless_remediation_cannot_switch_off_the_scope_of_a_headed_main_plan(self):
+        main = ws.read_plan_header("---\ntask_id: T\nclassification: MEDIUM\ndeclared_files: a/**\n---\n")
+        remediation = ws.read_plan_header("# remediation without front matter\n")
+        merged = ws.merge_plan_headers([main, remediation])
+        self.assertTrue(merged.has_header)
+        self.assertEqual(merged.declared_files, ["a/**"])
+
     def test_a_headerless_remediation_keeps_its_kb_impact(self):
         main = ws.read_plan_header("---\ntask_id: T\nkb_impact: NONE\n---\n")
         remediation = ws.read_plan_header("# remediation\n\nKB Impact: UPDATE_REQUIRED\n")

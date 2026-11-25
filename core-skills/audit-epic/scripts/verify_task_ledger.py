@@ -270,6 +270,8 @@ def _incomplete_reason(task_status: str, audit_status: str, audit_info: dict, in
         return "the latest attempt skipped the Phase 0 preflight (run without --workspace)"
     if audit_info["audit_verdict"] not in ("PASS", "PASS_WITH_WARNINGS"):
         return f"the latest attempt {audit_info.get('audit_attempt', '?')} is {audit_info['audit_verdict']}"
+    if not audit_info.get("commit_sha"):
+        return "no audited commit SHA is recorded"
     if not in_target:
         return "the audited commit is not in the repository's history"
     return "incomplete"

@@ -194,16 +194,20 @@ def _spec_section(row: TaskRow, docs: Path, decisions: str) -> tuple[str, str, l
     if not ids:
         return "## SPEC\nThe task names no SPEC (Spec cell: " + (row.spec or "empty") + ").", "", []
     core, outline, conflicts = ["## SPEC"], ["## SPEC outline"], []
+    writes_the_spec = row.gate.strip().upper().startswith("A")
+    if writes_the_spec:
+        core.append("- Gate A task: the SPEC is this task's own output, so a missing or unapproved SPEC is expected and is not a conflict.")
     for spec_id in ids:
         path = docs / "specs" / f"{spec_id}.md"
         if not path.is_file():
             core.append(f"- {spec_id}: SPEC file missing: specs/{spec_id}.md")
-            conflicts.append(f"{spec_id} file is missing")
+            if not writes_the_spec:
+                conflicts.append(f"{spec_id} file is missing")
             continue
         state, dec = spec_approval_state(decisions, spec_id, sha256_file(path))
         status = f"{state} ({dec})" if dec else state
         core.append(f"- {spec_id}: binding {status}; file `smart5-docs/specs/{spec_id}.md`")
-        if state in ("CHANGED_AFTER_APPROVAL", "NOT_APPROVED", "UNBOUND_AFTER_BINDING"):
+        if state in ("CHANGED_AFTER_APPROVAL", "NOT_APPROVED", "UNBOUND_AFTER_BINDING") and not writes_the_spec:
             conflicts.append(f"{spec_id} is {state}")
         text = path.read_text(encoding="utf-8")
         headings = [line.strip() for line in text.splitlines() if re.match(r"^#{1,2}\s+\S", line)]

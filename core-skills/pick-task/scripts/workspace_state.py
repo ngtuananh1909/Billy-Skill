@@ -385,10 +385,11 @@ def merge_plan_headers(headers: list[PlanHeader]) -> PlanHeader:
     if not headers:
         return PlanHeader()
     present = [header for header in headers if header.has_header]
-    # The scope can only be compared when every plan declares its files. One legacy plan without front matter
-    # makes the whole task legacy: declared files stay unknown and the scope check only warns.
+    # The main plan (first in the list) decides: a legacy main plan without front matter makes the task legacy,
+    # because its declared files are unknown. A remediation plan without a header adds nothing to the scope,
+    # but it cannot switch off the scope check of a main plan that declares its files.
     merged = PlanHeader(
-        has_header=all(header.has_header for header in headers),
+        has_header=headers[0].has_header,
         task_id=present[0].task_id if present else "",
         raw=dict(present[0].raw) if present else {},
     )
@@ -540,58 +541,6 @@ def content_fingerprint(repo: Path, paths: list[str] | tuple[str, ...], rev: str
     """
     lines = [f"{path}\0{_blob_id(repo, path, rev)}" for path in sorted(set(paths))]
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
-
-
-# Evidence files -------------------------------------------------------------------
-
-
-def read_evidence_file(path: Path) -> tuple[list[dict], list[str]]:
-    """The records of an evidence.jsonl and one error per line that is not a JSON object.
-
-    A line is never dropped silently: a truncated line may be the failing command the verdict depends on.
-    """
-    records: list[dict] = []
-    errors: list[str] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as error:
-            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not valid JSON ({error.msg})")
-            continue
-        if not isinstance(record, dict):
-            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not a JSON object")
-            continue
-        records.append(record)
-    return records, errors
-
-
-# Evidence files -------------------------------------------------------------------
-
-
-def read_evidence_file(path: Path) -> tuple[list[dict], list[str]]:
-    """The records of an evidence.jsonl and one error per line that is not a JSON object.
-
-    A line is never dropped silently: a truncated line may be the failing command the verdict depends on.
-    """
-    records: list[dict] = []
-    errors: list[str] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as error:
-            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not valid JSON ({error.msg})")
-            continue
-        if not isinstance(record, dict):
-            errors.append(f"INVALID_EVIDENCE_LINE: {path.name} line {number} is not a JSON object")
-            continue
-        records.append(record)
-    return records, errors
 
 
 # Evidence files -------------------------------------------------------------------

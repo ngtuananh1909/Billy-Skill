@@ -87,8 +87,10 @@ SKILL_PATH_MODULES = [
     (r"^(install|update|uninstall|verify)\.(sh|ps1)$", ["test_installer"]),
     (r"^(MANIFEST|plugin)\.json$", ["test_installer", "test_skills_frontmatter"]),
     (r"^config/", ["test_jira_sync"]),
-    (r"^antigravity-global-final/", ["test_swarm_model_routing"]),
 ]
+# This module reads the installed ~/.gemini rules, so most of it fails on a machine without them (TASK-E00-014).
+# It runs in the advisory full suite only.
+SKILL_FULL_SUITE_ONLY = ["test_swarm_model_routing"]
 # Tests that read ~/.gemini or the live smart5-docs ledger, so they fail on a clean clone (TASK-E00-014).
 # A targeted module whose only failures are in this list warns instead of failing. Remove the list
 # when TASK-E00-014 makes those tests hermetic.

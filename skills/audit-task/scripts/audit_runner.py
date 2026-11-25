@@ -229,7 +229,7 @@ def main():
         "classification": manifest_data.get("classification", ""),
         "audit_depth": manifest_data.get("audit_depth", ""),
         "preflight": preflight_state,
-        "accepted_undeclared": list(args.accept_undeclared),
+        "accepted_undeclared": list(args.accept_undeclared) if preflight_state in ("PASS", "WARN") else [],
         "statistics": stats,
         "validator_errors": validation_errors,
     }

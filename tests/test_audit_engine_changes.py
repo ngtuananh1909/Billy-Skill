@@ -7,12 +7,15 @@
   the report renderer and audit-epic.
 """
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUDIT_SCRIPTS = REPO_ROOT / "core-skills" / "audit-task" / "scripts"
@@ -821,18 +824,11 @@ class TestRunnerAbortsForRecordedBlockersOnly(RunnerFixture):
     def test_note_records_are_accepted_and_carry_no_weight(self):
         notes = [
             {"type": "environment_constraint", "detail": "no PostgreSQL in the sandbox"},
-            {"type": "gate_integrity_blocker", "detail": "ruff not installed"},
             {"type": "note", "detail": "free text"},
         ]
         self.write(self.manifest(), full_coverage() + notes)
         result = self.run_runner()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_agreed_undeclared_paths_are_recorded_in_verdict_json(self):
-        self.write(self.manifest(), full_coverage())
-        self.run_runner(extra=["--accept-undeclared", "smart5-backend:app/zzz/x.py"])
-        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
-        self.assertEqual(verdict["accepted_undeclared"], ["smart5-backend:app/zzz/x.py"])
 
     def test_accepted_undeclared_paths_default_to_an_empty_list_in_verdict_json(self):
         self.write(self.manifest(), full_coverage())
@@ -896,6 +892,79 @@ class TestLedgerExplainsIncompleteTasks(LedgerFixture):
 
     def test_a_completed_task_has_no_reason(self):
         self.assertEqual(self.reason(verdict="PASS", preflight="PASS")["incomplete_reason"], "")
+
+
+class TestRound3Fixes(RunnerFixture):
+    def test_a_gate_integrity_blocker_note_blocks_the_verdict(self):
+        """A note that says a gate could not run must not end in READY_TO_PUBLISH."""
+        self.write(self.manifest(), full_coverage() + [{"type": "gate_integrity_blocker", "detail": "ruff is not installed"}])
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["verdict"], "BLOCKED")
+
+    def test_an_unhashable_record_type_is_reported_not_a_traceback(self):
+        for bad in ({"type": ["x"]}, {"type": {}}):
+            with self.subTest(record=bad):
+                ok, errors = validate_evidence({"task_id": "TASK-TEST-009", "repositories": {BE: {"target_sha": "abc1234"}}}, [bad], [])
+                self.assertFalse(ok)
+                self.assertTrue(any(e.startswith("UNKNOWN_EVIDENCE_TYPE") for e in errors), errors)
+
+    def test_agreed_paths_are_recorded_only_when_the_preflight_evaluated_them(self):
+        import audit_runner
+        from audit_preflight import PreflightReport
+
+        self.write(self.manifest(), full_coverage())
+        argv = [
+            "audit_runner.py", "--task-id", "TASK-TEST-009", "--commit-sha", "fedcba987654", "--audits-dir", str(self.audits),
+            "--manifest-file", str(self.ws / "manifest.json"), "--evidence-file", str(self.ws / "evidence.jsonl"),
+            "--workspace", str(self.ws), "--accept-undeclared", "smart5-backend:app/zzz/x.py",
+        ]
+        passing = PreflightReport("TASK-TEST-009")
+        with unittest.mock.patch.object(audit_runner, "run_preflight", return_value=passing) as preflight, \
+                unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            audit_runner.main()
+        self.assertEqual(preflight.call_args.kwargs["accept_undeclared"], ["smart5-backend:app/zzz/x.py"])
+        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["preflight"], "PASS")
+        self.assertEqual(verdict["accepted_undeclared"], ["smart5-backend:app/zzz/x.py"])
+
+    def test_agreed_paths_are_not_recorded_when_the_preflight_was_skipped(self):
+        self.write(self.manifest(), full_coverage())
+        self.run_runner(extra=["--accept-undeclared", "smart5-backend:app/zzz/x.py"])
+        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["preflight"], "SKIPPED_NO_WORKSPACE")
+        self.assertEqual(verdict["accepted_undeclared"], [])
+
+
+class TestEpicVerdictNamesTheIncompleteTasks(unittest.TestCase):
+    def test_the_rationale_lists_each_incomplete_task_with_its_reason(self):
+        from derive_epic_verdict import derive_epic_verdict
+
+        ledger = {
+            "tasks_summary": {"incomplete": 2, "legacy_v1": 0},
+            "tasks": [
+                {"task_id": "TASK-E00-001", "status": "DONE", "commit_in_target_history": True, "incomplete_reason": "the latest attempt 2 is AUDIT_FAIL"},
+                {"task_id": "TASK-E00-002", "status": "BACKLOG", "incomplete_reason": "ledger status is BACKLOG"},
+            ],
+        }
+        verdict = derive_epic_verdict({"repositories": [], "epic_id": "E00"}, ledger, {"items": []}, [], [])
+        self.assertEqual(verdict["verdict"], "INCOMPLETE")
+        self.assertIn("TASK-E00-001: the latest attempt 2 is AUDIT_FAIL", verdict["rationale"])
+        self.assertIn("TASK-E00-002: ledger status is BACKLOG", verdict["rationale"])
+
+
+class TestLedgerReasonWithoutASha(LedgerFixture):
+    def test_a_missing_sha_is_named_not_reported_as_history(self):
+        self.ledger_row("Backend")
+        directory = self.docs / "agent-work" / "audits" / self.TASK / "attempt-001"
+        directory.mkdir(parents=True)
+        (directory / "manifest.json").write_text(json.dumps({"schema_version": 2, "repositories": {}}), encoding="utf-8")
+        (directory / "evidence.jsonl").write_text("{}\n", encoding="utf-8")
+        (directory / "report.md").write_text("# r\n", encoding="utf-8")
+        (directory / "findings.json").write_text("[]", encoding="utf-8")
+        (directory / "verdict.json").write_text(json.dumps({"verdict": "PASS"}), encoding="utf-8")
+        self.assertIn("no audited commit SHA", self.ledger()["incomplete_reason"])
 
 
 if __name__ == "__main__":

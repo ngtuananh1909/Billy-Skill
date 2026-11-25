@@ -229,7 +229,7 @@ A finding that existed before the task and is not exposed by it is `PRE_EXISTING
 ### Verdict Matrix
 | Verdict | Condition | Resulting Task State | Next Step |
 |---|---|---|---|
-| `PASS` | Full required coverage; zero open findings. | `READY_TO_PUBLISH` | Present report to user. |
+| `PASS` | Full required coverage; zero open task-related findings (pre-existing findings are only listed). | `READY_TO_PUBLISH` | Present report to user. |
 | `PASS_WITH_WARNINGS` | Full required coverage; only non-blocking P3 suggestions remain. | `READY_TO_PUBLISH` | Present report to user. |
 | `AUDIT_FAIL` | At least one task-related P0, P1, or P2 finding, a failed gate command, or missing acceptance evidence. | `AUDIT_FAIL` | Return to `pick-task` for remediation. |
 | `BLOCKED` | Missing required environment/fixture, dirty worktree, or unknown domain. | `BLOCKED` | Record blocker and stop. |

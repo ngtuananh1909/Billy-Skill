@@ -132,7 +132,7 @@ def validate_evidence(
             coverage_map[dom] = rec
         elif rec_type == "command_evidence":
             command_records.append(rec)
-        elif rec_type in NOTE_RECORD_TYPES:
+        elif isinstance(rec_type, str) and rec_type in NOTE_RECORD_TYPES:
             continue  # context for the reader; the verdict engine never reads it
         else:
             # A record the verdict engine would ignore (for example a failed command typed "command") is

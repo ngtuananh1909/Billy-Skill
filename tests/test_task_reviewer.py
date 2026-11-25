@@ -647,5 +647,45 @@ class TestReviewerInputRound2(ReviewFixture):
         self.assertTrue(domains["API & Contract Compatibility"]["applies"], domains["API & Contract Compatibility"])
 
 
+class TestScannerQuotingRound3(unittest.TestCase):
+    def scan(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp) / "smart5-docs", "POLICY.md", text)
+            return tr.scan_craftsmanship_violations(Path(tmp), {"smart5-docs": ["POLICY.md"]})
+
+    @staticmethod
+    def phrase(*parts):
+        return " ".join(parts)
+
+    def test_quotes_that_do_not_enclose_the_phrase_do_not_exempt_it(self):
+        claim = "`docs/API.md` was " + self.phrase("generated", "by", "Claude") + "; do not hand-edit `docs/api/`.\n"
+        self.assertEqual(len(self.scan(claim)), 1)
+        banner = 'The "banner" says ' + self.phrase("generated", "with", "ChatGPT") + '; do not edit the "docs".\n'
+        self.assertEqual(len(self.scan(banner)), 1)
+
+    def test_a_second_unquoted_phrase_on_the_same_line_is_still_flagged(self):
+        line = 'Never include "' + self.phrase("generated", "by", "AI") + '"; this file was ' + self.phrase("generated", "by", "Claude") + ".\n"
+        self.assertEqual(len(self.scan(line)), 1)
+
+    def test_curly_quotes_and_single_quotes_enclose_a_quoted_rule(self):
+        curly = "Never include \u201c" + self.phrase("generated", "by", "AI") + "\u201d in commits.\n"
+        single = "It is not allowed to write '" + self.phrase("generated", "by", "AI") + "' in a commit.\n"
+        self.assertEqual(self.scan(curly), [])
+        self.assertEqual(self.scan(single), [])
+
+
+class TestWriteFailureRound3(ReviewFixture):
+    def test_an_unwritable_reviews_directory_exits_two_not_one(self):
+        self.commit_work({"app/a.py": "a = 1\n"})
+        blocker = self.out / "reviews-is-a-file"
+        blocker.write_text("not a directory", encoding="utf-8")
+        result = self.run_cli(
+            "--action", "evaluate", "--repos", "smart5-backend", "--plan-sha256", PLAN_SHA,
+            "--classification-json", self.classification("MEDIUM"), "--reviews-dir", str(blocker),
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

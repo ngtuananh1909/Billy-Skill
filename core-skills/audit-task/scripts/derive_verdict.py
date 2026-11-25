@@ -55,7 +55,11 @@ def derive_verdict(
         if r_info.get("dirty"):
             return "BLOCKED", "BLOCKED", stats
 
-    # 3. Check domain coverage statuses
+    # 3. A gate-integrity blocker note means a required gate could not run; it can never end in a pass.
+    if any(rec.get("type") == "gate_integrity_blocker" for rec in evidence_records):
+        return "BLOCKED", "BLOCKED", stats
+
+    # 3b. Check domain coverage statuses
     for rec in evidence_records:
         if rec.get("type") == "domain_coverage":
             st = rec.get("status", "").upper()
