@@ -77,10 +77,11 @@ class PreflightFixture(unittest.TestCase):
         decisions_extra="",
         extra_plans=None,
         branch_work=None,
+        repo_files=None,
     ) -> dict:
         """Create a workspace with a docs repo and one code repo per name in the Repo cell."""
         code_repos = [r for r in pf.repos_for(repo_cell) if r != pf.REPO_DOCS]
-        shas = {name: make_repo(self.ws / name) for name in code_repos}
+        shas = {name: make_repo(self.ws / name, (repo_files or {}).get(name)) for name in code_repos}
         for name, files_to_add in (branch_work or {}).items():
             repo = self.ws / name
             git(repo, "switch", "-c", "task")
@@ -141,7 +142,10 @@ class TestValidFixture(PreflightFixture):
         self.assertEqual(report.exit_code, 0)
         self.assertEqual(
             [c.check_id for c in report.checks],
-            ["TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT", "CLASSIFICATION", "GATES_AT_COMMIT", "PG_EVIDENCE"],
+            [
+                "TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
+                "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "GATES_AT_COMMIT", "PG_EVIDENCE",
+            ],
         )
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS")
         self.assertIn("DEC-AW-001", self.message_of(report, "PLAN_BOUND"))
@@ -623,6 +627,247 @@ class TestPgEvidence(PreflightFixture):
         report = self.run_preflight(run_gates=True, pg_runner=pg, environ={})
         self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "SKIP")
         self.assertEqual(pg.calls, [])
+
+
+def plan_header(**fields) -> str:
+    lines = ["---", f"task_id: {TASK}"] + [f"{key}: {value}" for key, value in fields.items()] + ["---", "# plan", ""]
+    return "\n".join(lines)
+
+
+class TestPlanScope(PreflightFixture):
+    def scope(self, repo_cell="Backend", header_fields=None, files=None, repo="smart5-backend", preflight=None):
+        fields = {"classification": "MEDIUM", "declared_files": "smart5-backend:app/modules/cycles/**"}
+        fields.update(header_fields or {})
+        self.build(
+            repo_cell=repo_cell,
+            plan_text=plan_header(**fields),
+            branch_work={repo: files or {"app/modules/cycles/schemas.py": "x = 1\n"}},
+        )
+        return self.run_preflight(**(preflight or {}))
+
+    def test_all_changed_files_declared_passes(self):
+        report = self.scope()
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
+
+    def test_undeclared_production_file_fails_and_is_named(self):
+        report = self.scope(files={"app/modules/cycles/schemas.py": "x\n", "app/modules/cycles_extra/service.py": "y\n"})
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "FAIL")
+        self.assertIn("app/modules/cycles_extra/service.py", self.message_of(report, "PLAN_SCOPE"))
+        self.assertEqual(report.exit_code, 1)
+
+    def test_undeclared_test_or_document_file_only_warns(self):
+        report = self.scope(files={"app/modules/cycles/schemas.py": "x\n", "tests/test_other.py": "t\n", "NOTES.md": "n\n"})
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
+        self.assertIn("tests/test_other.py", self.message_of(report, "PLAN_SCOPE"))
+
+    def test_undeclared_code_in_a_light_task_only_warns(self):
+        report = self.scope(header_fields={"classification": "LIGHT"}, files={"app/other/x.py": "x\n"})
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
+
+    def test_accept_undeclared_marks_a_path_as_agreed(self):
+        report = self.scope(files={"app/other/x.py": "x\n"}, preflight={"accept_undeclared": ["smart5-backend:app/other/x.py"]})
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
+
+    def test_task_records_in_docs_are_ignored(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work={"smart5-backend": {"app/x.py": "x\n"}})
+        docs = info["docs"]
+        git(docs, "switch", "-c", "task")
+        (docs / "agent-work" / "audits").mkdir(parents=True, exist_ok=True)
+        (docs / "agent-work" / "audits" / "r.md").write_text("r\n", encoding="utf-8")
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "records")
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "PASS")
+
+    def test_declared_kb_files_count_as_declared(self):
+        self.build(
+            repo_cell="Tooling (Smart5-Skill) + Docs + KB",
+            plan_text=plan_header(classification="LIGHT", declared_files="Smart5-Skill:CHANGELOG.md", kb_files="smart5-kb:GLOSSARY.md"),
+            branch_work={"Smart5-Skill": {"CHANGELOG.md": "c\n"}, "smart5-kb": {"GLOSSARY.md": "g\n"}},
+        )
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "PASS")
+
+    def test_pattern_without_a_repository_applies_to_every_repository(self):
+        report = self.scope(header_fields={"declared_files": "app/modules/cycles/**"})
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS")
+
+    def test_double_star_pattern_matches_nested_paths(self):
+        report = self.scope(header_fields={"declared_files": "smart5-backend:app/**"}, files={"app/a/b/c/d.py": "x\n"})
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS")
+
+    def test_plan_without_a_header_warns_instead_of_failing(self):
+        self.build(repo_cell="Backend", plan_text="# legacy plan\n", branch_work={"smart5-backend": {"app/x.py": "x\n"}})
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
+        self.assertIn("header", self.message_of(report, "PLAN_SCOPE"))
+        self.assertEqual(report.exit_code, 0)
+
+    def test_header_without_declared_files_warns(self):
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM"), branch_work={"smart5-backend": {"app/x.py": "x\n"}})
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "WARN")
+
+    def test_no_changes_is_skipped(self):
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"))
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "SKIP")
+
+    def test_renamed_file_is_checked_by_its_new_path(self):
+        self.build(
+            repo_cell="Backend",
+            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/new/**"),
+            repo_files={"smart5-backend": {"app/old/mod.py": "x = 1\n" * 30}},
+        )
+        repo = self.ws / "smart5-backend"
+        git(repo, "switch", "-c", "task")
+        (repo / "app" / "new").mkdir(parents=True)
+        git(repo, "mv", "app/old/mod.py", "app/new/mod.py")
+        git(repo, "commit", "-m", "rename")
+        # the ledger SHA now lags HEAD by one commit; scope is judged on the real diff regardless
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
+
+
+class TestKbValid(PreflightFixture):
+    KB_CELL = "Tooling (Smart5-Skill) + Docs + KB"
+    KB_FILES = {"smart5-kb": {"scripts/validate_kb.py": "print('ok')\n", "KNOWLEDGE_MAP.json": '{"entries": []}\n'}}
+
+    def test_exit_zero_passes(self):
+        self.build(repo_cell=self.KB_CELL, repo_files=self.KB_FILES)
+        runner = RecordingRunner()
+        report = self.run_preflight(runner=runner)
+        self.assertEqual(self.status_of(report, "KB_VALID"), "PASS", self.message_of(report, "KB_VALID"))
+        self.assertIn(["python3", "scripts/validate_kb.py"], runner.commands("smart5-kb"))
+
+    def test_nonzero_exit_fails_with_the_last_line(self):
+        self.build(repo_cell=self.KB_CELL, repo_files=self.KB_FILES)
+        runner = RecordingRunner(fail={("python3", "scripts/validate_kb.py"): (1, "validate\nKB validation failed: 3 error(s), 0 warning(s)")})
+        report = self.run_preflight(runner=runner)
+        self.assertEqual(self.status_of(report, "KB_VALID"), "FAIL")
+        self.assertIn("3 error(s)", self.message_of(report, "KB_VALID"))
+
+    def test_skipped_without_the_kb_repository(self):
+        self.build(repo_cell="Backend")
+        self.assertEqual(self.status_of(self.run_preflight(), "KB_VALID"), "SKIP")
+
+    def test_skipped_when_the_validator_script_is_absent(self):
+        self.build(repo_cell=self.KB_CELL)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "KB_VALID"), "SKIP")
+        self.assertIn("validate_kb.py", self.message_of(report, "KB_VALID"))
+
+
+class TestKbPins(PreflightFixture):
+    KB_CELL = "Tooling (Smart5-Skill) + Docs + KB"
+    SKILL_PATH = "core-skills/audit-task/SKILL.md"
+
+    @staticmethod
+    def knowledge_map(*pins) -> str:
+        entries = [
+            {
+                "kb_id": kb_id,
+                "source_refs": [
+                    {"repo": repo, "path": path, "commit_sha": "a" * 40, "content_sha256": digest, "working_tree_state": "clean", "verified_at": "2026-11-25T00:00:00Z"}
+                ],
+            }
+            for kb_id, repo, path, digest in pins
+        ]
+        return json.dumps({"schema_version": "1.0.0", "entries": entries})
+
+    def scenario(self, *, impact, pin_content="v1\n", kb_branch_work=True, extra_pins=(), skill_content="v2\n", map_override=None):
+        pins = [("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text(pin_content)), *extra_pins]
+        kb_files = {"KNOWLEDGE_MAP.json": map_override or self.knowledge_map(*pins), "scripts/validate_kb.py": "print('ok')\n"}
+        header = plan_header(classification="HEAVY", declared_files=f"Smart5-Skill:{self.SKILL_PATH}", kb_impact=impact, kb_files="smart5-kb:KNOWLEDGE_MAP.json")
+        branch_work = {"Smart5-Skill": {self.SKILL_PATH: skill_content}}
+        if kb_branch_work:
+            branch_work["smart5-kb"] = {"GLOSSARY.md": "term\n"}
+        self.build(
+            repo_cell=self.KB_CELL,
+            plan_text=header,
+            repo_files={"Smart5-Skill": {self.SKILL_PATH: "v1\n"}, "smart5-kb": kb_files},
+            branch_work=branch_work,
+        )
+        return self.run_preflight()
+
+    def test_no_pin_pointing_at_a_changed_file_passes_for_any_impact(self):
+        report = self.scenario(impact="NONE", map_override=self.knowledge_map(("KB-X", "smart5-docs", "README.md", "0" * 64)))
+        self.assertEqual(self.status_of(report, "KB_PINS"), "PASS", self.message_of(report, "KB_PINS"))
+
+    def test_impact_none_with_a_pinned_changed_file_fails_and_names_the_entry(self):
+        report = self.scenario(impact="NONE")
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
+        message = self.message_of(report, "KB_PINS")
+        self.assertIn("KB-OPS-001", message)
+        self.assertIn(self.SKILL_PATH, message)
+        self.assertIn("NONE", message)
+
+    def test_impact_verify_only_warns(self):
+        report = self.scenario(impact="VERIFY_ONLY")
+        self.assertEqual(self.status_of(report, "KB_PINS"), "WARN")
+        self.assertEqual(report.exit_code, 0)
+
+    def test_update_required_with_a_stale_pin_fails(self):
+        report = self.scenario(impact="UPDATE_REQUIRED", pin_content="v1\n")
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
+        self.assertIn("stale", self.message_of(report, "KB_PINS"))
+
+    def test_update_required_with_fresh_pins_and_kb_commits_passes(self):
+        report = self.scenario(impact="UPDATE_REQUIRED", pin_content="v2\n")
+        self.assertEqual(self.status_of(report, "KB_PINS"), "PASS", self.message_of(report, "KB_PINS"))
+
+    def test_update_required_without_any_kb_commit_fails_even_with_fresh_pins(self):
+        report = self.scenario(impact="UPDATE_REQUIRED", pin_content="v2\n", kb_branch_work=False)
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
+        self.assertIn("no commit", self.message_of(report, "KB_PINS"))
+
+    def test_plan_without_a_kb_impact_declaration_warns_when_a_pin_is_hit(self):
+        kb_files = {"KNOWLEDGE_MAP.json": self.knowledge_map(("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text("v1\n")))}
+        self.build(
+            repo_cell=self.KB_CELL,
+            plan_text="# legacy plan\n",
+            repo_files={"Smart5-Skill": {self.SKILL_PATH: "v1\n"}, "smart5-kb": kb_files},
+            branch_work={"Smart5-Skill": {self.SKILL_PATH: "v2\n"}},
+        )
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "KB_PINS"), "WARN")
+        self.assertIn("KB Impact", self.message_of(report, "KB_PINS"))
+
+    def test_task_records_in_docs_agent_work_do_not_count(self):
+        pins = ("KB-CORE-001", "smart5-docs", "agent-work/DECISIONS.md", "0" * 64)
+        info = self.build(
+            repo_cell=self.KB_CELL,
+            plan_text=plan_header(classification="LIGHT", kb_impact="NONE"),
+            repo_files={"smart5-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(pins)}},
+            branch_work={"Smart5-Skill": {"CHANGELOG.md": "c\n"}},
+        )
+        docs = info["docs"]
+        git(docs, "switch", "-c", "task")
+        (docs / "agent-work" / "DECISIONS.md").write_text("### DEC-AW-001\nnew\n", encoding="utf-8")
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "decision")
+        self.assertEqual(self.status_of(self.run_preflight(), "KB_PINS"), "PASS")
+
+    def test_a_pin_on_a_deleted_file_is_stale(self):
+        pins = [("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text("v1\n"))]
+        self.build(
+            repo_cell=self.KB_CELL,
+            plan_text=plan_header(classification="HEAVY", kb_impact="UPDATE_REQUIRED"),
+            repo_files={"Smart5-Skill": {self.SKILL_PATH: "v1\n", "README.md": "r\n"}, "smart5-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(*pins)}},
+            branch_work={"smart5-kb": {"GLOSSARY.md": "g\n"}},
+        )
+        repo = self.ws / "Smart5-Skill"
+        git(repo, "switch", "-c", "task")
+        git(repo, "rm", "-q", self.SKILL_PATH)
+        git(repo, "commit", "-m", "remove")
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
+        self.assertIn("missing", self.message_of(report, "KB_PINS"))
+
+    def test_skipped_without_the_kb_repository(self):
+        self.build(repo_cell="Backend")
+        self.assertEqual(self.status_of(self.run_preflight(), "KB_PINS"), "SKIP")
+
+    def test_unreadable_map_fails(self):
+        report = self.scenario(impact="NONE", map_override="{not json")
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
+        self.assertIn("KNOWLEDGE_MAP.json", self.message_of(report, "KB_PINS"))
 
 
 class TestCommandLine(PreflightFixture):

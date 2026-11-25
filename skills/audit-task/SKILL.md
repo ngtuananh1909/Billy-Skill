@@ -48,6 +48,12 @@ python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --t
 | `CLEAN_TREES` | a target repository, or `smart5-docs`, has uncommitted changes (atomic claim files are ignored) |
 | `TARGET_SHAS` | the SHA recorded in the ledger `Test evidence` cell is not the HEAD of a code repository |
 | `ENVIRONMENT` | `git`, `uv` with fastapi and sqlalchemy, `node`/`npm` with `node_modules`, or `docker compose` is missing for a repository the task touches |
+| `CLASSIFICATION` | warns when the class computed from the real diff is above the class in the plan header (`LIGHT`, `MEDIUM`, `HEAVY`, `CRITICAL`); the audit depth follows the higher class |
+| `PLAN_SCOPE` | production code changed outside the plan's `declared_files` (tests and documents only warn; a `LIGHT` task only warns; `--accept-undeclared repo:path` records an agreed exception) |
+| `KB_VALID` | `smart5-kb/scripts/validate_kb.py` exits non-zero |
+| `KB_PINS` | a KB entry pins a changed file and the plan says `KB Impact: NONE`, or says `UPDATE_REQUIRED` but a pin is stale or `smart5-kb` has no commit (`VERIFY_ONLY` warns) |
+| `GATES_AT_COMMIT` | with `--run-gates`: a repository gate fails when run one command at a time at HEAD (a failing full Smart5-Skill suite only warns) |
+| `PG_EVIDENCE` | the diff touches PostgreSQL-only code and no PostgreSQL is available, or, with `--run-gates`, the PostgreSQL run skipped, failed or errored a test |
 
 - **Exit 0** (PASS, or WARN only): continue to Phase 1 and mention each WARN in the audit summary.
 - **Exit 1**: STOP. Report the failed checks to the human. Do not run Phases 1-7 and do not write an attempt directory. `audit_runner.py` repeats this preflight and refuses with `PREFLIGHT_FAILED` (exit 2).

@@ -24,7 +24,7 @@ from typing import Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes  # noqa: E402
+from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes, glob_match, load_rules  # noqa: E402
 from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tests, throwaway_postgres  # noqa: E402
 from workspace_state import (  # noqa: E402
     Change,
@@ -312,8 +312,7 @@ class TaskDiff:
     warnings: list[str] = field(default_factory=list)
 
 
-def read_task_diff(workspace: Path, task_id: str, docs: Path, repo_names: list[str]) -> TaskDiff:
-    header = read_plan_header(_read(docs / "agent-work" / "plans" / f"{task_id}.md"))
+def read_task_diff(workspace: Path, header: PlanHeader, repo_names: list[str]) -> TaskDiff:
     changes, lines, warnings = collect_changes(workspace, repo_names)
     # Task bookkeeping (plans, audits, reviews, ledgers) is not part of the change being classified.
     changes = [c for c in changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
@@ -353,6 +352,126 @@ def check_classification(diff: TaskDiff) -> CheckResult:
         f"declared {declared}, computed {result.classification} ({result.audit_depth} audit depth){postgres}",
         details=details,
     )
+
+
+_REPO_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__)/|(^|/)test_[^/]*$|\.(test|spec)\.[A-Za-z0-9]+$")
+_LISTED = 5
+
+
+def _split_repo_pattern(value: str) -> tuple[str | None, str]:
+    """'repo:glob' names one repository; a bare glob applies to every repository."""
+    repo, separator, pattern = value.partition(":")
+    if separator and _REPO_PREFIX_RE.match(repo):
+        return repo, pattern
+    return None, value
+
+
+def _declared(change: Change, patterns: list[tuple[str | None, str]]) -> bool:
+    return any(repo in (None, change.repo) and glob_match(pattern, change.path) for repo, pattern in patterns)
+
+
+def _shown(paths: list[str]) -> str:
+    return ", ".join(paths[:_LISTED]) + (f" (+{len(paths) - _LISTED} more)" if len(paths) > _LISTED else "")
+
+
+def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResult:
+    """Every changed file must be one the approved plan declared; production code outside it fails."""
+    if diff.warnings:
+        return CheckResult("PLAN_SCOPE", "WARN", "scope not verified: " + "; ".join(diff.warnings))
+    if not diff.changes:
+        return CheckResult("PLAN_SCOPE", "SKIP", "no changed files since the merge base")
+    header = diff.header
+    if not header.has_header:
+        return CheckResult("PLAN_SCOPE", "WARN", "plan has no front-matter header, so its declared files cannot be compared")
+    if not header.declared_files:
+        return CheckResult("PLAN_SCOPE", "WARN", "plan header declares no files (declared_files is empty)")
+    patterns = [_split_repo_pattern(v) for v in [*header.declared_files, *header.kb_files, *accept_undeclared]]
+    non_code = load_rules()["non_code_extensions"]
+    production, other = [], []
+    for change in diff.changes:
+        if _declared(change, patterns):
+            continue
+        label = f"{change.repo}:{change.path}"
+        is_code = not any(change.path.lower().endswith(ext) for ext in non_code)
+        (production if is_code and not _TEST_PATH_RE.search(change.path) else other).append(label)
+    light = header.classification == "LIGHT"
+    if production and not light:
+        listing = _shown(production)
+        return CheckResult(
+            "PLAN_SCOPE",
+            "FAIL",
+            f"{len(production)} production file(s) changed outside the plan's declared files: {listing}; "
+            "amend the plan with approval, or pass --accept-undeclared repo:path",
+            details=production + other,
+        )
+    leftovers = production + other
+    if leftovers:
+        return CheckResult(
+            "PLAN_SCOPE", "WARN", f"{len(leftovers)} changed file(s) are not in the plan's declared files: {_shown(leftovers)}", details=leftovers
+        )
+    return CheckResult("PLAN_SCOPE", "PASS", f"all {len(diff.changes)} changed file(s) are declared by the plan")
+
+
+def check_kb_valid(workspace: Path, repo_names: list[str], runner: Runner) -> CheckResult:
+    if REPO_KB not in repo_names:
+        return CheckResult("KB_VALID", "SKIP", "smart5-kb is not part of the task")
+    kb = workspace / REPO_KB
+    if not (kb / "scripts" / "validate_kb.py").is_file():
+        return CheckResult("KB_VALID", "SKIP", "smart5-kb/scripts/validate_kb.py not found")
+    code, out, err = runner(["python3", "scripts/validate_kb.py"], kb, 120)
+    if code != 0:
+        return CheckResult("KB_VALID", "FAIL", f"validate_kb.py failed (exit {code}): {_last_line(err) or _last_line(out)}")
+    return CheckResult("KB_VALID", "PASS", "validate_kb.py reported no errors")
+
+
+def _pin_hits(knowledge_map: dict, changes: list[Change]) -> list[dict]:
+    changed = {(c.repo, c.path) for c in changes} | {(c.repo, c.old_path) for c in changes if c.old_path}
+    hits = []
+    for entry in knowledge_map.get("entries", []):
+        for ref in entry.get("source_refs", []):
+            if (ref.get("repo"), ref.get("path")) in changed:
+                hits.append({"kb_id": entry.get("kb_id", "?"), "repo": ref["repo"], "path": ref["path"], "pinned": ref.get("content_sha256", "")})
+    return hits
+
+
+def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> CheckResult:
+    """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update."""
+    if REPO_KB not in repo_names:
+        return CheckResult("KB_PINS", "SKIP", "smart5-kb is not part of the task")
+    map_path = workspace / REPO_KB / "KNOWLEDGE_MAP.json"
+    if not map_path.is_file():
+        return CheckResult("KB_PINS", "SKIP", "smart5-kb/KNOWLEDGE_MAP.json not found")
+    try:
+        knowledge_map = json.loads(map_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return CheckResult("KB_PINS", "FAIL", f"KNOWLEDGE_MAP.json is unreadable: {error}")
+    if diff.warnings:
+        return CheckResult("KB_PINS", "WARN", "KB pins not verified: " + "; ".join(diff.warnings))
+    hits = _pin_hits(knowledge_map, diff.changes)
+    if not hits:
+        return CheckResult("KB_PINS", "PASS", "no KB source pin points at a file this task changed")
+    listing = _shown([f"{h['kb_id']} -> {h['repo']}:{h['path']}" for h in hits])
+    impact = diff.header.kb_impact
+    details = [f"{h['kb_id']} {h['repo']}:{h['path']}" for h in hits]
+    if impact == "NONE":
+        return CheckResult("KB_PINS", "FAIL", f"plan says KB Impact: NONE but {len(hits)} KB pin(s) point at changed files: {listing}", details=details)
+    if impact == "VERIFY_ONLY":
+        return CheckResult("KB_PINS", "WARN", f"KB Impact: VERIFY_ONLY, {len(hits)} KB pin(s) point at changed files; verify each statement still holds: {listing}", details=details)
+    if impact != "UPDATE_REQUIRED":
+        return CheckResult("KB_PINS", "WARN", f"plan has no KB Impact declaration but {len(hits)} KB pin(s) point at changed files: {listing}", details=details)
+    problems = []
+    for hit in hits:
+        current = sha256_file(workspace / hit["repo"] / hit["path"])
+        if not current:
+            problems.append(f"{hit['kb_id']} {hit['repo']}:{hit['path']} (missing)")
+        elif current != hit["pinned"]:
+            problems.append(f"{hit['kb_id']} {hit['repo']}:{hit['path']} (stale)")
+    if problems:
+        return CheckResult("KB_PINS", "FAIL", f"KB Impact: UPDATE_REQUIRED but {len(problems)} pin(s) are stale: {_shown(problems)}; re-pin them in KNOWLEDGE_MAP.json", details=problems)
+    if not any(c.repo == REPO_KB for c in diff.changes):
+        return CheckResult("KB_PINS", "FAIL", "KB Impact: UPDATE_REQUIRED but smart5-kb has no commit on this branch")
+    return CheckResult("KB_PINS", "PASS", f"{len(hits)} KB pin(s) re-pinned and smart5-kb has commits", details=details)
 
 
 def _skill_test_modules(changes: list[Change]) -> list[str]:
@@ -489,6 +608,7 @@ def run_preflight(
     run_gates: bool = False,
     environ: Mapping[str, str] | None = None,
     pg_runner: Callable[[Path], PgRunResult] | None = None,
+    accept_undeclared: list[str] | None = None,
 ) -> PreflightReport:
     runner = runner or default_runner
     which = which or shutil.which
@@ -505,14 +625,19 @@ def run_preflight(
         reason = "task is not in the ledger"
         for check_id in (
             "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-            "CLASSIFICATION", "GATES_AT_COMMIT", "PG_EVIDENCE",
+            "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "GATES_AT_COMMIT", "PG_EVIDENCE",
         ):
             report.checks.append(CheckResult(check_id, "SKIP", reason))
         return report
 
+    header = read_plan_header(_read(docs / "agent-work" / "plans" / f"{task_id}.md"))
     repo_names = repos_for(row.repo)
     if REPO_DOCS not in repo_names:
         repo_names.append(REPO_DOCS)
+    # A plan that updates the KB makes smart5-kb part of the audited snapshot, even when the
+    # ledger Repo cell does not name it (TASK-E03-008 said "All" and still changed the KB).
+    if (header.kb_impact == "UPDATE_REQUIRED" or header.kb_files) and REPO_KB not in repo_names:
+        repo_names.append(REPO_KB)
     code_repos = [name for name in repo_names if name != REPO_DOCS]
 
     report.checks.append(check_plan_bound(task_id, docs, decisions))
@@ -521,8 +646,11 @@ def run_preflight(
     report.checks.append(clean)
     report.checks.append(check_target_shas(workspace, row, repo_names))
     report.checks.append(check_environment(workspace, code_repos, runner, which))
-    diff = read_task_diff(workspace, task_id, docs, repo_names)
+    diff = read_task_diff(workspace, header, repo_names)
     report.checks.append(check_classification(diff))
+    report.checks.append(check_plan_scope(diff, accept_undeclared or []))
+    report.checks.append(check_kb_valid(workspace, repo_names, runner))
+    report.checks.append(check_kb_pins(workspace, repo_names, diff))
     clean_ok = clean.status == "PASS"
     report.checks.append(check_gates(workspace, code_repos, diff.changes, run_gates, clean_ok, runner))
     report.checks.append(check_pg_evidence(workspace, repo_names, diff, run_gates, clean_ok, runner, which, environ, pg_runner))
@@ -548,6 +676,10 @@ def main() -> int:
         "--run-gates", action="store_true",
         help="Run each repository's quality gates one at a time at HEAD, and the full suite on PostgreSQL when the diff needs it",
     )
+    parser.add_argument(
+        "--accept-undeclared", action="append", default=[], metavar="REPO:PATH",
+        help="Agree that a changed file outside the plan's declared files is acceptable (repeatable)",
+    )
     parser.add_argument("--json-out", type=Path, default=None, help="Write the report as JSON to this path")
     args = parser.parse_args()
 
@@ -556,7 +688,7 @@ def main() -> int:
         print(f"error: {REPO_DOCS} not found under {workspace}", file=sys.stderr)
         return 2
 
-    report = run_preflight(workspace, args.task_id, run_gates=args.run_gates)
+    report = run_preflight(workspace, args.task_id, run_gates=args.run_gates, accept_undeclared=args.accept_undeclared)
     print(format_report(report))
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

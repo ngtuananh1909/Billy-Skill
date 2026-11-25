@@ -188,7 +188,7 @@ Before creating the local commit, perform an independent developer-grade code re
    ```bash
    python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID> --run-gates
    ```
-   `--run-gates` re-runs each repository's gates at HEAD, one at a time, and the PostgreSQL suite when the diff needs it. Fix every `FAIL` before handing over: a plan without a `plan_content_sha256` entry in `DECISIONS.md`, a SPEC changed after approval, a dirty tree, a ledger SHA that is not HEAD, or missing runtime tools. `WARN` lines go into the hand-over message.
+   `--run-gates` re-runs each repository's gates at HEAD, one at a time, and the PostgreSQL suite when the diff needs it. It also compares the real diff with the plan header: production files outside `declared_files` (`PLAN_SCOPE`), KB entries that pin a changed file (`KB_PINS`, which follows the plan's `KB Impact`), and `validate_kb.py` (`KB_VALID`). Fix every `FAIL` before handing over: a plan without a `plan_content_sha256` entry in `DECISIONS.md`, a SPEC changed after approval, a dirty tree, a ledger SHA that is not HEAD, or missing runtime tools. `WARN` lines go into the hand-over message.
 8. **MANDATORY COMPLETION — STOP**:
    - Inform the user that implementation, pre-commit review and preflight are complete and awaiting audit.
    - Instruct user to run the final independent audit: `audit-task <TASK-ID>`.
