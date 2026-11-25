@@ -1,3 +1,14 @@
+---
+task_id: [TASK-ID]
+classification: [LIGHT | MEDIUM | HEAVY | CRITICAL]   # from classify_change.py; may be raised, never lowered
+repos: [comma-separated repository directories]
+declared_files: [repo:path or repo:glob, comma-separated; every production file the task will change]
+kb_impact: [NONE | VERIFY_ONLY | UPDATE_REQUIRED]
+kb_files: [repo:path, comma-separated, or empty]
+new_dependencies: [none | package names]
+pg_container: [not_needed | allowed]
+---
+
 # Implementation Plan: [TASK-ID] — [Task Title]
 
 | Task Metadata | Details |

@@ -109,11 +109,16 @@ If any blocking ambiguity, missing/stale KB entry, or contradictory requirement 
 1. Draft a detailed, testable task implementation plan at:
    `smart5-docs/agent-work/plans/<TASK-ID>.md` following `references/plan-template.md`.
 2. Include `KB_READ_RECEIPT`, ordered TDD steps (Red, Green, Refactor), affected files, quality gates, and a mandatory `KB Impact` block (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`; if `UPDATE_REQUIRED`, list exact `smart5-kb` files and supporting evidence).
-3. Check dependencies: If ANY new third-party dependency is required, record that Billy's approval is mandatory.
-4. Compute the SHA-256 hash of the plan file.
-5. Present the plan in chat and **MANDATORY GATE — STOP**:
+3. **Classify the change** the plan declares, and write the result into the plan header (`classification:`):
+   ```bash
+   python3 <skill-root>/scripts/classify_change.py --paths <repo>:<path> [<repo>:<path> ...]
+   ```
+   The output gives the class (`LIGHT`, `MEDIUM`, `HEAVY`, `CRITICAL`), the audit depth (`LOW`, `MEDIUM`, `HIGH`) and whether PostgreSQL evidence is required. The header may declare a higher class than the script computes, never a lower one. Re-run it with `--repos ... --include-worktree` before the commit; `audit_preflight.py` warns when the real diff computes higher than the header.
+4. Check dependencies: If ANY new third-party dependency is required, record that Billy's approval is mandatory.
+5. Compute the SHA-256 hash of the plan file.
+6. Present the plan in chat and **MANDATORY GATE — STOP**:
    > Wait for the human assignee's explicit chat message (e.g. *"Duyệt plan <TASK-ID>"*).
-6. Record approval block: `approver_member_id`, UTC timestamp, and `plan_content_sha256`.
+7. Record approval block: `approver_member_id`, UTC timestamp, and `plan_content_sha256`.
 
 ### Step 9: TDD Implementation & Micro-Reviews
 1. Implement changes in small test-driven batches:

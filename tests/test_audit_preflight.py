@@ -75,10 +75,21 @@ class PreflightFixture(unittest.TestCase):
         evidence_overrides=None,
         decisions_extra="",
         extra_plans=None,
+        branch_work=None,
     ) -> dict:
         """Create a workspace with a docs repo and one code repo per name in the Repo cell."""
         code_repos = [r for r in pf.repos_for(repo_cell) if r != pf.REPO_DOCS]
         shas = {name: make_repo(self.ws / name) for name in code_repos}
+        for name, files_to_add in (branch_work or {}).items():
+            repo = self.ws / name
+            git(repo, "switch", "-c", "task")
+            for rel, content in files_to_add.items():
+                target = repo / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "task work")
+            shas[name] = git(repo, "rev-parse", "HEAD")
 
         docs = self.ws / "smart5-docs"
         files: dict[str, str] = {}
@@ -129,7 +140,7 @@ class TestValidFixture(PreflightFixture):
         self.assertEqual(report.exit_code, 0)
         self.assertEqual(
             [c.check_id for c in report.checks],
-            ["TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT"],
+            ["TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT", "CLASSIFICATION"],
         )
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS")
         self.assertIn("DEC-AW-001", self.message_of(report, "PLAN_BOUND"))
@@ -320,6 +331,62 @@ class TestEnvironment(PreflightFixture):
         self.build()
         which = lambda name: None  # noqa: E731
         self.assertEqual(self.status_of(self.run_preflight(which=which), "ENVIRONMENT"), "FAIL")
+
+
+class TestClassification(PreflightFixture):
+    """Task 3: the computed class may not be above the plan header's class without a warning."""
+
+    @staticmethod
+    def header(classification: str) -> str:
+        return f"---\ntask_id: {TASK}\nclassification: {classification}\n---\n# plan\n"
+
+    MIGRATION = {"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
+    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+
+    def test_computed_class_above_the_declared_class_warns_with_the_signals(self):
+        self.build(repo_cell="Backend", plan_text=self.header("LIGHT"), branch_work=self.MIGRATION)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "CLASSIFICATION"), "WARN")
+        message = self.message_of(report, "CLASSIFICATION")
+        self.assertIn("CRITICAL", message)
+        self.assertIn("LIGHT", message)
+        self.assertIn("CRIT-MIGRATION", message)
+        self.assertIn("PostgreSQL", message)
+        self.assertEqual(report.exit_code, 0, [(c.check_id, c.status, c.message) for c in report.checks])
+
+    def test_declared_class_equal_to_computed_passes(self):
+        self.build(repo_cell="Backend", plan_text=self.header("CRITICAL"), branch_work=self.MIGRATION)
+        self.assertEqual(self.status_of(self.run_preflight(), "CLASSIFICATION"), "PASS")
+
+    def test_declared_class_above_computed_passes(self):
+        self.build(repo_cell="Backend", plan_text=self.header("CRITICAL"), branch_work=self.SCHEMA)
+        self.assertEqual(self.status_of(self.run_preflight(), "CLASSIFICATION"), "PASS")
+
+    def test_plan_without_a_header_warns_and_reports_the_computed_class(self):
+        self.build(repo_cell="Backend", plan_text="# legacy plan\n", branch_work=self.SCHEMA)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "CLASSIFICATION"), "WARN")
+        self.assertIn("no classification", self.message_of(report, "CLASSIFICATION"))
+        self.assertIn("MEDIUM", self.message_of(report, "CLASSIFICATION"))
+
+    def test_task_bookkeeping_in_docs_does_not_raise_the_class(self):
+        info = self.build(repo_cell="Primary repo", plan_text=self.header("LIGHT"))
+        docs = info["docs"]
+        git(docs, "switch", "-c", "task")
+        for name, content in {"agent-work/audits/TASK-E00-001/attempt-001/report.md": "r\n", "agent-work/DECISIONS.md": "d\n", "README.md": "readme\n"}.items():
+            target = docs / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "docs work")
+        self.assertEqual(self.status_of(self.run_preflight(), "CLASSIFICATION"), "PASS")
+
+    def test_unreadable_base_is_reported_as_a_warning(self):
+        self.build(repo_cell="Backend", plan_text=self.header("LIGHT"))
+        git(self.ws / "smart5-backend", "branch", "-m", "main", "trunk")
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "CLASSIFICATION"), "WARN")
+        self.assertIn("merge base", self.message_of(report, "CLASSIFICATION"))
 
 
 class TestCommandLine(PreflightFixture):

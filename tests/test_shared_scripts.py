@@ -14,6 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPTS = [
     "workspace_state.py",
     "audit_preflight.py",
+    "classify_change.py",
+    "risk_rules.json",
 ]
 
 TREES = ("core-skills", "skills")
@@ -41,7 +43,9 @@ class TestSharedScriptParity(unittest.TestCase):
         """A script present in both skills' scripts folders must be listed above or differ on purpose."""
         audit_dir = REPO_ROOT / "core-skills" / "audit-task" / "scripts"
         pick_dir = REPO_ROOT / "core-skills" / "pick-task" / "scripts"
-        same_named = {p.name for p in audit_dir.glob("*.py")} & {p.name for p in pick_dir.glob("*.py")}
+        same_named = {p.name for p in [*audit_dir.glob("*.py"), *audit_dir.glob("*.json")]} & {
+            p.name for p in [*pick_dir.glob("*.py"), *pick_dir.glob("*.json")]
+        }
         unlisted = sorted(same_named - set(SHARED_SCRIPTS))
         self.assertEqual(unlisted, [], f"same-named scripts missing from SHARED_SCRIPTS: {unlisted}")
 

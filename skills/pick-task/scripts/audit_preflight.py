@@ -23,6 +23,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from classify_change import CLASS_ORDER, classify, collect_changes  # noqa: E402
 from workspace_state import (  # noqa: E402
     REPO_BACKEND,
     REPO_DOCS,
@@ -34,6 +35,7 @@ from workspace_state import (  # noqa: E402
     find_digest_binding,
     find_task_row,
     head_sha,
+    read_plan_header,
     repos_for,
     sha256_file,
     spec_approval_state,
@@ -264,6 +266,43 @@ def check_environment(workspace: Path, repo_names: list[str], runner: Runner, wh
     return CheckResult("ENVIRONMENT", "PASS", "tools available for " + ", ".join(repo_names) + f" ({'; '.join(notes)})")
 
 
+def check_classification(workspace: Path, task_id: str, docs: Path, repo_names: list[str]) -> CheckResult:
+    """Compare the class computed from the real diff with the class the plan header declares."""
+    header = read_plan_header(_read(docs / "agent-work" / "plans" / f"{task_id}.md"))
+    changes, lines, warnings = collect_changes(workspace, repo_names)
+    # Task bookkeeping (plans, audits, reviews, ledgers) is not part of the change being classified.
+    changes = [c for c in changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
+    lines = {key: value for key, value in lines.items() if not (key[0] == REPO_DOCS and key[1].startswith("agent-work/"))}
+    if warnings:
+        return CheckResult("CLASSIFICATION", "WARN", "classification not verified: " + "; ".join(warnings))
+    if not changes:
+        return CheckResult("CLASSIFICATION", "WARN", "no changed files since the merge base; classification not verified")
+    result = classify(changes, lines)
+    signal_ids = ", ".join(list(dict.fromkeys(s["id"] for s in result.risk_signals))[:4])
+    postgres = "; PostgreSQL evidence required" if result.requires_pg_evidence else ""
+    declared = header.classification
+    if declared not in CLASS_ORDER:
+        return CheckResult(
+            "CLASSIFICATION",
+            "WARN",
+            f"plan declares no classification; computed {result.classification} ({result.audit_depth} audit depth){postgres}",
+            details=[s["id"] for s in result.risk_signals],
+        )
+    if CLASS_ORDER.index(result.classification) > CLASS_ORDER.index(declared):
+        return CheckResult(
+            "CLASSIFICATION",
+            "WARN",
+            f"computed {result.classification} is above the declared {declared} ({signal_ids}){postgres}; audit at {result.audit_depth} depth",
+            details=[s["id"] for s in result.risk_signals],
+        )
+    return CheckResult(
+        "CLASSIFICATION",
+        "PASS",
+        f"declared {declared}, computed {result.classification} ({result.audit_depth} audit depth){postgres}",
+        details=[s["id"] for s in result.risk_signals],
+    )
+
+
 def run_preflight(
     workspace: Path,
     task_id: str,
@@ -282,7 +321,7 @@ def run_preflight(
     report.checks.append(check_task_row(row, task_id, docs))
     if row is None:
         reason = "task is not in the ledger"
-        for check_id in ("PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT"):
+        for check_id in ("PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT", "CLASSIFICATION"):
             report.checks.append(CheckResult(check_id, "SKIP", reason))
         return report
 
@@ -296,6 +335,7 @@ def run_preflight(
     report.checks.append(check_clean_trees(workspace, repo_names))
     report.checks.append(check_target_shas(workspace, row, repo_names))
     report.checks.append(check_environment(workspace, code_repos, runner, which))
+    report.checks.append(check_classification(workspace, task_id, docs, repo_names))
     return report
 
 

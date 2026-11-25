@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Classify a Smart5 change as LIGHT, MEDIUM, HEAVY or CRITICAL and derive the audit depth.
+
+The classification is computed from the changed paths and the changed lines, never chosen by
+hand. It can only be raised: `effective_classification(declared, computed)` returns the higher
+of the plan's declared class and the computed one. Rules live in risk_rules.json next to this
+script. Python 3.10+, standard library only. Byte-identical copies live in audit-task and pick-task.
+
+Usage:
+  classify_change.py --paths smart5-backend:alembic/versions/0010_x.py smart5-docs:README.md
+  classify_change.py --workspace . --repos smart5-backend smart5-frontend [--base SHA] [--head SHA] [--include-worktree]
+Exit codes: 0 printed a classification, 2 usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workspace_state import Change, committed_changes, merge_base, worktree_changes  # noqa: E402
+
+RULES_PATH = Path(__file__).resolve().parent / "risk_rules.json"
+CLASS_ORDER = ["LIGHT", "MEDIUM", "HEAVY", "CRITICAL"]
+MAX_UNTRACKED_LINES = 5000
+
+
+def load_rules(path: Path | None = None) -> dict:
+    return json.loads((path or RULES_PATH).read_text(encoding="utf-8"))
+
+
+def audit_depth_for(classification: str, rules: dict | None = None) -> str:
+    return (rules or load_rules())["audit_depth"][classification]
+
+
+def effective_classification(declared: str | None, computed: str) -> str:
+    """The higher of the declared and the computed class. Unknown or empty declared values are ignored."""
+    candidates = [value.upper() for value in (declared, computed) if value and value.upper() in CLASS_ORDER]
+    return max(candidates, key=CLASS_ORDER.index) if candidates else "MEDIUM"
+
+
+# Glob matching -----------------------------------------------------------------------
+
+_GLOB_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _compile_glob(pattern: str) -> re.Pattern[str]:
+    cached = _GLOB_CACHE.get(pattern)
+    if cached:
+        return cached
+    out, index = [], 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            out.append("[^/]*")
+            index += 1
+        elif pattern[index] == "?":
+            out.append("[^/]")
+            index += 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    compiled = re.compile("".join(out))
+    _GLOB_CACHE[pattern] = compiled
+    return compiled
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    """`**` crosses directories (and matches zero of them before a slash), `*` stays in one segment."""
+    return _compile_glob(pattern).fullmatch(path) is not None
+
+
+def _matches_any(patterns: list[str], path: str) -> bool:
+    return any(glob_match(pattern, path) for pattern in patterns)
+
+
+def _rule_matches_path(rule: dict, repo: str, path: str) -> bool:
+    if rule.get("repo") not in (repo, "*"):
+        return False
+    if not _matches_any(rule["patterns"], path):
+        return False
+    return not _matches_any(rule.get("except", []), path)
+
+
+# Classification ----------------------------------------------------------------------
+
+
+@dataclass
+class ClassificationResult:
+    classification: str
+    audit_depth: str
+    requires_pg_evidence: bool
+    risk_signals: list[dict] = field(default_factory=list)
+    code_repos: list[str] = field(default_factory=list)
+    changed_files: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "classification": self.classification,
+            "audit_depth": self.audit_depth,
+            "requires_pg_evidence": self.requires_pg_evidence,
+            "risk_signals": self.risk_signals,
+            "code_repos": self.code_repos,
+            "changed_files": self.changed_files,
+        }
+
+
+def _signal(rule_id: str, change_repo: str, path: str, reason: str, line: str = "") -> dict:
+    signal = {"id": rule_id, "repo": change_repo, "path": path, "reason": reason}
+    if line:
+        signal["line"] = line.strip()[:120]
+    return signal
+
+
+def _is_code(path: str, rules: dict) -> bool:
+    return not any(path.lower().endswith(ext) for ext in rules["non_code_extensions"])
+
+
+def _is_light(change: Change, rules: dict) -> bool:
+    paths = [change.path] + ([change.old_path] if change.old_path else [])
+    return all(any(_rule_matches_path(rule, change.repo, p) for rule in rules["light"]) for p in paths)
+
+
+def _path_signals(section: str, changes: list[Change], rules: dict) -> list[dict]:
+    signals = []
+    for change in changes:
+        for rule in rules[section]:
+            for candidate in [change.path] + ([change.old_path] if change.old_path else []):
+                if _rule_matches_path(rule, change.repo, candidate):
+                    signals.append(_signal(rule["id"], change.repo, candidate, rule["reason"]))
+                    break
+    return signals
+
+
+def _line_signals(section: str, changes: list[Change], lines: dict, rules: dict) -> list[dict]:
+    signals = []
+    for change in changes:
+        file_lines = lines.get((change.repo, change.path), [])
+        if not file_lines:
+            continue
+        for rule in rules[section]:
+            if rule["repo"] != change.repo or not _matches_any(rule["paths"], change.path):
+                continue
+            pattern = re.compile(rule["regex"])
+            hit = next((text for text in file_lines if pattern.search(text)), None)
+            if hit is not None:
+                signals.append(_signal(rule["id"], change.repo, change.path, rule["reason"], hit))
+    return signals
+
+
+def classify(
+    changes: list[Change],
+    changed_lines: dict | None = None,
+    rules: dict | None = None,
+) -> ClassificationResult:
+    """Classify a change set. `changed_lines` maps (repo, path) to its added and removed lines."""
+    rules = rules or load_rules()
+    lines = changed_lines or {}
+    if not changes:
+        return ClassificationResult(
+            "LIGHT", audit_depth_for("LIGHT", rules), False, [_signal("NO_CHANGES", "", "", "no changed files")]
+        )
+
+    critical = _path_signals("critical_paths", changes, rules) + _line_signals("critical_lines", changes, lines, rules)
+    pg = _path_signals("pg_paths", changes, rules) + _line_signals("pg_lines", changes, lines, rules)
+
+    heavy_rules = rules["heavy"]
+    heavy: list[dict] = []
+    gate = heavy_rules["gate_tooling"]
+    for change in changes:
+        for candidate in [change.path] + ([change.old_path] if change.old_path else []):
+            if _rule_matches_path(gate, change.repo, candidate):
+                heavy.append(_signal(gate["id"], change.repo, candidate, gate["reason"]))
+                break
+    code_repos = sorted(
+        {c.repo for c in changes if c.repo in rules["application_repos"] and _is_code(c.path, rules)}
+    )
+    multi = heavy_rules["multi_repo"]
+    if len(code_repos) >= multi["min_repos"]:
+        heavy.append(_signal(multi["id"], "*", "", f"{multi['reason']}: {', '.join(code_repos)}"))
+    code_lines = sum(len(text) for (repo, path), text in lines.items() if _is_code(path, rules))
+    large = heavy_rules["large_change"]
+    if code_lines > large["max_code_lines"]:
+        heavy.append(_signal(large["id"], "*", "", f"{large['reason']} ({code_lines})"))
+
+    if critical:
+        classification = "CRITICAL"
+    elif pg or heavy:
+        classification = "HEAVY"
+    elif all(_is_light(change, rules) for change in changes):
+        classification = "LIGHT"
+    else:
+        classification = "MEDIUM"
+
+    return ClassificationResult(
+        classification=classification,
+        audit_depth=audit_depth_for(classification, rules),
+        requires_pg_evidence=bool(pg),
+        risk_signals=critical + pg + heavy,
+        code_repos=code_repos,
+        changed_files=len(changes),
+    )
+
+
+# Changed lines ------------------------------------------------------------------------
+
+
+def _parse_unified_zero(diff_text: str) -> dict[str, list[str]]:
+    """Added and removed lines per file from `git diff -U0` (no context, no rename detection)."""
+    files: dict[str, list[str]] = {}
+    old_name = ""
+    path = ""
+    in_hunk = False
+    for line in diff_text.split("\n"):
+        if line.startswith("diff --git "):
+            in_hunk = False
+            old_name = path = ""
+        elif not in_hunk and line.startswith("--- "):
+            old_name = line[4:].rstrip("\t")  # git appends a TAB after names that contain spaces
+        elif not in_hunk and line.startswith("+++ "):
+            new_name = line[4:].rstrip("\t")
+            source = new_name if new_name != "/dev/null" else old_name
+            path = source[2:] if source.startswith(("a/", "b/")) else source
+            files.setdefault(path, [])
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and path and line[:1] in {"+", "-"}:
+            files[path].append(line[1:])
+    return files
+
+
+def _diff_lines(repo: Path, *args: str) -> dict[str, list[str]]:
+    result = subprocess.run(
+        ["git", "-c", "core.quotepath=false", "-C", str(repo), "diff", "-U0", "--no-color", "--no-renames", *args],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return {}
+    return _parse_unified_zero(result.stdout.decode("utf-8", "replace"))
+
+
+def committed_changed_lines(repo: Path, base: str, head: str) -> dict[str, list[str]]:
+    return _diff_lines(repo, base, head)
+
+
+def worktree_changed_lines(repo: Path) -> dict[str, list[str]]:
+    """Tracked edits (staged or not) against HEAD, plus the content of untracked files as added lines."""
+    lines = _diff_lines(repo, "HEAD")
+    for change in worktree_changes(repo):
+        if change.path in lines or change.change_type != "A":
+            continue
+        file = repo / change.path
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines[change.path] = text.splitlines()[:MAX_UNTRACKED_LINES]
+    return lines
+
+
+def collect_changes(
+    workspace: Path,
+    repo_names: list[str],
+    base: str | None = None,
+    include_worktree: bool = False,
+    head: str | None = None,
+) -> tuple[list[Change], dict, list[str]]:
+    """Changed files and lines of the named repositories, plus any warnings about unreadable ones."""
+    merged: dict[tuple[str, str], Change] = {}
+    lines: dict[tuple[str, str], list[str]] = {}
+    warnings: list[str] = []
+    for name in repo_names:
+        repo = workspace / name
+        if not (repo / ".git").exists():
+            warnings.append(f"{name}: repository not found at {repo}")
+            continue
+        resolved_base = base or merge_base(repo, "origin/main", "main")
+        resolved_head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{head or 'HEAD'}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if not resolved_head:
+            warnings.append(f"{name}: cannot resolve head '{head or 'HEAD'}'; committed changes were not read")
+        elif resolved_base:
+            for change in committed_changes(repo, resolved_base, resolved_head):
+                merged[(name, change.path)] = change
+            for path, text in committed_changed_lines(repo, resolved_base, resolved_head).items():
+                lines[(name, path)] = list(text)
+        else:
+            warnings.append(f"{name}: no merge base with origin/main or main; committed changes were not read")
+        if include_worktree:
+            for change in worktree_changes(repo):
+                merged[(name, change.path)] = change
+            for path, text in worktree_changed_lines(repo).items():
+                lines.setdefault((name, path), []).extend(text)
+    return list(merged.values()), lines, warnings
+
+
+# Command line -------------------------------------------------------------------------
+
+
+def _parse_path_argument(value: str) -> Change:
+    repo, separator, rest = value.partition(":")
+    if not separator or not repo or not rest:
+        raise ValueError(f"expected repo:path[:A|M|D], got {value!r}")
+    change_type = "M"
+    head, _sep, tail = rest.rpartition(":")
+    if head and tail in {"A", "M", "D"}:
+        rest, change_type = head, tail
+    return Change(repo, rest, change_type)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--paths", nargs="+", metavar="REPO:PATH[:A|M|D]", help="Classify an explicit file list")
+    parser.add_argument("--workspace", type=Path, default=Path("."), help="Workspace root for git mode")
+    parser.add_argument("--repos", nargs="+", help="Repository directories to read in git mode")
+    parser.add_argument("--base", default=None, help="Base commit (default: merge base with origin/main or main)")
+    parser.add_argument("--head", default=None, help="Head commit (default: HEAD); use with --base to classify an older range")
+    parser.add_argument("--include-worktree", action="store_true", help="Also read uncommitted and untracked changes")
+    parser.add_argument("--declared", default="", help="Class declared in the plan header; the result never goes below it")
+    args = parser.parse_args()
+
+    declared = args.declared.strip().upper()
+    if declared and declared not in CLASS_ORDER:
+        print(f"error: --declared must be one of {', '.join(CLASS_ORDER)}, got {args.declared!r}", file=sys.stderr)
+        return 2
+
+    lines: dict = {}
+    warnings: list[str] = []
+    if args.paths:
+        try:
+            changes = [_parse_path_argument(value) for value in args.paths]
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+    elif args.repos:
+        changes, lines, warnings = collect_changes(
+            args.workspace.resolve(), args.repos, args.base, args.include_worktree, args.head
+        )
+    else:
+        print("error: give --paths, or --repos for git mode", file=sys.stderr)
+        return 2
+
+    rules = load_rules()
+    result = classify(changes, lines, rules)
+    computed = result.classification
+    effective = effective_classification(declared, computed)
+    payload = result.to_dict()
+    payload.update(
+        {
+            "classification_declared": declared,
+            "classification_computed": computed,
+            "classification": effective,
+            "audit_depth": audit_depth_for(effective, rules),
+            "warnings": warnings,
+        }
+    )
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
