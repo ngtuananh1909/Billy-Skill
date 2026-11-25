@@ -699,6 +699,45 @@ class TestPartialWriteRound4(unittest.TestCase):
         self.assertEqual(calls["count"], 1)
 
 
+class TestFlushFailureRound5(unittest.TestCase):
+    def test_a_failure_while_closing_the_sidecar_removes_both_files(self):
+        import builtins
+        import unittest.mock
+
+        real_open = builtins.open
+
+        class FailsOnClose:
+            def __init__(self, handle):
+                self.handle = handle
+
+            def __enter__(self):
+                return self.handle
+
+            def __exit__(self, *exc):
+                self.handle.close()
+                raise OSError("flush failed")
+
+        def opening(path, mode="r", *args, **kwargs):
+            handle = real_open(path, mode, *args, **kwargs)
+            return FailsOnClose(handle) if str(path).endswith(".json") and "x" in mode else handle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "TASK"
+            with unittest.mock.patch.object(tr, "open", opening, create=True):
+                with self.assertRaises(OSError):
+                    tr.write_attempt(directory, lambda n: "report", lambda n: "{}")
+            self.assertEqual(list(directory.glob("review-attempt-*")), [])
+
+    def test_a_taken_number_is_skipped_without_touching_the_other_writers_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "TASK"
+            directory.mkdir()
+            (directory / "review-attempt-001.md").write_text("theirs", encoding="utf-8")
+            number, _md, _json = tr.write_attempt(directory, lambda n: f"md {n}", lambda n: f"{{{n}}}")
+            self.assertEqual(number, 2)
+            self.assertEqual((directory / "review-attempt-001.md").read_text(encoding="utf-8"), "theirs")
+
+
 class TestWriteFailureRound3(ReviewFixture):
     def test_an_unwritable_reviews_directory_exits_two_not_one(self):
         self.commit_work({"app/a.py": "a = 1\n"})

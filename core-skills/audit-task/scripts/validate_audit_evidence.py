@@ -54,7 +54,7 @@ PLACEHOLDER_PATTERNS = [
 
 
 # Free-form notes auditors attach to an attempt. `note` and `environment_constraint` carry no verdict weight;
-# `gate_integrity_blocker` is read by derive_verdict.py and always ends in BLOCKED.
+# `gate_integrity_blocker` is read by derive_verdict.py: it never ends in a pass (BLOCKED, unless STALE or INVALID_STATE came first).
 NOTE_RECORD_TYPES = frozenset({"note", "environment_constraint", "gate_integrity_blocker"})
 
 

@@ -93,7 +93,7 @@ Each line in `evidence.jsonl` records one automated verification command execute
 }
 ```
 
-Besides `domain_coverage` and `command_evidence`, an attempt may carry note records of type `note`, `environment_constraint` or `gate_integrity_blocker` (free text). `note` and `environment_constraint` carry no verdict weight. A `gate_integrity_blocker` states that a required gate could not run, so `derive_verdict.py` always gives `BLOCKED` for an attempt that holds one. Any other `type`, or a line that is not a JSON object, stops `audit_runner.py` with exit 2 (`UNKNOWN_EVIDENCE_TYPE`, `INVALID_EVIDENCE_LINE`) unless `--blocked` or `--stale` was given.
+Besides `domain_coverage` and `command_evidence`, an attempt may carry note records of type `note`, `environment_constraint` or `gate_integrity_blocker` (free text). `note` and `environment_constraint` carry no verdict weight. A `gate_integrity_blocker` states that a required gate could not run, so `derive_verdict.py` gives `BLOCKED` for an attempt that holds one (an attempt already `STALE` or `INVALID_STATE` keeps that verdict), never a pass. Any other `type`, or a line that is not a JSON object, stops `audit_runner.py` with exit 2 (`UNKNOWN_EVIDENCE_TYPE`, `INVALID_EVIDENCE_LINE`) unless `--blocked` or `--stale` was given.
 
 `commit_sha` must be a real commit SHA that is a prefix of a manifest `target_sha`, and `command` must not be empty; otherwise the validator reports `INVALID_COMMAND_RECORD` and `audit_runner.py` exits 2 without writing an attempt.
 

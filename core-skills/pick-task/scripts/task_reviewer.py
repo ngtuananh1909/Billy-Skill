@@ -421,19 +421,23 @@ def write_attempt(task_dir: Path, build_markdown, build_json) -> tuple[int, Path
         json_path = task_dir / f"review-attempt-{number:03d}.json"
         # Render first: a failure here must not leave an empty attempt file that later reads as the newest review.
         markdown, sidecar = build_markdown(number), build_json(number)
+        created: list[Path] = []
         try:
-            with open(json_path, "x", encoding="utf-8") as json_file:
-                try:
-                    with open(md_path, "x", encoding="utf-8") as md_file:
-                        md_file.write(markdown)
-                    json_file.write(sidecar)
-                except OSError:
-                    for created in (md_path, json_path):
-                        created.unlink(missing_ok=True)
-                    raise
+            for path, content in ((json_path, sidecar), (md_path, markdown)):
+                with open(path, "x", encoding="utf-8") as handle:
+                    created.append(path)
+                    handle.write(content)
             return number, md_path, json_path
         except FileExistsError:
+            # Another writer took this number: remove only what this call created and try the next number.
+            for path in created:
+                path.unlink(missing_ok=True)
             continue
+        except OSError:
+            # A write or the flush on close failed (disk full, size limit). Leave no half-written attempt behind.
+            for path in (md_path, json_path):
+                path.unlink(missing_ok=True)
+            raise
 
 
 # Report -------------------------------------------------------------------------------------
