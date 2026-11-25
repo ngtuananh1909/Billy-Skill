@@ -4,6 +4,8 @@ This document details the 22 required audit domains.
 During `audit-task <TASK-ID>`, evaluate every domain against the exact local commit SHA.
 If a domain does not apply to the specific changes in the task, explicitly mark it as `N/A: [Reason]` rather than omitting it.
 
+The manifest's `domain_applicability` already says which domains the diff touches. `resolve_task_scope.py --seed-evidence` writes the `N/A` record (`AUTO: <reason> [<rule id>]`) for every domain it does not touch. A domain the diff does touch needs a real `COVERED` record; marking it `N/A` requires `OVERRIDE: <reason>`. Rules live in `scripts/risk_rules.json` (`domains`).
+
 ---
 
 ### 1. Requirements, Traceability & KB Drift

@@ -7,35 +7,36 @@ verifies clean worktrees, resolves base and target SHAs, and writes manifest.jso
 
 import argparse
 import datetime
-import hashlib
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
-# Attempt importing status_helper from common
-try:
-    _common_path = Path(__file__).resolve().parents[2] / "common"
-    if str(_common_path) not in sys.path:
-        sys.path.insert(0, str(_common_path))
-    from status_helper import normalize_status
-except ImportError:
-    def normalize_status(raw: str | None) -> str:
-        if not raw:
-            return "BACKLOG"
-        s = raw.replace("`", "").strip()
-        cleaned = re.sub(r"^[^\w]+", "", s).strip().upper()
-        return cleaned if cleaned else "BACKLOG"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from classify_change import (  # noqa: E402
+    audit_depth_for,
+    classify,
+    collect_changes,
+    dependency_cone,
+    domain_applicability,
+    effective_classification,
+)
+from workspace_state import (  # noqa: E402
+    Change,
+    REPO_DOCS,
+    find_task_row,
+    normalize_status,
+    read_plan_header,
+    repos_for,
+    sha256_file,
+    spec_ids,
+    spec_paths,
+)
 
 
 def compute_sha256(file_path: Path) -> str:
-    if not file_path.is_file():
-        return ""
-    hasher = hashlib.sha256()
-    hasher.update(file_path.read_bytes())
-    return hasher.hexdigest()
+    return sha256_file(file_path)
 
 
 def git_cmd(repo_path: Path, *args: str) -> subprocess.CompletedProcess:
@@ -48,30 +49,30 @@ def git_cmd(repo_path: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def parse_tasks_ledger(tasks_file: Path, task_id: str) -> dict:
+    """Ledger row for `task_id`, matched on the Task cell only (never on Depends on or Description)."""
     if not tasks_file.is_file():
         return {}
-    content = tasks_file.read_text(encoding="utf-8")
-    for line in content.splitlines():
-        if f"| {task_id} |" in line or f"|{task_id}|" in line:
-            parts = [p.strip() for p in line.split("|")]
-            # Table format: | Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |
-            # parts has leading and trailing empty strings
-            parts = [p for p in parts if p]
-            if len(parts) >= 7:
-                return {
-                    "task_id": parts[0],
-                    "repo_column": parts[1],
-                    "description": parts[2],
-                    "depends_on": parts[3] if len(parts) > 3 else "",
-                    "spec": parts[4] if len(parts) > 4 else "",
-                    "gate": parts[5] if len(parts) > 5 else "",
-                    "status": parts[6] if len(parts) > 6 else "",
-                    "lead": parts[7] if len(parts) > 7 else "",
-                    "assignee": parts[8] if len(parts) > 8 else "",
-                    "branch": parts[10] if len(parts) > 10 else "",
-                    "audit_status": parts[11] if len(parts) > 11 else "",
-                }
-    return {}
+    row = find_task_row(tasks_file, task_id)
+    if row is None:
+        return {}
+    return {
+        "task_id": row.task_id,
+        "repo_column": row.repo,
+        "description": row.description,
+        "depends_on": row.depends_on,
+        "spec": row.spec,
+        "gate": row.gate,
+        "status": row.raw_status,
+        "lead": row.lead,
+        "assignee": row.assignee,
+        "branch": row.branch,
+        "audit_status": row.audit_status,
+    }
+
+
+def _change_from_label(label: str) -> Change:
+    repo, _separator, path = label.partition(":")
+    return Change(repo, path, "M")
 
 
 def resolve_scope(workspace_root: Path, task_id: str) -> dict:
@@ -89,37 +90,27 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
             f"Task status is '{task_status}', expected 'IMPLEMENTED_AWAITING_AUDIT'"
         )
 
-    # Resolve SPEC and Plan
-    spec_name = task_info.get("spec", "")
-    if spec_name and not spec_name.endswith(".md"):
-        spec_name = f"{spec_name}.md"
-    spec_path = docs_root / "specs" / spec_name if spec_name else None
-    spec_sha256 = compute_sha256(spec_path) if spec_path and spec_path.is_file() else ""
-    if not spec_sha256 and spec_name:
-        ineligibility_reasons.append(f"SPEC file missing or empty: specs/{spec_name}")
+    # Resolve SPEC and Plan. A Spec cell of "—", "None" or "TBD…" names no SPEC; an anchor such as
+    # "SPEC-E00 §data" or an addendum name resolves to its own file under specs/.
+    spec_cell = task_info.get("spec", "")
+    spec_files = spec_paths(spec_cell, docs_root)
+    spec_sha256 = ""
+    for spec_file in spec_files:
+        digest = compute_sha256(spec_file)
+        if not digest:
+            ineligibility_reasons.append(f"SPEC file missing or empty: specs/{spec_file.name}")
+        elif not spec_sha256:
+            spec_sha256 = digest
 
     plan_path = docs_root / "agent-work" / "plans" / f"{task_id}.md"
     plan_sha256 = compute_sha256(plan_path)
     if not plan_sha256:
         ineligibility_reasons.append(f"Implementation plan missing: agent-work/plans/{task_id}.md")
 
-    # Determine affected repositories
-    repo_col = task_info.get("repo_column", "").lower()
-    target_repo_names = []
-    if "backend" in repo_col:
-        target_repo_names.append("smart5-backend")
-    if "frontend" in repo_col:
-        target_repo_names.append("smart5-frontend")
-    if "gateway" in repo_col:
-        target_repo_names.append("smart5-gateway")
-    if "docs" in repo_col or "primary repo" in repo_col or not target_repo_names:
-        target_repo_names.append("smart5-docs")
-    if "all" in repo_col:
-        target_repo_names = ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs"]
-
-    # Also include smart5-docs if docs are tracked/modified
-    if "smart5-docs" not in target_repo_names:
-        target_repo_names.append("smart5-docs")
+    # Determine affected repositories; the docs repository always carries the plan and audit records.
+    target_repo_names = repos_for(task_info.get("repo_column", ""))
+    if REPO_DOCS not in target_repo_names:
+        target_repo_names.append(REPO_DOCS)
 
     repos_manifest = {}
     all_changed_files = []
@@ -177,30 +168,71 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
 
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    # Classification and domain applicability come from the real task diff, never from the plan alone.
+    # Task bookkeeping under smart5-docs/agent-work (plans, audits, reviews, ledgers) is not the change.
+    header = read_plan_header(plan_path.read_text(encoding="utf-8") if plan_path.is_file() else "")
+    diff_changes, diff_lines, diff_warnings = collect_changes(workspace_root, list(repos_manifest))
+    diff_changes = [c for c in diff_changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
+    diff_lines = {k: v for k, v in diff_lines.items() if not (k[0] == REPO_DOCS and k[1].startswith("agent-work/"))}
+    cone = dependency_cone(workspace_root, diff_changes)
+    related = [_change_from_label(label) for label in cone["consumers"]]
+    applicability = domain_applicability(diff_changes, diff_lines, related=related)
+    if diff_warnings:
+        # An unreadable diff proves nothing, so it must neither lower the class nor seed any N/A record.
+        ineligibility_reasons.append("The task diff cannot be read: " + "; ".join(diff_warnings))
+        computed_class, requires_pg, risk_signals = "UNVERIFIED", False, []
+        effective = effective_classification(header.classification, "HEAVY")
+        applicability = [
+            {**item, "applies": True, "reason": "the task diff cannot be read, so every domain is treated as applicable"} for item in applicability
+        ]
+    else:
+        computed = classify(diff_changes, diff_lines)
+        computed_class, requires_pg, risk_signals = computed.classification, computed.requires_pg_evidence, computed.risk_signals
+        effective = effective_classification(header.classification, computed_class)
+
     manifest = {
         "$schema": "https://smart5.ethostech.edu.vn/schemas/audit-manifest.schema.json",
         "schema_version": 2,
         "task_id": task_id,
-        "spec_id": task_info.get("spec", ""),
+        "spec_id": ", ".join(spec_ids(spec_cell)),
         "spec_sha256": spec_sha256,
         "plan_path": str(plan_path.relative_to(workspace_root)) if plan_path and plan_path.is_file() else f"smart5-docs/agent-work/plans/{task_id}.md",
         "plan_sha256": plan_sha256,
         "audit_started_at": now_utc,
         "is_eligible": len(ineligibility_reasons) == 0,
         "ineligibility_reasons": ineligibility_reasons,
+        "classification_declared": header.classification,
+        "classification_computed": computed_class,
+        "classification": effective,
+        "audit_depth": audit_depth_for(effective),
+        "requires_pg_evidence": requires_pg,
+        "risk_signals": risk_signals,
+        "classification_warnings": diff_warnings,
+        "domain_applicability": applicability,
         "repositories": repos_manifest,
         "changed_files": all_changed_files,
-        "dependency_cone": {
-            "callers": [],
-            "consumers": [],
-            "schemas": [],
-            "migrations": [],
-            "tests": [],
-            "contracts": [],
-        },
+        "dependency_cone": cone,
     }
 
     return manifest
+
+
+def seed_evidence_records(manifest: dict) -> list[dict]:
+    """One auto-generated N/A coverage record for every domain the diff does not touch."""
+    return [
+        {
+            "type": "domain_coverage",
+            "domain": item["domain"],
+            "status": "N/A",
+            "applicability_reason": item["reason"],
+            "auto_generated": True,
+            "rule_id": item["rule_id"],
+            "evidence_refs": [],
+            "finding_refs": [],
+        }
+        for item in manifest.get("domain_applicability", [])
+        if not item["applies"]
+    ]
 
 
 def main():
@@ -208,15 +240,33 @@ def main():
     parser.add_argument("--task-id", required=True, help="Task ID (e.g. TASK-E01-002)")
     parser.add_argument("--workspace", type=Path, default=Path("."), help="Workspace root directory")
     parser.add_argument("--output", type=Path, default=None, help="Output manifest.json path")
+    parser.add_argument(
+        "--seed-evidence", type=Path, default=None,
+        help="Write auto-generated N/A coverage records (one per untouched domain) to this evidence.jsonl path",
+    )
     args = parser.parse_args()
 
     workspace_root = args.workspace.resolve()
+    if args.seed_evidence and args.seed_evidence.is_file() and args.seed_evidence.stat().st_size > 0:
+        # Phase 6 appends command and coverage records to this file; truncating it would lose them.
+        print(
+            f"error: refusing to overwrite {args.seed_evidence}, which already holds evidence; "
+            "delete it first or seed a new file",
+            file=sys.stderr,
+        )
+        return 2
     manifest = resolve_scope(workspace_root, args.task_id)
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         print(f"Manifest written to {args.output}")
+
+    if args.seed_evidence:
+        args.seed_evidence.parent.mkdir(parents=True, exist_ok=True)
+        records = seed_evidence_records(manifest)
+        args.seed_evidence.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+        print(f"Seeded {len(records)} auto N/A record(s) to {args.seed_evidence}", file=sys.stderr)
 
     print(json.dumps(manifest, indent=2))
     return 0 if manifest["is_eligible"] else 1

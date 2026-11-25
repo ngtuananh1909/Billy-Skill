@@ -15,6 +15,10 @@ import json
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workspace_state import is_preexisting, read_evidence_file  # noqa: E402
+
 
 def derive_verdict(
     manifest_data: dict,
@@ -51,7 +55,11 @@ def derive_verdict(
         if r_info.get("dirty"):
             return "BLOCKED", "BLOCKED", stats
 
-    # 3. Check domain coverage statuses
+    # 3. A gate-integrity blocker note means a required gate could not run; it can never end in a pass.
+    if any(rec.get("type") == "gate_integrity_blocker" for rec in evidence_records):
+        return "BLOCKED", "BLOCKED", stats
+
+    # 3b. Check domain coverage statuses
     for rec in evidence_records:
         if rec.get("type") == "domain_coverage":
             st = rec.get("status", "").upper()
@@ -79,9 +87,8 @@ def derive_verdict(
 
     for f in findings_data:
         sev = f.get("severity", "").upper()
-        is_pre = f.get("is_preexisting", False) or f.get("scope_classification") == "PRE_EXISTING_OUT_OF_SCOPE"
 
-        if is_pre:
+        if is_preexisting(f):
             stats["preexisting"] += 1
             continue
 
@@ -121,15 +128,12 @@ def main():
     if args.manifest and args.manifest.is_file():
         manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
 
-    evidence_records = []
-    if args.evidence and args.evidence.is_file():
-        for line in args.evidence.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                try:
-                    evidence_records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
+    evidence_records, load_errors = read_evidence_file(args.evidence) if args.evidence and args.evidence.is_file() else ([], [])
+    if load_errors:
+        for error in load_errors:
+            print(error, file=sys.stderr)
+        print("No verdict was derived: fix the evidence file first.", file=sys.stderr)
+        return 2
 
     findings_data = []
     if args.findings and args.findings.is_file():

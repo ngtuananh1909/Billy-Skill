@@ -13,6 +13,8 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workspace_state import read_evidence_file  # noqa: E402
 
 ALL_22_DOMAINS = [
     "Requirements, Traceability & KB Drift",
@@ -47,6 +49,19 @@ PLACEHOLDER_PATTERNS = [
     re.compile(r"\[todo\]", re.IGNORECASE),
     re.compile(r"\[brief title\]", re.IGNORECASE),
 ]
+
+
+
+
+# Free-form notes auditors attach to an attempt. `note` and `environment_constraint` carry no verdict weight;
+# `gate_integrity_blocker` is read by derive_verdict.py: it never ends in a pass (BLOCKED, unless STALE or INVALID_STATE came first).
+NOTE_RECORD_TYPES = frozenset({"note", "environment_constraint", "gate_integrity_blocker"})
+
+
+def _has_override(reason: str) -> bool:
+    """An explicit, non-empty human justification: 'OVERRIDE: <why this domain does not apply>'."""
+    match = re.match(r"^\s*OVERRIDE\s*:\s*(.+\S)", reason, re.IGNORECASE)
+    return bool(match)
 
 
 def check_for_placeholders(text: str) -> list[str]:
@@ -111,19 +126,35 @@ def validate_evidence(
     # 2. Extract and validate coverage records
     coverage_map = {}
     command_records = []
-    for rec in evidence_records:
-        rec_type = rec.get("type")
+    for position, rec in enumerate(evidence_records, start=1):
+        rec_type = rec.get("type") if isinstance(rec, dict) else None
         if rec_type == "domain_coverage":
             dom = rec.get("domain", "")
             coverage_map[dom] = rec
         elif rec_type == "command_evidence":
             command_records.append(rec)
+        elif isinstance(rec_type, str) and rec_type in NOTE_RECORD_TYPES:
+            continue  # context for the reader (derive_verdict.py reads only gate_integrity_blocker)
+        else:
+            # A record the verdict engine would ignore (for example a failed command typed "command") is
+            # evidence that is silently lost, so it is rejected instead.
+            errors.append(
+                f"UNKNOWN_EVIDENCE_TYPE: evidence record {position} has type {rec_type!r}; "
+                "expected 'domain_coverage', 'command_evidence' or a note type (" + ", ".join(sorted(NOTE_RECORD_TYPES)) + ")"
+            )
 
     # If coverage ledger is embedded in manifest or provided as a list
     if not coverage_map and "coverage_ledger" in manifest_data:
         for item in manifest_data["coverage_ledger"]:
             dom = item.get("domain", "")
             coverage_map[dom] = item
+
+    # Domains the diff touches (frozen into the manifest by resolve_task_scope.py). Older manifests have none.
+    applicable_domains = {
+        item["domain"]
+        for item in manifest_data.get("domain_applicability", [])
+        if isinstance(item, dict) and item.get("applies")
+    }
 
     # Check 22 domains
     for domain in ALL_22_DOMAINS:
@@ -163,11 +194,32 @@ def validate_evidence(
             ph = check_for_placeholders(reason)
             if ph:
                 errors.append(f"PLACEHOLDER_REJECTED: Domain '{domain}' contains placeholder '{ph}' in N/A reason")
+            if domain in applicable_domains and not _has_override(reason):
+                errors.append(
+                    f"UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN: Domain '{domain}' is touched by the diff "
+                    "(see manifest domain_applicability) but is marked N/A without an 'OVERRIDE: <reason>' justification"
+                )
 
     # 3. Validate command evidence
+    target_shas = [
+        str(info.get("target_sha", "")).lower()
+        for info in repos_manifest.values()
+        if isinstance(info, dict) and info.get("target_sha")
+    ]
     for cmd in command_records:
         if "exit_code" not in cmd or cmd["exit_code"] is None:
             errors.append(f"COMMAND_MISSING_EXIT_CODE: Command {cmd.get('command_id')} has no exit_code")
+        command_id = cmd.get("command_id", "?")
+        if not str(cmd.get("command", "")).strip():
+            errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has an empty command")
+        recorded_sha = str(cmd.get("commit_sha", "")).strip().lower()
+        if not recorded_sha:
+            errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has no commit_sha, so it cannot be tied to the audited commit")
+        else:
+            if recorded_sha == "unknown_sha" or not re.fullmatch(r"[0-9a-f]{7,40}", recorded_sha):
+                errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has commit_sha '{cmd.get('commit_sha')}', which is not a commit SHA")
+            elif target_shas and not any(sha.startswith(recorded_sha) or recorded_sha.startswith(sha) for sha in target_shas):
+                errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} ran at {recorded_sha[:12]}, which is not a target SHA of this audit")
         cmd_repo = cmd.get("repository", "")
         if cmd_repo and cmd_repo not in repos_manifest:
             errors.append(f"SCOPE_CREEP_DETECTED: Command executed in repo '{cmd_repo}' which is not in manifest")
@@ -206,15 +258,7 @@ def main():
     if args.manifest.is_file():
         manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
 
-    evidence_records = []
-    if args.evidence and args.evidence.is_file():
-        for line in args.evidence.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                try:
-                    evidence_records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
+    evidence_records, load_errors = read_evidence_file(args.evidence) if args.evidence and args.evidence.is_file() else ([], [])
 
     findings_data = []
     if args.findings and args.findings.is_file():
@@ -229,7 +273,8 @@ def main():
         workspace_root=args.workspace,
     )
 
-    if not is_valid:
+    errors = [*load_errors, *errors]
+    if load_errors or not is_valid:
         print("EVIDENCE VALIDATION FAILED (Fail-Closed):")
         for err in errors:
             print(f"  - {err}")

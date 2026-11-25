@@ -22,6 +22,10 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workspace_state import find_task_row, repos_for  # noqa: E402
+
 # Attempt importing status_helper from common or adjacent directory
 try:
     _common_path = Path(__file__).resolve().parents[2] / "common"
@@ -232,42 +236,26 @@ def sync_repository_main(
 
 
 def resolve_task_metadata(tasks_file: Path, task_id: str) -> dict:
+    """Ledger facts for `task_id`, matched on the Task cell only and read by header name."""
     if not tasks_file.is_file():
         return {}
-
-    content = tasks_file.read_text(encoding="utf-8")
-    for line in content.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("|"):
-            raw_parts = line.split("|")
-            if len(raw_parts) > 1 and raw_parts[1].strip() == task_id:
-                parts = [p.strip() for p in stripped.split("|")]
-                # parts: ['', task_id, repo, desc, depends, spec, gate, status, lead, assignee, support, branch, ...]
-                if len(parts) >= 12:
-                    return {
-                        "task_id": parts[1],
-                        "repo_column": parts[2],
-                        "description": parts[3],
-                        "status": normalize_status(parts[7]),
-                        "lead": parts[8],
-                        "assignee": parts[9],
-                        "existing_branch": parts[11],
-                    }
-    return {}
+    row = find_task_row(tasks_file, task_id)
+    if row is None:
+        return {}
+    return {
+        "task_id": row.task_id,
+        "repo_column": row.repo,
+        "description": row.description,
+        "status": normalize_status(row.raw_status),
+        "lead": row.lead,
+        "assignee": row.assignee,
+        "existing_branch": row.branch,
+    }
 
 
 def map_repo_column_to_dirs(repo_col: str) -> list[str]:
-    low = repo_col.lower()
-    if "backend" in low:
-        return ["smart5-backend"]
-    elif "frontend" in low:
-        return ["smart5-frontend"]
-    elif "gateway" in low:
-        return ["smart5-gateway"]
-    elif "all" in low:
-        return ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs"]
-    else:
-        return ["smart5-docs"]
+    """Repositories named by a ledger Repo cell; every keyword counts, not the first one."""
+    return repos_for(repo_col)
 
 
 def setup_task_branch(
@@ -299,13 +287,14 @@ def setup_task_branch(
     target_repos = map_repo_column_to_dirs(task_meta.get("repo_column", "Docs"))
     existing_branch = task_meta.get("existing_branch", "").strip()
 
-    switched_repos = []
+    # Every repository must be clean before any of them is switched: a claim that stops halfway leaves
+    # the first repositories on the task branch and the ledger unchanged. Atomic claim files created in
+    # smart5-docs during pick-task Step 3 are exempt.
+    claimable = []
     for r_name in target_repos:
         repo_dir = workspace_root / r_name
         if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
             continue
-
-        # Check worktree (exempt atomic claims in smart5-docs created during pick-task Step 3)
         code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
         dirty_lines = [
             l for l in status_out.splitlines()
@@ -317,12 +306,21 @@ def setup_task_branch(
                 "repo": r_name,
                 "message": f"Cannot create or switch branch in {r_name}: worktree has uncommitted changes.",
             }
+        claimable.append((r_name, repo_dir))
 
+    switched_repos = []
+    for r_name, repo_dir in claimable:
         # Check if new branch already exists locally
         code, _, _ = run_git(repo_dir, "rev-parse", "--verify", f"refs/heads/{new_branch_name}")
         if code == 0:
             # Switch to existing
-            run_git(repo_dir, "switch", new_branch_name)
+            code_switch, _out, err_switch = run_git(repo_dir, "switch", new_branch_name)
+            if code_switch != 0:
+                return {
+                    "status": "BRANCH_SWITCH_FAILED",
+                    "repo": r_name,
+                    "message": f"Failed to switch to existing branch '{new_branch_name}' in {r_name}: {err_switch}",
+                }
             switched_repos.append({"repo": r_name, "branch": new_branch_name, "action": "SWITCHED_EXISTING"})
             continue
 
@@ -349,24 +347,25 @@ def setup_task_branch(
             }
         switched_repos.append({"repo": r_name, "branch": new_branch_name, "base": base_branch, "action": "CREATED_NEW"})
 
-    # Update TASKS.md
+    # Update TASKS.md: only the row whose Task cell equals the task id, cells located by header name.
     if tasks_file.is_file():
-        tasks_content = tasks_file.read_text(encoding="utf-8")
-        updated_lines = []
-        for line in tasks_content.splitlines():
-            parts = line.split("|")
-            if line.strip().startswith("|") and len(parts) > 1 and parts[1].strip() == task_id:
-                if len(parts) >= 12:
-                    # Update status to IN_PROGRESS
-                    parts[7] = f" {format_status('IN_PROGRESS')} "
-                    # Update assignee
-                    parts[9] = f" {member_id} "
-                    # Update branch
-                    parts[11] = f" {new_branch_name} "
-                    updated_lines.append("|".join(parts))
-                    continue
-            updated_lines.append(line)
-        tasks_file.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+        row = find_task_row(tasks_file, task_id)
+        columns = row.columns if row else {}
+        if row and {"status", "assignee", "branch"} <= columns.keys():
+            lines = tasks_file.read_text(encoding="utf-8").splitlines()
+            parts = lines[row.line_index].split("|")
+            if len(parts) > max(columns["status"], columns["assignee"], columns["branch"]):
+                parts[columns["status"]] = f" {format_status('IN_PROGRESS')} "
+                parts[columns["assignee"]] = f" {member_id} "
+                parts[columns["branch"]] = f" {new_branch_name} "
+                lines[row.line_index] = "|".join(parts)
+                tasks_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # CURRENT.md is local-only state (gitignored since smart5-docs e2488aa) and absent in most clones.
+    # Say so instead of skipping silently; the ledger in TASKS.md stays the authority.
+    notices: list[str] = []
+    if not current_file.is_file():
+        notices.append("agent-work/CURRENT.md is not present in this clone, so it was not updated; TASKS.md carries the task state")
 
     # Update CURRENT.md
     if current_file.is_file():
@@ -408,6 +407,7 @@ def setup_task_branch(
         "branch": new_branch_name,
         "member_id": member_id,
         "switched_repos": switched_repos,
+        "notices": notices,
     }
 
 
@@ -474,6 +474,8 @@ def main() -> int:
             member_id=member_id,
             custom_branch=args.custom_branch,
         )
+        for note in b_res.get("notices", []):
+            print(f"NOTICE: {note}")
         print(json.dumps(b_res, indent=2))
         if b_res.get("status") != "SUCCESS":
             return 2

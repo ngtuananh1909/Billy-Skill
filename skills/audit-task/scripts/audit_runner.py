@@ -22,10 +22,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from audit_preflight import format_report, run_preflight
 from derive_verdict import derive_verdict
 from render_audit_report import render_report
 from resolve_task_scope import resolve_scope
 from validate_audit_evidence import validate_evidence
+from workspace_state import read_evidence_file
 
 
 def get_next_attempt_target(audits_dir: Path, task_id: str) -> tuple[int, Path]:
@@ -68,10 +70,43 @@ def main():
     parser.add_argument("--blocked", type=str, default=None, help="Blocked reason if audit cannot proceed")
     parser.add_argument("--stale", action="store_true", help="Mark audit as stale")
     parser.add_argument("--summary", type=str, default="", help="Custom summary for audit report")
+    parser.add_argument(
+        "--accept-undeclared", action="append", default=[], metavar="REPO:PATH",
+        help="Agree that a changed file outside the plan's declared files is acceptable (repeatable); recorded in verdict.json",
+    )
 
     args = parser.parse_args()
 
     workspace_root = args.workspace.resolve() if args.workspace else None
+    # Only a blocker or stale record the auditor asked for may skip the evidence aborts below. The flags
+    # that validation itself derives later (MISSING_DOMAIN, STALE) must not.
+    recorded_blocker = bool(args.blocked) or args.stale
+
+    # 0. Phase 0 preflight. A failed precondition (unbound plan, wrong status, dirty tree, stale
+    # ledger SHA, missing tools) stops here, before any attempt directory exists. An auditor who
+    # explicitly records --blocked or --stale still gets an immutable attempt.
+    # Offline runs (pre-generated manifest, no --workspace) cannot read the ledger, so the preflight
+    # is skipped and the skip is recorded in the result instead of passing silently.
+    if args.blocked or args.stale:
+        preflight_state = "SKIPPED_BLOCKER_RECORD"
+    elif workspace_root is None:
+        preflight_state = "SKIPPED_NO_WORKSPACE"
+        print(
+            "PREFLIGHT_SKIPPED: no --workspace was given, so the ledger, plan digests and tree state "
+            "were not checked. Run audit_preflight.py first.",
+            file=sys.stderr,
+        )
+    else:
+        preflight = run_preflight(workspace_root, args.task_id, accept_undeclared=args.accept_undeclared)
+        if not preflight.ok:
+            print(format_report(preflight), file=sys.stderr)
+            print(
+                "PREFLIGHT_FAILED: no attempt directory was created. Fix the failed checks, "
+                "or record the blocker with --blocked '<reason>'.",
+                file=sys.stderr,
+            )
+            return 2
+        preflight_state = "WARN" if any(c.status == "WARN" for c in preflight.checks) else "PASS"
 
     # 1. Resolve or load manifest
     manifest_data = {}
@@ -84,16 +119,11 @@ def main():
     if args.commit_sha:
         manifest_data["target_sha"] = args.commit_sha
 
-    # 2. Load evidence records
-    evidence_records = []
-    if args.evidence_file and args.evidence_file.is_file():
-        for line in args.evidence_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                try:
-                    evidence_records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
+    # 2. Load evidence records. A line that is not a JSON object is reported, never skipped: a truncated
+    # line may be the failing command the verdict depends on.
+    evidence_records, evidence_load_errors = (
+        read_evidence_file(args.evidence_file) if args.evidence_file and args.evidence_file.is_file() else ([], [])
+    )
 
     # 3. Load findings
     findings = []
@@ -113,6 +143,9 @@ def main():
         findings_data=findings,
         workspace_root=workspace_root if not args.stale else None,
     )
+    if evidence_load_errors:
+        is_valid = False
+        validation_errors = [*evidence_load_errors, *validation_errors]
 
     # 5. Derive verdict
     blocked_reason = args.blocked
@@ -141,6 +174,19 @@ def main():
         blocked_reason=blocked_reason,
         is_stale=args.stale,
     )
+
+    # 5b. Rules that make the evidence unusable abort the run before any attempt directory exists. A recorded
+    # blocker or a stale audit still gets its attempt: those are the cases where the evidence is unusable.
+    aborting = [
+        e
+        for e in validation_errors
+        if e.startswith(("INVALID_COMMAND_RECORD", "UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN", "INVALID_EVIDENCE_LINE", "UNKNOWN_EVIDENCE_TYPE"))
+    ]
+    if aborting and not recorded_blocker:
+        for error in aborting:
+            print(f"ABORTED: {error}", file=sys.stderr)
+        print("No attempt directory was created. Fix the evidence and run again.", file=sys.stderr)
+        return 2
 
     # 6. Resolve attempt directory and write artifacts
     attempt_num, attempt_dir = get_next_attempt_target(args.audits_dir, args.task_id)
@@ -174,6 +220,21 @@ def main():
     report_path = attempt_dir / "report.md"
     report_path.write_text(report_content, encoding="utf-8")
 
+    verdict_record = {
+        "schema_version": 1,
+        "task_id": args.task_id,
+        "attempt": attempt_num,
+        "verdict": verdict,
+        "resulting_status": next_status,
+        "classification": manifest_data.get("classification", ""),
+        "audit_depth": manifest_data.get("audit_depth", ""),
+        "preflight": preflight_state,
+        "accepted_undeclared": list(args.accept_undeclared) if preflight_state in ("PASS", "WARN") else [],
+        "statistics": stats,
+        "validator_errors": validation_errors,
+    }
+    (attempt_dir / "verdict.json").write_text(json.dumps(verdict_record, indent=2, ensure_ascii=False), encoding="utf-8")
+
     result = {
         "task_id": args.task_id,
         "attempt": attempt_num,
@@ -185,6 +246,7 @@ def main():
         "findings_count": len(findings),
         "statistics": stats,
         "validation_passed": is_valid,
+        "preflight": preflight_state,
     }
 
     print(json.dumps(result, indent=2))

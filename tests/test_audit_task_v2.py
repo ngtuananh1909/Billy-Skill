@@ -225,6 +225,78 @@ class TestAuditTaskV2(unittest.TestCase):
         self.assertEqual(info["repo_column"], "Docs")
         self.assertEqual(info["task_id"], "TASK-E01-001")
 
+    # Case 16b (TASK-E00-013): the Task cell is the only match, and Repo/Spec cells resolve to real targets
+    def test_ledger_lookup_ignores_other_cells_and_resolves_repo_and_spec(self):
+        tasks_file = self.ws / "TASKS.md"
+        header = (
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+        )
+        tasks_file.write_text(
+            header
+            + "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM-STAFF-AUTH | C | 📥 BACKLOG | Billy | Billy | — | — | — | — | 2026-11-22 |\n"
+            + "| TASK-E03-002 | Backend | Cycle model | SPEC-E03 | SPEC-E03 | B | 🧪 IMPLEMENTED_AWAITING_AUDIT | Billy | billy | — | br | — | — | 2026-11-20 |\n",
+            encoding="utf-8",
+        )
+        info = parse_tasks_ledger(tasks_file, "TASK-E03-002")
+        self.assertEqual(info["repo_column"], "Backend")
+        self.assertEqual(info["spec"], "SPEC-E03")
+        self.assertEqual(info["branch"], "br")
+        self.assertEqual(parse_tasks_ledger(tasks_file, "TASK-E03-099"), {})
+
+    def _scope_workspace(self, repo_cell: str, spec_cell: str, status: str = "🧪 IMPLEMENTED_AWAITING_AUDIT") -> Path:
+        """A workspace with a one-row ledger, a plan, and one git repository per name in repos_for()."""
+        ws_root = self.ws / "scope-ws"
+        docs = ws_root / "smart5-docs"
+        (docs / "agent-work" / "plans").mkdir(parents=True)
+        (docs / "specs").mkdir()
+        (docs / "specs" / "SPEC-E00.md").write_text("# spec\n", encoding="utf-8")
+        (docs / "agent-work" / "plans" / "TASK-E00-001.md").write_text("# plan\n", encoding="utf-8")
+        (docs / "agent-work" / "TASKS.md").write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+            f"| TASK-E00-001 | {repo_cell} | Desc | None | {spec_cell} | B | {status} | Billy | billy | — | br | — | — | 2026-11-25 |\n",
+            encoding="utf-8",
+        )
+        for name in ("smart5-docs", "smart5-kb", "Smart5-Skill", "smart5-backend", "smart5-frontend"):
+            repo = ws_root / name
+            repo.mkdir(exist_ok=True)
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=repo, check=True)
+            (repo / ".gitignore").write_text("*\n!.gitignore\n" if name != "smart5-docs" else "", encoding="utf-8")
+            subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, capture_output=True, check=True)
+        return ws_root
+
+    def test_tooling_docs_kb_row_targets_all_three_repositories(self):
+        from resolve_task_scope import resolve_scope
+
+        ws_root = self._scope_workspace("Tooling (Smart5-Skill) + Docs + KB", "—")
+        manifest = resolve_scope(ws_root, "TASK-E00-001")
+        self.assertEqual(
+            sorted(manifest["repositories"]), ["Smart5-Skill", "smart5-docs", "smart5-kb"]
+        )
+
+    def test_dash_spec_cell_does_not_require_a_spec_file(self):
+        from resolve_task_scope import resolve_scope
+
+        manifest = resolve_scope(self._scope_workspace("Tooling (Smart5-Skill)", "—"), "TASK-E00-001")
+        self.assertFalse(any("SPEC file missing" in r for r in manifest["ineligibility_reasons"]), manifest["ineligibility_reasons"])
+        self.assertEqual(manifest["spec_sha256"], "")
+
+    def test_spec_with_section_anchor_resolves_to_the_spec_file(self):
+        from resolve_task_scope import resolve_scope
+
+        manifest = resolve_scope(self._scope_workspace("Backend", "SPEC-E00 §data"), "TASK-E00-001")
+        self.assertFalse(any("SPEC file missing" in r for r in manifest["ineligibility_reasons"]), manifest["ineligibility_reasons"])
+        self.assertEqual(len(manifest["spec_sha256"]), 64)
+        self.assertEqual(manifest["spec_id"], "SPEC-E00")
+
+    def test_named_but_absent_spec_file_is_reported(self):
+        from resolve_task_scope import resolve_scope
+
+        manifest = resolve_scope(self._scope_workspace("Backend", "SPEC-E09"), "TASK-E00-001")
+        self.assertTrue(any("SPEC file missing" in r and "SPEC-E09" in r for r in manifest["ineligibility_reasons"]))
+
     # Case 17: Multi-repository task resolves exact manifest
     def test_multi_repo_task_resolves_exact_shas(self):
         manifest = dict(self.mock_manifest)
