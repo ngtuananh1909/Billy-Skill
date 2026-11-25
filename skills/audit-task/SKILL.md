@@ -22,7 +22,7 @@ The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidenc
 - Performing read-only static analysis and code inspection across affected repositories.
 - Executing safe local verification quality gates (`ruff`, `pytest`, `npm test`, `typecheck`, `docker compose config`).
 - Writing immutable audit artifacts to `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/`.
-- Updating the audit status column in `smart5-docs/agent-work/TASKS.md` and `CURRENT.md`.
+- Updating the audit status column in `smart5-docs/agent-work/TASKS.md` (and `CURRENT.md` when that local file exists).
 
 ### What Invocation Does NOT Authorize:
 - Modifying production application source code.
@@ -250,7 +250,7 @@ smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
 ## Remediation Workflow on `AUDIT_FAIL`
 
 1. The auditor records findings in `findings.json` and renders `report.md`.
-2. Task status in `TASKS.md` and `CURRENT.md` transitions to `AUDIT_FAIL`.
+2. Task status in `TASKS.md` (and `CURRENT.md` when it exists) transitions to `AUDIT_FAIL`.
 3. To remediate, the human assignee or agent runs:
    ```text
    pick-task <TASK-ID>

@@ -529,7 +529,8 @@ class TestOnePredicate(unittest.TestCase):
     def test_a_required_dependency_finding_is_a_task_finding_in_the_report(self):
         report = self.render([{"id": "REQ-1", "severity": "P1", "domain": "Security", "description": "dep", "is_preexisting": True, "scope_classification": "REQUIRED_DEPENDENCY"}])
         self.assertIn("**P1 (High)**: 1", report)
-        self.assertIn("### REQ-1", report)
+        row = next(line for line in report.splitlines() if "REQ-1" in line)
+        self.assertIn("BLOCKS", row)
         self.assertIn("**Pre-existing / Out-of-Scope Findings**: 0", report)
 
 

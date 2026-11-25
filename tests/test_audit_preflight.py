@@ -149,7 +149,7 @@ class TestValidFixture(PreflightFixture):
             [c.check_id for c in report.checks],
             [
                 "TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-                "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
+                "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
             ],
         )
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS")
@@ -988,6 +988,54 @@ class TestReviewBinding(PreflightFixture):
         info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="MEDIUM", semantic=None)
         self.assertEqual(self.status_of(self.run_preflight(), "SEMANTIC_REVIEW"), "FAIL")
+
+
+class TestPlanSize(PreflightFixture):
+    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+
+    def sized_plan(self, classification: str, total_bytes: int) -> str:
+        base = plan_header(classification=classification, declared_files="smart5-backend:app/**")
+        return base + "x" * max(0, total_bytes - len(base.encode("utf-8")))
+
+    def test_plan_within_the_budget_passes(self):
+        self.build(repo_cell="Backend", plan_text=self.sized_plan("MEDIUM", 7000), branch_work=self.SCHEMA)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SIZE"), "PASS", self.message_of(report, "PLAN_SIZE"))
+
+    def test_plan_over_the_budget_warns_and_never_fails(self):
+        self.build(repo_cell="Backend", plan_text=self.sized_plan("MEDIUM", 9000), branch_work=self.SCHEMA)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SIZE"), "WARN")
+        message = self.message_of(report, "PLAN_SIZE")
+        self.assertIn("9000", message)
+        self.assertIn("8192", message)
+        self.assertNotIn("PLAN_SIZE", self.failed_ids(report))
+
+    def test_heavy_and_critical_get_the_larger_budget(self):
+        for cls in ("HEAVY", "CRITICAL"):
+            with self.subTest(cls=cls):
+                with tempfile.TemporaryDirectory() as tmp:
+                    self.ws = Path(tmp)
+                    self.build(repo_cell="Backend", plan_text=self.sized_plan(cls, 14000), branch_work=self.SCHEMA)
+                    self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SIZE"), "PASS")
+
+    def test_the_budget_follows_the_computed_class_when_it_is_higher(self):
+        """A plan that declares LIGHT but changes a migration is judged against the CRITICAL budget, not the LIGHT one."""
+        self.build(repo_cell="Backend", plan_text=self.sized_plan("LIGHT", 5000), branch_work={"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}})
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SIZE"), "PASS")
+
+    def test_a_light_plan_over_three_kb_warns(self):
+        self.build(repo_cell="Primary repo", plan_text=self.sized_plan("LIGHT", 4000))
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SIZE"), "WARN")
+
+    def test_plan_without_a_header_is_measured_against_the_computed_class(self):
+        self.build(repo_cell="Backend", plan_text="# legacy\n" + "x" * 9000, branch_work=self.SCHEMA)
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SIZE"), "WARN")
+
+    def test_missing_plan_is_skipped_because_plan_bound_already_fails(self):
+        self.build(repo_cell="Backend", plan_text=None, branch_work=self.SCHEMA)
+        self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SIZE"), "SKIP")
 
 
 class TestCommandLine(PreflightFixture):

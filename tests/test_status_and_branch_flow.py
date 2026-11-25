@@ -305,5 +305,26 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.assertEqual(meta["existing_branch"], "task/x")
 
 
+    def test_a_missing_current_md_is_reported_and_does_not_fail_the_claim(self):
+        """CURRENT.md is local-only state and absent in most clones; sync_main must say so instead of skipping silently."""
+        self.current_file.unlink()
+        res = setup_task_branch(self.ws, "TASK-E01-006", "tanphat")
+        self.assertEqual(res["status"], "SUCCESS", res)
+        self.assertTrue(any("CURRENT.md" in note for note in res.get("notices", [])), res)
+        self.assertFalse(self.current_file.exists())
+
+    def test_an_existing_current_md_produces_no_notice(self):
+        res = setup_task_branch(self.ws, "TASK-E01-006", "tanphat")
+        self.assertEqual(res.get("notices", []), [])
+
+    def test_the_cli_prints_the_notice(self):
+        self.current_file.unlink()
+        out = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "skills" / "pick-task" / "scripts" / "sync_main.py"), "--workspace", str(self.ws), "--repos", "smart5-backend", "--task-id", "TASK-E01-006", "--member-id", "tanphat"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertIn("CURRENT.md", out.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

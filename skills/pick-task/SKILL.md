@@ -75,7 +75,7 @@ If the lock already exists for another member, report the claimant and stop.
      - Sets `Status: 🔄 IN_PROGRESS`
      - Sets `Assignee: <member_id>`
      - Sets `Branch: <branch_name>`
-   - Automatically updates `smart5-docs/agent-work/CURRENT.md`.
+   - Updates `smart5-docs/agent-work/CURRENT.md` only when that file exists. It is local-only state (gitignored) and absent in most clones; the script then prints a `NOTICE` and `TASKS.md` carries the task state.
    - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), the script stops immediately and reports to Billy.
 
 ### Step 5: Mandatory Pre-Implementation Reading (KB Gate via a Bounded Context Pack)
@@ -97,11 +97,18 @@ Then:
 3. **Emit the `KB_READ_RECEIPT`** from the pack (template: `smart5-kb/templates/KB_READ_RECEIPT_TEMPLATE.md`) before drafting any SPEC, plan or code change. Correct its `Conflicts` line if reading the code shows something the pack could not know. Pass a bounded context pack to any read-only subagent; subagents never write to `smart5-kb` or `smart5-docs` task state.
 4. If the receipt says `ASK_USER`, go to Step 6.
 
+### Documentation commits: one per gate
+Each approval gate leaves exactly one `smart5-docs` commit, made when the gate is passed, not one commit per edited file:
+- Gate A: the SPEC and its `DECISIONS.md` entry.
+- Gate B: the plan, its `DECISIONS.md` entry (with `plan_content_sha256`) and the claim row in `TASKS.md`.
+- Checkpoint (Step 11): `TASKS.md` status and SHAs, the review report and sidecar, and `HANDOFF.md`.
+This keeps the docs history readable (in the first 35 tasks the docs repository received more commits than the code repositories).
+
 ### Step 6: Blocker Escalation
 If any blocking ambiguity, missing/stale KB entry, or contradictory requirement is discovered during pre-reading:
 1. Follow `smart5-kb/governance/CONFLICT_RESOLUTION.md` (never reconcile conflicts silently).
 2. Append the question to `smart5-docs/agent-work/QUESTIONS.md` with status `BLOCKING`.
-3. Update task status to `BLOCKED` in `TASKS.md`, `CURRENT.md`, and `HANDOFF.md`.
+3. Update task status to `BLOCKED` in `TASKS.md` and `HANDOFF.md` (and `CURRENT.md` when it exists).
 4. Present the blocking question in the chat and **STOP**. Do not guess or proceed with code changes.
 
 ### Step 7: Specification Gate (Mandatory Human Sign-off)
@@ -113,8 +120,7 @@ If any blocking ambiguity, missing/stale KB entry, or contradictory requirement 
    - Record approval block: `approver_member_id`, UTC timestamp, and `spec_content_sha256`.
 
 ### Step 8: Implementation Plan Gate (Mandatory Human Sign-off)
-1. Draft a detailed, testable task implementation plan at:
-   `smart5-docs/agent-work/plans/<TASK-ID>.md` following `references/plan-template.md`.
+1. Draft a testable task implementation plan at `smart5-docs/agent-work/plans/<TASK-ID>.md`. `classify_change.py` (below) names the template and the size budget: `references/plan-template-light.md` (3 KB) for documentation-only changes, `references/plan-template.md` for the rest (MEDIUM 8 KB, HEAVY and CRITICAL 15 KB). `Review Focus` and `Invariants and rollback` are filled for HEAVY and CRITICAL only. `audit_preflight.py` warns when a plan is over budget.
 2. Include `KB_READ_RECEIPT`, ordered TDD steps (Red, Green, Refactor), affected files, quality gates, and a mandatory `KB Impact` block (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`; if `UPDATE_REQUIRED`, list exact `smart5-kb` files and supporting evidence).
 3. **Classify the change** the plan declares, and write the result into the plan header (`classification:`):
    ```bash
@@ -194,7 +200,7 @@ Before creating the local commit, perform an independent developer-grade code re
    git commit -m "[<TASK-ID>] feat(<scope>): <concise description>"
    ```
 4. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
-5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md`).
+5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md` when it exists).
 6. Update `HANDOFF.md`, then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report).
 7. **Audit preflight**: run it now, so an audit is never spent on a precondition a script can check:
    ```bash

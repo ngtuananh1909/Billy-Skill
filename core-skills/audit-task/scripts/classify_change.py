@@ -41,6 +41,17 @@ def audit_depth_for(classification: str, rules: dict | None = None) -> str:
     return (rules or load_rules())["audit_depth"][classification]
 
 
+PLAN_BUDGET_BYTES = {"LIGHT": 3 * 1024, "MEDIUM": 8 * 1024, "HEAVY": 15 * 1024, "CRITICAL": 15 * 1024}
+
+
+def plan_template_for(classification: str) -> tuple[str, int]:
+    """(template file, size budget in bytes) of a plan for this class. Over budget is a warning, not a failure."""
+    cls = (classification or "").upper()
+    if cls not in PLAN_BUDGET_BYTES:
+        cls = "MEDIUM"
+    return ("plan-template-light.md" if cls == "LIGHT" else "plan-template.md"), PLAN_BUDGET_BYTES[cls]
+
+
 def effective_classification(declared: str | None, computed: str) -> str:
     """The higher of the declared and the computed class. Unknown or empty declared values are ignored."""
     candidates = [value.upper() for value in (declared, computed) if value and value.upper() in CLASS_ORDER]
@@ -562,6 +573,8 @@ def main() -> int:
             "classification_computed": computed,
             "classification": effective,
             "audit_depth": audit_depth_for(effective, rules),
+            "plan_template": plan_template_for(effective)[0],
+            "plan_budget_bytes": plan_template_for(effective)[1],
             "warnings": warnings,
         }
     )

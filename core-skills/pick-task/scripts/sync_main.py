@@ -351,6 +351,12 @@ def setup_task_branch(
                 lines[row.line_index] = "|".join(parts)
                 tasks_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    # CURRENT.md is local-only state (gitignored since smart5-docs e2488aa) and absent in most clones.
+    # Say so instead of skipping silently; the ledger in TASKS.md stays the authority.
+    notices: list[str] = []
+    if not current_file.is_file():
+        notices.append("agent-work/CURRENT.md is not present in this clone, so it was not updated; TASKS.md carries the task state")
+
     # Update CURRENT.md
     if current_file.is_file():
         c_lines = current_file.read_text(encoding="utf-8").splitlines()
@@ -391,6 +397,7 @@ def setup_task_branch(
         "branch": new_branch_name,
         "member_id": member_id,
         "switched_repos": switched_repos,
+        "notices": notices,
     }
 
 
@@ -457,6 +464,8 @@ def main() -> int:
             member_id=member_id,
             custom_branch=args.custom_branch,
         )
+        for note in b_res.get("notices", []):
+            print(f"NOTICE: {note}")
         print(json.dumps(b_res, indent=2))
         if b_res.get("status") != "SUCCESS":
             return 2

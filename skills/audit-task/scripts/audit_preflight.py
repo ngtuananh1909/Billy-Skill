@@ -24,7 +24,7 @@ from typing import Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes, glob_match, load_rules  # noqa: E402
+from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes, glob_match, load_rules, plan_template_for  # noqa: E402
 from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tests, throwaway_postgres  # noqa: E402
 from workspace_state import (  # noqa: E402
     Change,
@@ -567,6 +567,24 @@ def check_semantic_review(review: ReviewState, diff: TaskDiff) -> CheckResult:
     return CheckResult("SEMANTIC_REVIEW", "PASS", f"independent semantic review by {who} covered {len(semantic.get('domains_reviewed', []))} domain(s)")
 
 
+def check_plan_size(docs: Path, task_id: str, diff: TaskDiff) -> CheckResult:
+    """A plan has a size budget by class (LIGHT 3 KB, MEDIUM 8 KB, HEAVY and CRITICAL 15 KB). Over budget only warns."""
+    plan = docs / "agent-work" / "plans" / f"{task_id}.md"
+    if not plan.is_file():
+        return CheckResult("PLAN_SIZE", "SKIP", "no plan file to measure")
+    declared = diff.header.classification if diff.header.classification in CLASS_ORDER else ""
+    computed = diff.result.classification if diff.result else ""
+    effective = max([c for c in (declared, computed) if c], key=CLASS_ORDER.index, default="MEDIUM")
+    _template, budget = plan_template_for(effective)
+    size = plan.stat().st_size
+    if size > budget:
+        return CheckResult(
+            "PLAN_SIZE", "WARN",
+            f"plan is {size} bytes, above the {effective} budget of {budget} bytes; shorter plans are faster to review and approve",
+        )
+    return CheckResult("PLAN_SIZE", "PASS", f"plan is {size} bytes, within the {effective} budget of {budget} bytes")
+
+
 def _skill_test_modules(changes: list[Change]) -> list[str]:
     modules = list(SKILL_CORE_MODULES)
     for change in changes:
@@ -718,7 +736,7 @@ def run_preflight(
         reason = "task is not in the ledger"
         for check_id in (
             "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-            "CLASSIFICATION", "PLAN_SCOPE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
+            "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
         ):
             report.checks.append(CheckResult(check_id, "SKIP", reason))
         return report
@@ -742,6 +760,7 @@ def run_preflight(
     diff = read_task_diff(workspace, header, repo_names)
     report.checks.append(check_classification(diff))
     report.checks.append(check_plan_scope(diff, accept_undeclared or []))
+    report.checks.append(check_plan_size(docs, task_id, diff))
     report.checks.append(check_kb_valid(workspace, repo_names, runner))
     report.checks.append(check_kb_pins(workspace, repo_names, diff))
     review = load_latest_review(docs, task_id)
