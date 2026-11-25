@@ -130,10 +130,15 @@ If any blocking ambiguity, missing/stale KB entry, or contradictory requirement 
    - Verify strict typing (zero `Any` / `: any`).
    - Verify clean error envelopes and no bare exceptions.
 3. If new dependencies are needed, verify Billy approved them before editing package manifests.
-4. Run local quality gates:
+4. Run local quality gates, one command at a time (parallel runs made `npm run lint` fail in earlier audits):
    - Backend: `uv run ruff check .` && `uv run ruff format --check .` && `uv run pytest`
    - Frontend: `npm run lint` && `npm run typecheck` && `npm test` && `npm run build`
    - Gateway: `docker compose config --quiet`
+5. **PostgreSQL evidence** when `classify_change.py` reports `requires_pg_evidence` (migrations, models, row locks, PostgreSQL-only SQL, or the PostgreSQL-gated test files). A SQLite run skips about 40 tests and proves nothing:
+   ```bash
+   python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-backend --start-container
+   ```
+   It must exit 0 with zero skipped tests. Exit 3 means Docker is not running or no `MIGRATION_DATABASE_URL` is set: ask the human to start Docker. Never start the Docker daemon or use `sudo` yourself.
 
 ### Step 10: Task-Scoped Code Review & Preflight Risk Audit (Pre-Commit Gate)
 Before creating the local commit, perform an independent developer-grade code review and risk-scoped audit preflight on the task diff:
@@ -181,9 +186,9 @@ Before creating the local commit, perform an independent developer-grade code re
 6. Update `HANDOFF.md`, then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report).
 7. **Audit preflight**: run it now, so an audit is never spent on a precondition a script can check:
    ```bash
-   python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID>
+   python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID> --run-gates
    ```
-   Fix every `FAIL` before handing over: a plan without a `plan_content_sha256` entry in `DECISIONS.md`, a SPEC changed after approval, a dirty tree, a ledger SHA that is not HEAD, or missing runtime tools. `WARN` lines go into the hand-over message.
+   `--run-gates` re-runs each repository's gates at HEAD, one at a time, and the PostgreSQL suite when the diff needs it. Fix every `FAIL` before handing over: a plan without a `plan_content_sha256` entry in `DECISIONS.md`, a SPEC changed after approval, a dirty tree, a ledger SHA that is not HEAD, or missing runtime tools. `WARN` lines go into the hand-over message.
 8. **MANDATORY COMPLETION — STOP**:
    - Inform the user that implementation, pre-commit review and preflight are complete and awaiting audit.
    - Instruct user to run the final independent audit: `audit-task <TASK-ID>`.

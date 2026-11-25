@@ -123,7 +123,11 @@ Follow the threat modeling sequence in `references/security-playbook.md`:
   Built-in 22-domain security policies are fully enforced.
 
 ### Phase 6: Automated Test Execution Evidence
-Capture real command outputs using:
+Run the gates **one command at a time**; parallel runs made `npm run lint` exit 2 in two earlier attempts. The preflight runs the same gates at HEAD when asked:
+```bash
+python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --task-id <TASK-ID> --run-gates
+```
+Capture each command you rely on as evidence:
 ```bash
 python3 <skill-root>/scripts/capture_command_evidence.py \
   --repo <repo-name> \
@@ -133,6 +137,14 @@ python3 <skill-root>/scripts/capture_command_evidence.py \
 - Records: command, commit SHA, start/finish UTC, real exit code, pass/fail/skip counts, stdout SHA-256.
 - Redacts secrets, tokens, and authorization headers.
 - **No Hardcoded PASS**: Nonzero exit code is recorded as failure; `NOT_RUN` is never converted to `PASS`.
+
+**PostgreSQL evidence.** When the diff touches PostgreSQL-only code (the manifest says `requires_pg_evidence`), a run on SQLite proves nothing: about 40 backend tests skip without PostgreSQL, and four of the five test files skip on any exception. Run the suite with:
+```bash
+python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-backend --start-container
+```
+- Uses `MIGRATION_DATABASE_URL` when it is set; otherwise `--start-container` starts a throwaway `postgres:16-alpine` on `127.0.0.1` with a random password and removes it afterwards (`DEC-AW-047` R6).
+- The run is evidence only when pytest exits 0 **and** its summary shows zero skipped, failed and errored tests.
+- Exit 3 means no PostgreSQL is available (Docker is not running, or no URL). The script never starts the Docker daemon and never uses `sudo`; ask the human to start Docker, or record a `BLOCKED` attempt.
 
 ### Phase 7: Adversarial Verification, Validation & Report
 1. Verify findings against false positives.

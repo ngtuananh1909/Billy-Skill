@@ -16,6 +16,7 @@ SHARED_SCRIPTS = [
     "audit_preflight.py",
     "classify_change.py",
     "risk_rules.json",
+    "pg_test_run.py",
 ]
 
 TREES = ("core-skills", "skills")

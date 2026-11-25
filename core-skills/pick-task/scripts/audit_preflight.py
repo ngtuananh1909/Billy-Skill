@@ -14,17 +14,21 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-from typing import Callable
+from typing import Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from classify_change import CLASS_ORDER, classify, collect_changes  # noqa: E402
+from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes  # noqa: E402
+from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tests, throwaway_postgres  # noqa: E402
 from workspace_state import (  # noqa: E402
+    Change,
+    PlanHeader,
     REPO_BACKEND,
     REPO_DOCS,
     REPO_FRONTEND,
@@ -45,6 +49,38 @@ from workspace_state import (  # noqa: E402
 AWAITING_AUDIT = "IMPLEMENTED_AWAITING_AUDIT"
 CLAIM_FILES = ["agent-work/claims/*.json"]
 MIN_PYTHON = (3, 10)
+GATE_TIMEOUT_S = 1800
+
+BACKEND_GATES = [
+    ("ruff check", ["uv", "run", "--frozen", "ruff", "check", "."]),
+    ("ruff format --check", ["uv", "run", "--frozen", "ruff", "format", "--check", "."]),
+    ("pytest", ["uv", "run", "--frozen", "pytest", "-q"]),
+]
+FRONTEND_GATES = [
+    ("npm run lint", ["npm", "run", "lint"]),
+    ("npm run typecheck", ["npm", "run", "typecheck"]),
+    ("npm test", ["npm", "test"]),
+    ("npm run build", ["npm", "run", "build"]),
+]
+GATEWAY_GATES = [("docker compose config", ["docker", "compose", "config", "--quiet"])]
+
+# Test modules that cover each skill. The shared core modules always run. The full suite runs
+# afterwards, but it contains tests that read live data outside the repository, so its failures warn.
+SKILL_CORE_MODULES = ["test_skills_frontmatter", "test_shared_scripts"]
+SKILL_MODULES = {
+    "audit-task": [
+        "test_audit_task_v2", "test_audit_preflight", "test_classify_change",
+        "test_pg_test_run", "test_workspace_state", "test_v4",
+    ],
+    "pick-task": [
+        "test_pick_task_review", "test_status_and_branch_flow", "test_audit_preflight",
+        "test_classify_change", "test_workspace_state",
+    ],
+    "audit-epic": ["test_audit_epic"],
+    "safe-git-pr": ["test_status_and_branch_flow"],
+}
+_SKILL_PATH_RE = re.compile(r"^(?:core-skills|skills)/([^/]+)/")
+_TEST_FILE_RE = re.compile(r"^tests/(test_[A-Za-z0-9_]+)\.py$")
 
 Runner = Callable[[list[str], Path, int], tuple[int, str, str]]
 Which = Callable[[str], "str | None"]
@@ -266,41 +302,182 @@ def check_environment(workspace: Path, repo_names: list[str], runner: Runner, wh
     return CheckResult("ENVIRONMENT", "PASS", "tools available for " + ", ".join(repo_names) + f" ({'; '.join(notes)})")
 
 
-def check_classification(workspace: Path, task_id: str, docs: Path, repo_names: list[str]) -> CheckResult:
-    """Compare the class computed from the real diff with the class the plan header declares."""
+@dataclass
+class TaskDiff:
+    """The task's real change set, read once and shared by the classification, gate and PostgreSQL checks."""
+
+    header: PlanHeader
+    changes: list[Change] = field(default_factory=list)
+    result: ClassificationResult | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+def read_task_diff(workspace: Path, task_id: str, docs: Path, repo_names: list[str]) -> TaskDiff:
     header = read_plan_header(_read(docs / "agent-work" / "plans" / f"{task_id}.md"))
     changes, lines, warnings = collect_changes(workspace, repo_names)
     # Task bookkeeping (plans, audits, reviews, ledgers) is not part of the change being classified.
     changes = [c for c in changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
     lines = {key: value for key, value in lines.items() if not (key[0] == REPO_DOCS and key[1].startswith("agent-work/"))}
-    if warnings:
-        return CheckResult("CLASSIFICATION", "WARN", "classification not verified: " + "; ".join(warnings))
-    if not changes:
+    result = classify(changes, lines) if changes and not warnings else None
+    return TaskDiff(header=header, changes=changes, result=result, warnings=warnings)
+
+
+def check_classification(diff: TaskDiff) -> CheckResult:
+    """Compare the class computed from the real diff with the class the plan header declares."""
+    if diff.warnings:
+        return CheckResult("CLASSIFICATION", "WARN", "classification not verified: " + "; ".join(diff.warnings))
+    result = diff.result
+    if result is None:
         return CheckResult("CLASSIFICATION", "WARN", "no changed files since the merge base; classification not verified")
-    result = classify(changes, lines)
     signal_ids = ", ".join(list(dict.fromkeys(s["id"] for s in result.risk_signals))[:4])
     postgres = "; PostgreSQL evidence required" if result.requires_pg_evidence else ""
-    declared = header.classification
+    declared = diff.header.classification
+    details = [s["id"] for s in result.risk_signals]
     if declared not in CLASS_ORDER:
         return CheckResult(
             "CLASSIFICATION",
             "WARN",
             f"plan declares no classification; computed {result.classification} ({result.audit_depth} audit depth){postgres}",
-            details=[s["id"] for s in result.risk_signals],
+            details=details,
         )
     if CLASS_ORDER.index(result.classification) > CLASS_ORDER.index(declared):
         return CheckResult(
             "CLASSIFICATION",
             "WARN",
             f"computed {result.classification} is above the declared {declared} ({signal_ids}){postgres}; audit at {result.audit_depth} depth",
-            details=[s["id"] for s in result.risk_signals],
+            details=details,
         )
     return CheckResult(
         "CLASSIFICATION",
         "PASS",
         f"declared {declared}, computed {result.classification} ({result.audit_depth} audit depth){postgres}",
-        details=[s["id"] for s in result.risk_signals],
+        details=details,
     )
+
+
+def _skill_test_modules(changes: list[Change]) -> list[str]:
+    modules = list(SKILL_CORE_MODULES)
+    for change in changes:
+        if change.repo != REPO_SKILL:
+            continue
+        skill = _SKILL_PATH_RE.match(change.path)
+        if skill:
+            modules.extend(SKILL_MODULES.get(skill.group(1), []))
+        test_file = _TEST_FILE_RE.match(change.path)
+        if test_file:
+            modules.append(test_file.group(1))
+    return sorted({f"tests.{name}" for name in modules})
+
+
+def _gates_for(repo: str, changes: list[Change]) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+    """(blocking gates, warn-only gates) for one repository."""
+    if repo == REPO_BACKEND:
+        return BACKEND_GATES, []
+    if repo == REPO_FRONTEND:
+        return FRONTEND_GATES, []
+    if repo == REPO_GATEWAY:
+        return GATEWAY_GATES, []
+    if repo == REPO_SKILL:
+        targeted = ("targeted tests", ["python3", "-m", "unittest", *_skill_test_modules(changes)])
+        full = ("full suite", ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "tests"])
+        return [targeted], [full]
+    return [], []
+
+
+def check_gates(
+    workspace: Path,
+    repo_names: list[str],
+    changes: list[Change],
+    run_gates: bool,
+    clean_ok: bool,
+    runner: Runner,
+) -> CheckResult:
+    """Run each repository's quality gates, one command at a time, at the committed state."""
+    if not run_gates:
+        return CheckResult("GATES_AT_COMMIT", "SKIP", "gates not run; pass --run-gates to run them at HEAD")
+    if not clean_ok:
+        return CheckResult("GATES_AT_COMMIT", "SKIP", "working tree is not clean; gates only count at a committed state")
+    failures, warnings, passed = [], [], []
+    for repo in repo_names:
+        blocking, advisory = _gates_for(repo, changes)
+        for label, cmd in blocking:
+            code, out, err = runner(cmd, workspace / repo, GATE_TIMEOUT_S)
+            if code != 0:
+                failures.append(f"{repo}: {label} failed (exit {code}): {_last_line(err) or _last_line(out)}")
+            else:
+                passed.append(f"{repo}: {label}")
+        for label, cmd in advisory:
+            code, out, err = runner(cmd, workspace / repo, GATE_TIMEOUT_S)
+            if code != 0:
+                warnings.append(f"{repo}: {label} failed (exit {code}): {_last_line(err) or _last_line(out)}; it includes tests that read live data")
+            else:
+                passed.append(f"{repo}: {label}")
+    if failures:
+        return CheckResult("GATES_AT_COMMIT", "FAIL", "; ".join(failures + warnings), details=passed)
+    if warnings:
+        return CheckResult("GATES_AT_COMMIT", "WARN", "; ".join(warnings), details=passed)
+    if not passed:
+        return CheckResult("GATES_AT_COMMIT", "SKIP", "no repository with automated gates")
+    return CheckResult("GATES_AT_COMMIT", "PASS", f"{len(passed)} gate(s) passed one at a time at HEAD", details=passed)
+
+
+def _default_pg_runner(environ: Mapping[str, str]) -> Callable[[Path], PgRunResult]:
+    def run(backend: Path) -> PgRunResult:
+        supplied = environ.get("MIGRATION_DATABASE_URL", "").strip()
+        if supplied:
+            from urllib.parse import urlsplit
+
+            return run_pg_tests(backend, supplied, secrets=[urlsplit(supplied).password or ""])
+        with throwaway_postgres() as database:
+            return run_pg_tests(backend, database.url, secrets=database.secrets)
+
+    return run
+
+
+def check_pg_evidence(
+    workspace: Path,
+    repo_names: list[str],
+    diff: TaskDiff,
+    run_gates: bool,
+    clean_ok: bool,
+    runner: Runner,
+    which: Which,
+    environ: Mapping[str, str],
+    pg_runner: Callable[[Path], PgRunResult],
+) -> CheckResult:
+    """The diff touches PostgreSQL-only code, so a run on a real PostgreSQL with zero skips is required."""
+    if REPO_BACKEND not in repo_names or diff.result is None or not diff.result.requires_pg_evidence:
+        return CheckResult("PG_EVIDENCE", "SKIP", "the diff has no PostgreSQL-only code")
+    supplied = environ.get("MIGRATION_DATABASE_URL", "").strip()
+    if not run_gates:
+        if supplied:
+            return CheckResult("PG_EVIDENCE", "PASS", f"PostgreSQL evidence required; MIGRATION_DATABASE_URL is set ({redact_url(supplied)})")
+        if not which("docker"):
+            reason = "docker is not installed"
+        else:
+            code, _out, err = runner(["docker", "info", "--format", "{{.ServerVersion}}"], workspace, 30)
+            if code == 0:
+                return CheckResult("PG_EVIDENCE", "PASS", "PostgreSQL evidence required; a throwaway postgres:16-alpine container can be started")
+            reason = f"the Docker daemon is not running ({_last_line(err) or 'exit ' + str(code)})"
+        return CheckResult(
+            "PG_EVIDENCE",
+            "FAIL",
+            f"PostgreSQL evidence is required (the diff touches PostgreSQL-only code) but none is available: set MIGRATION_DATABASE_URL or start Docker; {reason}",
+        )
+    if not clean_ok:
+        return CheckResult("PG_EVIDENCE", "SKIP", "working tree is not clean; PostgreSQL tests only count at a committed state")
+    try:
+        result = pg_runner(workspace / REPO_BACKEND)
+    except PostgresUnavailable as error:
+        return CheckResult("PG_EVIDENCE", "FAIL", f"PostgreSQL unavailable: {error}")
+    if result.ok:
+        return CheckResult(
+            "PG_EVIDENCE",
+            "PASS",
+            f"{result.summary.passed} passed, 0 skipped, 0 failed on PostgreSQL in {result.duration_s:.0f}s",
+            details=[result.command_redacted],
+        )
+    return CheckResult("PG_EVIDENCE", "FAIL", f"the PostgreSQL run is not evidence: {result.reason}", details=result.skip_reasons[:5])
 
 
 def run_preflight(
@@ -309,9 +486,14 @@ def run_preflight(
     *,
     runner: Runner | None = None,
     which: Which | None = None,
+    run_gates: bool = False,
+    environ: Mapping[str, str] | None = None,
+    pg_runner: Callable[[Path], PgRunResult] | None = None,
 ) -> PreflightReport:
     runner = runner or default_runner
     which = which or shutil.which
+    environ = os.environ if environ is None else environ
+    pg_runner = pg_runner or _default_pg_runner(environ)
     docs = workspace / REPO_DOCS
     tasks_file = docs / "agent-work" / "TASKS.md"
     row = find_task_row(tasks_file, task_id) if tasks_file.is_file() else None
@@ -321,7 +503,10 @@ def run_preflight(
     report.checks.append(check_task_row(row, task_id, docs))
     if row is None:
         reason = "task is not in the ledger"
-        for check_id in ("PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT", "CLASSIFICATION"):
+        for check_id in (
+            "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
+            "CLASSIFICATION", "GATES_AT_COMMIT", "PG_EVIDENCE",
+        ):
             report.checks.append(CheckResult(check_id, "SKIP", reason))
         return report
 
@@ -332,10 +517,15 @@ def run_preflight(
 
     report.checks.append(check_plan_bound(task_id, docs, decisions))
     report.checks.append(check_spec_bound(row, docs, decisions))
-    report.checks.append(check_clean_trees(workspace, repo_names))
+    clean = check_clean_trees(workspace, repo_names)
+    report.checks.append(clean)
     report.checks.append(check_target_shas(workspace, row, repo_names))
     report.checks.append(check_environment(workspace, code_repos, runner, which))
-    report.checks.append(check_classification(workspace, task_id, docs, repo_names))
+    diff = read_task_diff(workspace, task_id, docs, repo_names)
+    report.checks.append(check_classification(diff))
+    clean_ok = clean.status == "PASS"
+    report.checks.append(check_gates(workspace, code_repos, diff.changes, run_gates, clean_ok, runner))
+    report.checks.append(check_pg_evidence(workspace, repo_names, diff, run_gates, clean_ok, runner, which, environ, pg_runner))
     return report
 
 
@@ -354,6 +544,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workspace", type=Path, default=Path("."), help="Workspace root (contains smart5-docs)")
     parser.add_argument("--task-id", required=True, help="Task ID, e.g. TASK-E00-013")
+    parser.add_argument(
+        "--run-gates", action="store_true",
+        help="Run each repository's quality gates one at a time at HEAD, and the full suite on PostgreSQL when the diff needs it",
+    )
     parser.add_argument("--json-out", type=Path, default=None, help="Write the report as JSON to this path")
     args = parser.parse_args()
 
@@ -362,7 +556,7 @@ def main() -> int:
         print(f"error: {REPO_DOCS} not found under {workspace}", file=sys.stderr)
         return 2
 
-    report = run_preflight(workspace, args.task_id)
+    report = run_preflight(workspace, args.task_id, run_gates=args.run_gates)
     print(format_report(report))
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

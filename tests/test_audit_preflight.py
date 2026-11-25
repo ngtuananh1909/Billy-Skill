@@ -19,6 +19,7 @@ SCRIPTS_DIR = REPO_ROOT / "core-skills" / "audit-task" / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import audit_preflight as pf  # noqa: E402
+import pg_test_run  # noqa: E402
 
 TASK = "TASK-E00-001"
 AWAITING = "🧪 IMPLEMENTED_AWAITING_AUDIT"
@@ -140,7 +141,7 @@ class TestValidFixture(PreflightFixture):
         self.assertEqual(report.exit_code, 0)
         self.assertEqual(
             [c.check_id for c in report.checks],
-            ["TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT", "CLASSIFICATION"],
+            ["TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT", "CLASSIFICATION", "GATES_AT_COMMIT", "PG_EVIDENCE"],
         )
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS")
         self.assertIn("DEC-AW-001", self.message_of(report, "PLAN_BOUND"))
@@ -387,6 +388,241 @@ class TestClassification(PreflightFixture):
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "CLASSIFICATION"), "WARN")
         self.assertIn("merge base", self.message_of(report, "CLASSIFICATION"))
+
+
+class RecordingRunner:
+    """Records every command; `fail` maps a command prefix tuple to (rc, stderr)."""
+
+    def __init__(self, fail=None):
+        self.calls = []
+        self.fail = fail or {}
+
+    def __call__(self, cmd, cwd, timeout):
+        self.calls.append((list(cmd), Path(cwd).name, timeout))
+        for needed, answer in self.fail.items():
+            if all(part in cmd for part in needed):
+                return answer[0], "", answer[1]
+        return 0, "", ""
+
+    def commands(self, repo=None):
+        return [c for c, cwd, _t in self.calls if repo is None or cwd == repo]
+
+
+class TestGatesAtCommit(PreflightFixture):
+    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+
+    def gates(self, **kwargs):
+        runner = kwargs.pop("runner", None) or RecordingRunner()
+        report = self.run_preflight(runner=runner, run_gates=True, **kwargs)
+        return report, runner
+
+    def test_gates_are_skipped_without_the_flag(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "SKIP")
+        self.assertIn("--run-gates", self.message_of(report, "GATES_AT_COMMIT"))
+
+    def test_backend_gates_run_one_at_a_time_in_order(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        report, runner = self.gates()
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "PASS", self.message_of(report, "GATES_AT_COMMIT"))
+        self.assertEqual(
+            [c for c in runner.commands("smart5-backend") if c[:2] != ["uv", "run"] or c[3] != "python"],
+            [
+                ["uv", "run", "--frozen", "ruff", "check", "."],
+                ["uv", "run", "--frozen", "ruff", "format", "--check", "."],
+                ["uv", "run", "--frozen", "pytest", "-q"],
+            ],
+        )
+
+    def test_failing_gate_fails_the_check_and_names_gate_exit_code_and_last_line(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        runner = RecordingRunner(fail={("uv", "run", "--frozen", "ruff", "check"): (1, "line one\nE501 line too long")})
+        report, _ = self.gates(runner=runner)
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "FAIL")
+        message = self.message_of(report, "GATES_AT_COMMIT")
+        self.assertIn("ruff check", message)
+        self.assertIn("exit 1", message)
+        self.assertIn("E501 line too long", message)
+
+    def test_every_failing_gate_is_reported_not_only_the_first(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        runner = RecordingRunner(
+            fail={("uv", "run", "--frozen", "ruff", "check"): (1, "lint"), ("uv", "run", "--frozen", "pytest"): (1, "tests")}
+        )
+        message = self.message_of(self.gates(runner=runner)[0], "GATES_AT_COMMIT")
+        self.assertIn("ruff check", message)
+        self.assertIn("pytest", message)
+
+    def test_frontend_and_gateway_gates(self):
+        self.build(
+            repo_cell="All",
+            branch_work={"smart5-frontend": {"src/x.ts": "x\n", ".gitignore": "node_modules/\n"}, "smart5-gateway": {"README.md": "x\n"}},
+        )
+        (self.ws / "smart5-frontend" / "node_modules").mkdir(exist_ok=True)
+        report, runner = self.gates()
+        self.assertEqual(
+            runner.commands("smart5-frontend"),
+            [["npm", "run", "lint"], ["npm", "run", "typecheck"], ["npm", "test"], ["npm", "run", "build"]],
+        )
+        self.assertIn(["docker", "compose", "config", "--quiet"], runner.commands("smart5-gateway"))
+
+    def test_gates_are_skipped_when_the_tree_is_not_clean(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        (self.ws / "smart5-backend" / "scratch.txt").write_text("x", encoding="utf-8")
+        report, runner = self.gates()
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "SKIP")
+        self.assertIn("not clean", self.message_of(report, "GATES_AT_COMMIT"))
+        self.assertEqual([c for c in runner.commands("smart5-backend") if c[:3] == ["uv", "run", "--frozen"]], [])
+
+    def test_docs_only_task_has_no_gates(self):
+        self.build(repo_cell="Primary repo")
+        self.assertEqual(self.status_of(self.gates()[0], "GATES_AT_COMMIT"), "SKIP")
+
+    def test_gates_use_the_timeout_and_the_repository_directory(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        _report, runner = self.gates()
+        gate_calls = [c for c in runner.calls if c[0][:3] == ["uv", "run", "--frozen"]]
+        self.assertTrue(gate_calls)
+        self.assertTrue(all(cwd == "smart5-backend" and timeout == 1800 for _c, cwd, timeout in gate_calls))
+
+
+class TestSkillGates(PreflightFixture):
+    def skill_gates(self, files, runner=None):
+        self.build(repo_cell="Tooling (Smart5-Skill)", branch_work={"Smart5-Skill": files})
+        runner = runner or RecordingRunner()
+        report = self.run_preflight(runner=runner, run_gates=True)
+        return report, runner
+
+    def test_changed_skill_maps_to_its_test_modules_then_the_full_suite_runs(self):
+        report, runner = self.skill_gates({"core-skills/audit-task/scripts/x.py": "x = 1\n"})
+        commands = runner.commands("Smart5-Skill")
+        targeted = commands[0]
+        self.assertEqual(targeted[:3], ["python3", "-m", "unittest"])
+        self.assertIn("tests.test_audit_task_v2", targeted)
+        self.assertIn("tests.test_audit_preflight", targeted)
+        self.assertIn("tests.test_shared_scripts", targeted)
+        self.assertEqual(commands[1], ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "tests"])
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "PASS")
+
+    def test_changed_test_file_is_added_to_the_targeted_modules(self):
+        _report, runner = self.skill_gates({"tests/test_new_thing.py": "x = 1\n"})
+        self.assertIn("tests.test_new_thing", runner.commands("Smart5-Skill")[0])
+
+    def test_a_full_suite_failure_only_warns(self):
+        full = ("python3", "-m", "unittest", "discover")
+        report, _ = self.skill_gates({"core-skills/pick-task/scripts/x.py": "x\n"}, RecordingRunner(fail={full: (1, "FAILED (failures=5)")}))
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "WARN")
+        self.assertIn("full suite", self.message_of(report, "GATES_AT_COMMIT"))
+        self.assertEqual(report.exit_code, 0)
+
+    def test_a_targeted_module_failure_fails(self):
+        failing = ("python3", "-m", "unittest", "tests.test_pick_task_review")
+        report, _ = self.skill_gates({"core-skills/pick-task/scripts/y.py": "y\n"}, RecordingRunner(fail={failing: (1, "boom")}))
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "FAIL")
+        self.assertIn("targeted tests", self.message_of(report, "GATES_AT_COMMIT"))
+
+    def test_skill_change_with_no_mapped_module_still_runs_the_shared_core_modules(self):
+        _report, runner = self.skill_gates({"README.md": "x\n"})
+        self.assertIn("tests.test_skills_frontmatter", runner.commands("Smart5-Skill")[0])
+
+
+class FakePg:
+    def __init__(self, ok=True, skipped=0, error=None):
+        self.calls = []
+        self.ok, self.skipped, self.error = ok, skipped, error
+
+    def __call__(self, backend):
+        self.calls.append(Path(backend).name)
+        if self.error:
+            raise pg_test_run.PostgresUnavailable(self.error)
+        summary = pg_test_run.PytestSummary(passed=667, skipped=self.skipped, raw_line=f"667 passed, {self.skipped} skipped in 20s")
+        return pg_test_run.PgRunResult(
+            ok=self.ok and not self.skipped,
+            exit_code=0,
+            summary=summary,
+            command_redacted="uv run pytest",
+            duration_s=1.0,
+            reason=f"{self.skipped} test(s) skipped" if self.skipped else "",
+        )
+
+
+class TestPgEvidence(PreflightFixture):
+    MIGRATION = {"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
+    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    URL = "postgresql+asyncpg://smart5:pw12345678@127.0.0.1:5432/postgres"
+
+    def test_skipped_when_the_diff_has_no_postgres_only_code(self):
+        self.build(repo_cell="Backend", branch_work=self.SCHEMA)
+        report = self.run_preflight(run_gates=True, pg_runner=FakePg(), environ={})
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "SKIP")
+
+    def test_skipped_when_the_backend_is_not_part_of_the_task(self):
+        self.build(repo_cell="Frontend", branch_work={"smart5-frontend": {"src/features/auth/x.ts": "x\n", ".gitignore": "node_modules/\n"}})
+        (self.ws / "smart5-frontend" / "node_modules").mkdir(exist_ok=True)
+        self.assertEqual(self.status_of(self.run_preflight(environ={}), "PG_EVIDENCE"), "SKIP")
+
+    def test_required_but_unavailable_fails_like_e02_007_attempt_3(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        which = lambda name: None if name == "docker" else f"/usr/bin/{name}"  # noqa: E731
+        report = self.run_preflight(environ={}, which=which)
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "FAIL")
+        message = self.message_of(report, "PG_EVIDENCE")
+        self.assertIn("MIGRATION_DATABASE_URL", message)
+        self.assertEqual(report.exit_code, 1)
+
+    def test_docker_daemon_down_counts_as_unavailable(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        runner = RecordingRunner(fail={("docker", "info"): (1, "Cannot connect to the Docker daemon")})
+        report = self.run_preflight(environ={}, runner=runner)
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "FAIL")
+        self.assertIn("daemon", self.message_of(report, "PG_EVIDENCE"))
+
+    def test_supplied_url_makes_postgres_available_without_running_tests(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        pg = FakePg()
+        report = self.run_preflight(environ={"MIGRATION_DATABASE_URL": self.URL}, pg_runner=pg)
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "PASS")
+        self.assertIn("MIGRATION_DATABASE_URL", self.message_of(report, "PG_EVIDENCE"))
+        self.assertNotIn("pw12345678", self.message_of(report, "PG_EVIDENCE"))
+        self.assertEqual(pg.calls, [])
+
+    def test_docker_available_counts_as_available_without_running_tests(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        pg = FakePg()
+        report = self.run_preflight(environ={}, pg_runner=pg)
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "PASS")
+        self.assertIn("container", self.message_of(report, "PG_EVIDENCE"))
+        self.assertEqual(pg.calls, [])
+
+    def test_run_gates_runs_the_suite_on_postgres_and_passes_on_zero_skips(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        pg = FakePg()
+        report = self.run_preflight(run_gates=True, pg_runner=pg, environ={})
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "PASS", self.message_of(report, "PG_EVIDENCE"))
+        self.assertEqual(pg.calls, ["smart5-backend"])
+        self.assertIn("0 skipped", self.message_of(report, "PG_EVIDENCE"))
+
+    def test_run_gates_fails_when_tests_were_skipped(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        report = self.run_preflight(run_gates=True, pg_runner=FakePg(skipped=41), environ={})
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "FAIL")
+        self.assertIn("skipped", self.message_of(report, "PG_EVIDENCE"))
+
+    def test_run_gates_reports_unavailable_postgres_as_a_single_line_failure(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        report = self.run_preflight(run_gates=True, pg_runner=FakePg(error="Docker daemon is not running"), environ={})
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "FAIL")
+        self.assertNotIn("\n", self.message_of(report, "PG_EVIDENCE"))
+        self.assertIn("Docker daemon", self.message_of(report, "PG_EVIDENCE"))
+
+    def test_postgres_tests_are_not_run_when_the_tree_is_dirty(self):
+        self.build(repo_cell="Backend", branch_work=self.MIGRATION)
+        (self.ws / "smart5-backend" / "scratch.txt").write_text("x", encoding="utf-8")
+        pg = FakePg()
+        report = self.run_preflight(run_gates=True, pg_runner=pg, environ={})
+        self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "SKIP")
+        self.assertEqual(pg.calls, [])
 
 
 class TestCommandLine(PreflightFixture):
