@@ -241,6 +241,69 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.assertEqual(dependent[9], "Billy")
         self.assertEqual(dependent[11], "—")
 
+    def test_repo_cells_map_to_every_named_repository(self):
+        """TASK-E00-013: every keyword counts, so combined, KB and tooling cells reach their repositories."""
+        from sync_main import map_repo_column_to_dirs
+
+        self.assertEqual(
+            sorted(map_repo_column_to_dirs("Backend+Frontend")), ["smart5-backend", "smart5-frontend"]
+        )
+        self.assertEqual(map_repo_column_to_dirs("KB (smart5-kb)"), ["smart5-kb"])
+        self.assertEqual(map_repo_column_to_dirs("Tooling (Smart5-Skill)"), ["Smart5-Skill"])
+        self.assertEqual(
+            sorted(map_repo_column_to_dirs("Tooling (Smart5-Skill) + Docs + KB")),
+            ["Smart5-Skill", "smart5-docs", "smart5-kb"],
+        )
+        self.assertEqual(map_repo_column_to_dirs("Primary repo"), ["smart5-docs"])
+        self.assertEqual(
+            sorted(map_repo_column_to_dirs("All")),
+            ["smart5-backend", "smart5-docs", "smart5-frontend", "smart5-gateway"],
+        )
+
+    def test_setup_task_branch_switches_every_repository_of_a_combined_cell(self):
+        """A Backend+Frontend task must get its branch in both repositories, not only the backend."""
+        self.tasks_file.write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E01-020 | Backend+Frontend | Both | None | SPEC-E01 | B | 📥 BACKLOG | Billy | Billy | — | — | — | — | 2026-11-25 | Mô tả |\n",
+            encoding="utf-8",
+        )
+        expected_branch = f"billy-{datetime.now().strftime('%Y%m%d')}-task-e01-020"
+        res = setup_task_branch(self.ws, "TASK-E01-020", "billy")
+        self.assertEqual(res["status"], "SUCCESS", res)
+        self.assertEqual(git("branch", "--show-current", cwd=self.backend), expected_branch)
+        self.assertEqual(git("branch", "--show-current", cwd=self.frontend), expected_branch)
+
+    def test_setup_task_branch_writes_cells_by_header_when_columns_are_reordered(self):
+        """Status, assignee and branch are written where the header says they are."""
+        self.tasks_file.write_text(
+            "| Task | Status | Repo | Description | Depends on | Spec | Gate | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E01-021 | 📥 BACKLOG | Backend | Reordered | None | SPEC-E01 | B | Billy | Billy | — | — | — | — | 2026-11-25 |\n",
+            encoding="utf-8",
+        )
+        expected_branch = f"billy-{datetime.now().strftime('%Y%m%d')}-task-e01-021"
+        res = setup_task_branch(self.ws, "TASK-E01-021", "billy")
+        self.assertEqual(res["status"], "SUCCESS", res)
+        row = self._row("TASK-E01-021")
+        self.assertEqual(row[2], "🔄 IN_PROGRESS")
+        self.assertEqual(row[3], "Backend")
+        self.assertEqual(row[9], "billy")
+        self.assertEqual(row[11], expected_branch)
+
+    def test_resolve_task_metadata_reads_the_row_for_a_reordered_header(self):
+        self.tasks_file.write_text(
+            "| Task | Status | Repo | Description | Depends on | Spec | Gate | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E01-021 | ⛔ BLOCKED | Frontend | Reordered | None | SPEC-E01 | B | Billy | TanPhat | — | task/x | — | — | 2026-11-25 |\n",
+            encoding="utf-8",
+        )
+        meta = resolve_task_metadata(self.tasks_file, "TASK-E01-021")
+        self.assertEqual(meta["status"], "BLOCKED")
+        self.assertEqual(meta["repo_column"], "Frontend")
+        self.assertEqual(meta["assignee"], "TanPhat")
+        self.assertEqual(meta["existing_branch"], "task/x")
+
 
 if __name__ == "__main__":
     unittest.main()

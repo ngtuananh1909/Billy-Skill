@@ -1,0 +1,382 @@
+"""Unit tests for the shared workspace_state helpers (TASK-E00-013, Task 1).
+
+Covers ledger row matching, Repo/Spec cell resolution, DECISIONS digest binding,
+plan header parsing, git helpers (renames, quoted paths, deletions, untracked files)
+and the single is_preexisting predicate.
+"""
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = REPO_ROOT / "core-skills" / "audit-task" / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import workspace_state as ws  # noqa: E402
+
+HEADER = (
+    "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | "
+    "Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |"
+)
+SEPARATOR = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+
+
+def ledger_row(task_id, repo="Backend", depends="None", spec="SPEC-E01", status="📥 BACKLOG", branch="—"):
+    return (
+        f"| {task_id} | {repo} | Desc | {depends} | {spec} | B | {status} | Billy | billy | — | "
+        f"{branch} | — | — | 2026-11-25 | Mô tả |"
+    )
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr}")
+    return result.stdout.strip()
+
+
+def init_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-b", "main")
+    git(path, "config", "user.name", "Tester")
+    git(path, "config", "user.email", "tester@test.local")
+    return path
+
+
+def commit_all(repo: Path, message: str) -> str:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+class TestLedgerRows(unittest.TestCase):
+    def test_find_task_row_matches_only_the_task_cell(self):
+        text = "\n".join(
+            [
+                HEADER,
+                SEPARATOR,
+                ledger_row("TASK-E03-007", repo="All", depends="TASK-E03-002"),
+                ledger_row("TASK-E03-002", repo="Backend"),
+            ]
+        )
+        row = ws.find_task_row(text, "TASK-E03-002")
+        self.assertIsNotNone(row)
+        self.assertEqual(row.task_id, "TASK-E03-002")
+        self.assertEqual(row.repo, "Backend")
+
+    def test_find_task_row_returns_none_when_id_only_appears_in_other_cells(self):
+        text = "\n".join([HEADER, SEPARATOR, ledger_row("TASK-E03-007", depends="TASK-E03-002")])
+        self.assertIsNone(ws.find_task_row(text, "TASK-E03-002"))
+
+    def test_columns_follow_the_header_not_fixed_positions(self):
+        reordered = (
+            "| Task | Status | Repo | Description | Depends on | Spec | Gate | Lead | Assignee | "
+            "Support | Branch | Audit Status | Test evidence | Updated |"
+        )
+        line = "| TASK-E01-002 | ✅ DONE | Backend | Desc | None | SPEC-E01 | B | Billy | billy | — | br | — | — | 2026-11-25 |"
+        row = ws.find_task_row("\n".join([reordered, SEPARATOR, line]), "TASK-E01-002")
+        self.assertEqual(row.status, "DONE")
+        self.assertEqual(row.repo, "Backend")
+        self.assertEqual(row.columns["status"], 2)
+        self.assertEqual(row.columns["repo"], 3)
+
+    def test_headerless_rows_use_the_default_column_order(self):
+        row = ws.find_task_row(ledger_row("TASK-E01-002", status="✅ DONE"), "TASK-E01-002")
+        self.assertEqual(row.status, "DONE")
+        self.assertEqual(row.columns["status"], 7)
+        self.assertEqual(row.columns["branch"], 11)
+
+    def test_each_epic_section_header_is_respected(self):
+        text = "\n".join(
+            [
+                HEADER,
+                SEPARATOR,
+                "## E00 — Foundation",
+                HEADER,
+                SEPARATOR,
+                ledger_row("TASK-E00-001", branch="b-001"),
+            ]
+        )
+        self.assertEqual(ws.find_task_row(text, "TASK-E00-001").branch, "b-001")
+
+    def test_fourteen_column_ledger_without_the_vietnamese_column(self):
+        header = HEADER.rsplit("|", 2)[0] + "|"
+        line = "| TASK-E01-001 | Docs | Desc | None | SPEC-E01 | A | IMPLEMENTED_AWAITING_AUDIT | Billy | Billy | — | task/e01-001 | — | — | 2026-11-16 |"
+        row = ws.find_task_row("\n".join([header, SEPARATOR[:-4], line]), "TASK-E01-001")
+        self.assertEqual(row.status, "IMPLEMENTED_AWAITING_AUDIT")
+        self.assertEqual(row.branch, "task/e01-001")
+
+    def test_normalize_status_handles_icons_backticks_and_variation_selectors(self):
+        self.assertEqual(ws.normalize_status("🧪 IMPLEMENTED_AWAITING_AUDIT"), "IMPLEMENTED_AWAITING_AUDIT")
+        self.assertEqual(ws.normalize_status("`✅ DONE`"), "DONE")
+        self.assertEqual(ws.normalize_status("⏸️ PAUSED"), "PAUSED")
+        self.assertEqual(ws.normalize_status(""), "BACKLOG")
+        self.assertEqual(ws.normalize_status("—"), "BACKLOG")
+
+    def test_parse_task_rows_returns_every_row_in_order(self):
+        text = "\n".join(
+            [HEADER, SEPARATOR, ledger_row("TASK-E00-001"), ledger_row("TASK-E00-002")]
+        )
+        self.assertEqual([r.task_id for r in ws.parse_task_rows(text)], ["TASK-E00-001", "TASK-E00-002"])
+
+    def test_find_task_row_reads_a_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "TASKS.md"
+            path.write_text("\n".join([HEADER, SEPARATOR, ledger_row("TASK-E00-001")]), encoding="utf-8")
+            self.assertEqual(ws.find_task_row(path, "TASK-E00-001").task_id, "TASK-E00-001")
+
+
+class TestRepoAndSpecCells(unittest.TestCase):
+    def test_repos_for_real_ledger_values(self):
+        cases = {
+            "Backend": ["smart5-backend"],
+            "Frontend": ["smart5-frontend"],
+            "Gateway": ["smart5-gateway"],
+            "Backend+Frontend": ["smart5-backend", "smart5-frontend"],
+            "All": ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs"],
+            "Primary repo": ["smart5-docs"],
+            "KB (smart5-kb)": ["smart5-kb"],
+            "Tooling (Smart5-Skill)": ["Smart5-Skill"],
+            "Tooling (Smart5-Skill) + Docs + KB": ["smart5-docs", "smart5-kb", "Smart5-Skill"],
+            "": ["smart5-docs"],
+            "Something unknown": ["smart5-docs"],
+        }
+        for cell, expected in cases.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(sorted(ws.repos_for(cell)), sorted(expected))
+
+    def test_all_is_matched_as_a_word_only(self):
+        self.assertEqual(ws.repos_for("Install"), ["smart5-docs"])
+
+    def test_spec_ids_for_real_ledger_values(self):
+        cases = {
+            "SPEC-E01": ["SPEC-E01"],
+            "SPEC-E00 §data": ["SPEC-E00"],
+            "SPEC-E03-ADDENDUM-ACCOUNT-PURGE": ["SPEC-E03-ADDENDUM-ACCOUNT-PURGE"],
+            "SPEC-E02-ADDENDUM-LAST-ADMIN-CONTINUITY": ["SPEC-E02-ADDENDUM-LAST-ADMIN-CONTINUITY"],
+            "SPEC-E01; SPEC-E02": ["SPEC-E01", "SPEC-E02"],
+            "—": [],
+            "-": [],
+            "None": [],
+            "": [],
+            "TBD (SPEC-E15)": [],
+        }
+        for cell, expected in cases.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(ws.spec_ids(cell), expected)
+
+    def test_spec_paths_point_into_the_specs_folder(self):
+        docs = Path("/tmp/docs")
+        self.assertEqual(ws.spec_paths("SPEC-E00 §data", docs), [docs / "specs" / "SPEC-E00.md"])
+        self.assertEqual(ws.spec_paths("—", docs), [])
+
+
+class TestDigestBinding(unittest.TestCase):
+    DIGEST_A = "a" * 64
+    DIGEST_B = "b" * 64
+    DECISIONS = (
+        "### DEC-AW-016 — Approval of Implementation Plan TASK-E02-004 (Gate B)\n"
+        "- **Decision**: APPROVED with exact byte-verified `plan_content_sha256: " + "a" * 64 + "` (bound externally).\n"
+        "\n"
+        "### DEC-AW-017 — Approval of SPEC\n"
+        "- **Decision**: APPROVED with `spec_content_sha256: " + "B" * 64 + "`.\n"
+        "\n"
+        "### DEC-AW-042 — Batch\n"
+        "    - `TASK-E00-009`: `plan_content_sha256: " + "c" * 64 + "`\n"
+    )
+
+    def test_finds_the_plan_binding_and_returns_the_dec_id(self):
+        self.assertEqual(ws.find_digest_binding(self.DECISIONS, "plan", self.DIGEST_A), "DEC-AW-016")
+
+    def test_digest_comparison_ignores_case(self):
+        self.assertEqual(ws.find_digest_binding(self.DECISIONS, "spec", self.DIGEST_B), "DEC-AW-017")
+
+    def test_kind_must_match(self):
+        self.assertIsNone(ws.find_digest_binding(self.DECISIONS, "spec", self.DIGEST_A))
+
+    def test_binding_inside_a_batch_entry(self):
+        self.assertEqual(ws.find_digest_binding(self.DECISIONS, "plan", "c" * 64), "DEC-AW-042")
+
+    def test_unknown_digest_returns_none(self):
+        self.assertIsNone(ws.find_digest_binding(self.DECISIONS, "plan", "d" * 64))
+
+    def test_empty_digest_never_matches(self):
+        self.assertIsNone(ws.find_digest_binding(self.DECISIONS, "plan", ""))
+
+    def test_duplicate_heading_ids_are_both_searched(self):
+        text = (
+            "### DEC-AW-030 — first\n- `plan_content_sha256: " + "a" * 64 + "`\n\n"
+            "### DEC-AW-030 — second\n- `plan_content_sha256: " + "e" * 64 + "`\n"
+        )
+        self.assertEqual(ws.find_digest_binding(text, "plan", "e" * 64), "DEC-AW-030")
+
+
+class TestPlanHeader(unittest.TestCase):
+    def test_front_matter_is_parsed_into_typed_fields(self):
+        text = (
+            "---\n"
+            "task_id: TASK-E00-013\n"
+            "classification: HEAVY\n"
+            "repos: Smart5-Skill, smart5-docs\n"
+            "declared_files: Smart5-Skill:core-skills/**, smart5-docs:AGENTS.md\n"
+            "kb_impact: UPDATE_REQUIRED\n"
+            "kb_files: smart5-kb:GLOSSARY.md\n"
+            "new_dependencies: none\n"
+            "pg_container: not_needed\n"
+            "---\n\n# Plan\n"
+        )
+        header = ws.read_plan_header(text)
+        self.assertTrue(header.has_header)
+        self.assertEqual(header.task_id, "TASK-E00-013")
+        self.assertEqual(header.classification, "HEAVY")
+        self.assertEqual(header.repos, ["Smart5-Skill", "smart5-docs"])
+        self.assertEqual(header.declared_files, ["Smart5-Skill:core-skills/**", "smart5-docs:AGENTS.md"])
+        self.assertEqual(header.kb_impact, "UPDATE_REQUIRED")
+        self.assertEqual(header.kb_files, ["smart5-kb:GLOSSARY.md"])
+        self.assertEqual(header.new_dependencies, "none")
+        self.assertEqual(header.pg_container, "not_needed")
+
+    def test_legacy_plan_falls_back_to_the_kb_impact_line(self):
+        text = "# Implementation Plan\n\n```text\nKB Impact: VERIFY_ONLY\nAffected KB IDs/files: none\n```\n"
+        header = ws.read_plan_header(text)
+        self.assertFalse(header.has_header)
+        self.assertEqual(header.kb_impact, "VERIFY_ONLY")
+        self.assertEqual(header.declared_files, [])
+        self.assertEqual(header.classification, "")
+
+    def test_plan_without_any_kb_impact_returns_empty(self):
+        header = ws.read_plan_header("# Plan\nNo header here.\n")
+        self.assertEqual(header.kb_impact, "")
+
+    def test_unterminated_front_matter_is_treated_as_no_header(self):
+        header = ws.read_plan_header("---\ntask_id: TASK-X\nno closing marker\n")
+        self.assertFalse(header.has_header)
+
+    def test_dash_rule_later_in_the_file_is_not_front_matter(self):
+        header = ws.read_plan_header("# Title\n\n---\nclassification: HEAVY\n---\n")
+        self.assertFalse(header.has_header)
+
+
+class TestGitHelpers(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = init_repo(Path(self.tmp.name) / "repo")
+        (self.repo / "a.txt").write_text("a\n", encoding="utf-8")
+        (self.repo / "keep.py").write_text("x = 1\n", encoding="utf-8")
+        self.base = commit_all(self.repo, "base")
+
+    def test_head_sha_and_clean_tree(self):
+        self.assertEqual(ws.head_sha(self.repo), self.base)
+        self.assertTrue(ws.is_clean(self.repo))
+
+    def test_untracked_file_makes_tree_dirty_unless_ignored(self):
+        claims = self.repo / "agent-work" / "claims"
+        claims.mkdir(parents=True)
+        (claims / "TASK-X.json").write_text("{}", encoding="utf-8")
+        self.assertFalse(ws.is_clean(self.repo))
+        self.assertTrue(ws.is_clean(self.repo, ignore=["agent-work/claims/*.json"]))
+
+    def test_head_sha_of_a_non_repository_is_empty(self):
+        with tempfile.TemporaryDirectory() as other:
+            self.assertEqual(ws.head_sha(Path(other)), "")
+
+    def test_committed_changes_cover_add_modify_delete_and_rename(self):
+        git(self.repo, "switch", "-c", "task")
+        (self.repo / "a.txt").write_text("a changed\n", encoding="utf-8")
+        (self.repo / "keep.py").unlink()
+        (self.repo / "new file.md").write_text("new\n", encoding="utf-8")
+        (self.repo / "Tiếng Việt.md").write_text("xin chào\n", encoding="utf-8")
+        head = commit_all(self.repo, "task work")
+        changes = {c.path: c for c in ws.committed_changes(self.repo, self.base, head)}
+        self.assertEqual(changes["a.txt"].change_type, "M")
+        self.assertEqual(changes["keep.py"].change_type, "D")
+        self.assertEqual(changes["new file.md"].change_type, "A")
+        self.assertEqual(changes["Tiếng Việt.md"].change_type, "A")
+        self.assertTrue(all(c.repo == self.repo.name for c in changes.values()))
+
+    def test_committed_rename_reports_old_and_new_path(self):
+        (self.repo / "keep.py").write_text("x = 1\n" * 40, encoding="utf-8")
+        base = commit_all(self.repo, "grow")
+        git(self.repo, "mv", "keep.py", "kept.py")
+        head = commit_all(self.repo, "rename")
+        change = [c for c in ws.committed_changes(self.repo, base, head)][0]
+        self.assertEqual(change.change_type, "R")
+        self.assertEqual(change.path, "kept.py")
+        self.assertEqual(change.old_path, "keep.py")
+
+    def test_worktree_changes_cover_modified_untracked_deleted_and_staged_rename(self):
+        (self.repo / "a.txt").write_text("a changed\n", encoding="utf-8")
+        (self.repo / "untracked dir").mkdir()
+        (self.repo / "untracked dir" / "x y.txt").write_text("u\n", encoding="utf-8")
+        git(self.repo, "rm", "-q", "keep.py")
+        changes = {c.path: c.change_type for c in ws.worktree_changes(self.repo)}
+        self.assertEqual(changes["a.txt"], "M")
+        self.assertEqual(changes["untracked dir/x y.txt"], "A")
+        self.assertEqual(changes["keep.py"], "D")
+
+    def test_worktree_rename_is_one_change(self):
+        (self.repo / "keep.py").write_text("x = 1\n" * 40, encoding="utf-8")
+        commit_all(self.repo, "grow")
+        git(self.repo, "mv", "keep.py", "kept.py")
+        changes = ws.worktree_changes(self.repo)
+        self.assertEqual(len(changes), 1)
+        self.assertEqual((changes[0].change_type, changes[0].path, changes[0].old_path), ("R", "kept.py", "keep.py"))
+
+    def test_merge_base_prefers_the_first_resolvable_candidate(self):
+        git(self.repo, "switch", "-c", "task")
+        (self.repo / "a.txt").write_text("changed\n", encoding="utf-8")
+        commit_all(self.repo, "work")
+        self.assertEqual(ws.merge_base(self.repo, "origin/main", "main"), self.base)
+
+    def test_fingerprint_is_stable_between_worktree_and_commit(self):
+        (self.repo / "a.txt").write_text("a changed\n", encoding="utf-8")
+        (self.repo / "keep.py").unlink()
+        before = ws.content_fingerprint(self.repo, ["a.txt", "keep.py"], rev=None)
+        commit_all(self.repo, "work")
+        after = ws.content_fingerprint(self.repo, ["a.txt", "keep.py"], rev="HEAD")
+        self.assertEqual(before, after)
+        self.assertEqual(len(before), 64)
+
+    def test_fingerprint_changes_when_content_changes(self):
+        first = ws.content_fingerprint(self.repo, ["a.txt"], rev="HEAD")
+        (self.repo / "a.txt").write_text("different\n", encoding="utf-8")
+        commit_all(self.repo, "edit")
+        self.assertNotEqual(first, ws.content_fingerprint(self.repo, ["a.txt"], rev="HEAD"))
+
+    def test_fingerprint_ignores_path_order_and_duplicates(self):
+        one = ws.content_fingerprint(self.repo, ["a.txt", "keep.py"], rev="HEAD")
+        two = ws.content_fingerprint(self.repo, ["keep.py", "a.txt", "a.txt"], rev="HEAD")
+        self.assertEqual(one, two)
+
+
+class TestSha256AndPredicate(unittest.TestCase):
+    def test_sha256_file_hashes_bytes_and_returns_empty_for_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "f.md"
+            path.write_bytes(b"abc")
+            self.assertEqual(
+                ws.sha256_file(path),
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            )
+            self.assertEqual(ws.sha256_file(Path(tmp) / "missing.md"), "")
+
+    def test_is_preexisting_predicate(self):
+        self.assertTrue(ws.is_preexisting({"is_preexisting": True}))
+        self.assertTrue(ws.is_preexisting({"scope_classification": "PRE_EXISTING_OUT_OF_SCOPE"}))
+        self.assertFalse(ws.is_preexisting({"scope_classification": "INTRODUCED_BY_TASK"}))
+        self.assertFalse(ws.is_preexisting({"scope_classification": "EXPOSED_BY_TASK"}))
+        self.assertFalse(ws.is_preexisting({}))
+
+    def test_required_dependency_blocks_even_when_marked_pre_existing(self):
+        finding = {"is_preexisting": True, "scope_classification": "REQUIRED_DEPENDENCY"}
+        self.assertFalse(ws.is_preexisting(finding))
+
+
+if __name__ == "__main__":
+    unittest.main()

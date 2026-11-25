@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Shared workspace helpers for the Smart5 pick-task and audit-task skills.
+
+One reader for the ledger (TASKS.md), the Repo and Spec cells, the approval
+digests recorded in DECISIONS.md, plan front matter, git change sets and the
+single "pre-existing finding" predicate. Both skills ship a byte-identical copy
+(tests/test_shared_scripts.py enforces parity). Python 3.10+, standard library
+only.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import fnmatch
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+
+# Ledger ----------------------------------------------------------------------
+
+# Raw `line.split("|")` index of every column in the default (header-less) layout.
+# Index 0 is the text before the first pipe, so "task" is 1.
+DEFAULT_COLUMNS = {
+    "task": 1,
+    "repo": 2,
+    "description": 3,
+    "depends_on": 4,
+    "spec": 5,
+    "gate": 6,
+    "status": 7,
+    "lead": 8,
+    "assignee": 9,
+    "support": 10,
+    "branch": 11,
+    "audit_status": 12,
+    "test_evidence": 13,
+    "updated": 14,
+}
+
+_HEADER_KEYS = {
+    "task": "task",
+    "task id": "task",
+    "task_id": "task",
+    "# task": "task",
+    "mã task": "task",
+    "repo": "repo",
+    "repository": "repo",
+    "description": "description",
+    "depends on": "depends_on",
+    "spec": "spec",
+    "gate": "gate",
+    "status": "status",
+    "lead": "lead",
+    "assignee": "assignee",
+    "support": "support",
+    "branch": "branch",
+    "audit status": "audit_status",
+    "test evidence": "test_evidence",
+    "updated": "updated",
+}
+
+_TASK_ID_RE = re.compile(r"^TASK-[A-Z0-9]+-\d+$", re.IGNORECASE)
+_SEPARATOR_CELL_RE = re.compile(r"^:?-+:?$")
+_MIN_CELLS = 7
+
+
+@dataclass
+class TaskRow:
+    """One ledger row. `columns` maps a field to its raw `line.split("|")` index."""
+
+    task_id: str
+    repo: str = ""
+    description: str = ""
+    depends_on: str = ""
+    spec: str = ""
+    gate: str = ""
+    status: str = "BACKLOG"
+    raw_status: str = ""
+    lead: str = ""
+    assignee: str = ""
+    support: str = ""
+    branch: str = ""
+    audit_status: str = ""
+    test_evidence: str = ""
+    updated: str = ""
+    line_index: int = -1
+    columns: dict[str, int] = field(default_factory=dict)
+
+
+def normalize_status(raw: str | None) -> str:
+    """Return the canonical status name for a ledger cell such as '🧪 IMPLEMENTED_AWAITING_AUDIT'."""
+    if raw is None:
+        return "BACKLOG"
+    cleaned = re.sub(r"^[^\w]+", "", raw.replace("`", "").strip()).strip().upper()
+    cleaned = re.sub(r"\s+", "_", cleaned)
+    return cleaned or "BACKLOG"
+
+
+def _read(source: str | Path) -> str:
+    if isinstance(source, Path):
+        return source.read_text(encoding="utf-8")
+    return source
+
+
+def parse_task_rows(source: str | Path) -> list[TaskRow]:
+    """Parse every task row, honouring the closest preceding header row of its section."""
+    rows: list[TaskRow] = []
+    columns = dict(DEFAULT_COLUMNS)
+    for line_index, line in enumerate(_read(source).splitlines()):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        parts = stripped.split("|")
+        cells = [part.strip() for part in parts[1:-1]] if stripped.endswith("|") else [
+            part.strip() for part in parts[1:]
+        ]
+        if not cells or all(_SEPARATOR_CELL_RE.match(cell) for cell in cells):
+            continue
+        if cells[0].lower() in {"task", "task id", "task_id", "# task", "mã task"}:
+            columns = {}
+            for raw_index, name in enumerate(cells, start=1):
+                key = _HEADER_KEYS.get(name.lower())
+                if key and key not in columns:
+                    columns[key] = raw_index
+            continue
+        if not _TASK_ID_RE.match(cells[0]) or len(cells) < _MIN_CELLS:
+            continue
+
+        def cell(key: str, parts: list[str] = parts) -> str:
+            index = columns.get(key)
+            if index is None or index >= len(parts):
+                return ""
+            return parts[index].strip()
+
+        raw_status = cell("status")
+        rows.append(
+            TaskRow(
+                task_id=cells[0],
+                repo=cell("repo"),
+                description=cell("description"),
+                depends_on=cell("depends_on"),
+                spec=cell("spec"),
+                gate=cell("gate"),
+                status=normalize_status(raw_status),
+                raw_status=raw_status,
+                lead=cell("lead"),
+                assignee=cell("assignee"),
+                support=cell("support"),
+                branch=cell("branch"),
+                audit_status=cell("audit_status"),
+                test_evidence=cell("test_evidence"),
+                updated=cell("updated"),
+                line_index=line_index,
+                columns=dict(columns),
+            )
+        )
+    return rows
+
+
+def find_task_row(source: str | Path, task_id: str) -> TaskRow | None:
+    """Return the row whose Task cell equals `task_id`; mentions in other cells never match."""
+    wanted = task_id.strip().upper()
+    for row in parse_task_rows(source):
+        if row.task_id.upper() == wanted:
+            return row
+    return None
+
+
+# Repo and Spec cells -----------------------------------------------------------
+
+REPO_BACKEND = "smart5-backend"
+REPO_FRONTEND = "smart5-frontend"
+REPO_GATEWAY = "smart5-gateway"
+REPO_DOCS = "smart5-docs"
+REPO_KB = "smart5-kb"
+REPO_SKILL = "Smart5-Skill"
+
+
+def repos_for(repo_cell: str | None) -> list[str]:
+    """Map a ledger Repo cell to repository directory names. Every keyword counts, not the first."""
+    low = (repo_cell or "").lower()
+    if re.search(r"\ball\b", low):
+        return [REPO_BACKEND, REPO_FRONTEND, REPO_GATEWAY, REPO_DOCS]
+    found: list[str] = []
+    if "backend" in low:
+        found.append(REPO_BACKEND)
+    if "frontend" in low:
+        found.append(REPO_FRONTEND)
+    if "gateway" in low:
+        found.append(REPO_GATEWAY)
+    if "docs" in low or "primary repo" in low:
+        found.append(REPO_DOCS)
+    if re.search(r"\bkb\b", low) or "smart5-kb" in low:
+        found.append(REPO_KB)
+    if "tooling" in low or "skill" in low:
+        found.append(REPO_SKILL)
+    return found or [REPO_DOCS]
+
+
+_NO_SPEC_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na"}
+_SPEC_ID_RE = re.compile(r"SPEC-E\d{2}(?:-[A-Z0-9]+)*")
+
+
+def spec_ids(spec_cell: str | None) -> list[str]:
+    """Return the SPEC ids named by a ledger Spec cell. '—', 'None' and 'TBD…' name no SPEC."""
+    value = (spec_cell or "").strip().strip("`").strip()
+    if value.lower() in _NO_SPEC_VALUES or value.lower().startswith("tbd"):
+        return []
+    ids: list[str] = []
+    for found in _SPEC_ID_RE.findall(value):
+        if found not in ids:
+            ids.append(found)
+    return ids
+
+
+def spec_paths(spec_cell: str | None, docs_root: Path) -> list[Path]:
+    return [docs_root / "specs" / f"{spec_id}.md" for spec_id in spec_ids(spec_cell)]
+
+
+# Hashes and approval digests -----------------------------------------------------
+
+
+def sha256_file(path: Path) -> str:
+    """SHA-256 of the file bytes, or '' when the file does not exist."""
+    if not path.is_file():
+        return ""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+_DEC_HEADING_RE = re.compile(r"^###\s+(DEC-AW-\d+)\b", re.MULTILINE)
+_HEX64_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def find_digest_binding(decisions_text: str, kind: str, digest: str) -> str | None:
+    """Return the DEC id whose entry binds `<kind>_content_sha256: <digest>`, or None.
+
+    `kind` is 'plan' or 'spec'. The digest is compared case-insensitively. Every section is
+    searched, so a heading id that appears twice (DEC-AW-030) cannot hide a binding.
+    """
+    if kind not in {"plan", "spec"}:
+        raise ValueError(f"kind must be 'plan' or 'spec', got {kind!r}")
+    wanted = (digest or "").strip().lower()
+    if not _HEX64_RE.fullmatch(wanted):
+        return None
+    binding = re.compile(rf"{kind}_content_sha256\s*:\s*`?([0-9a-fA-F]{{64}})")
+    headings = list(_DEC_HEADING_RE.finditer(decisions_text))
+    for position, heading in enumerate(headings):
+        end = headings[position + 1].start() if position + 1 < len(headings) else len(decisions_text)
+        for match in binding.finditer(decisions_text[heading.end() : end]):
+            if match.group(1).lower() == wanted:
+                return heading.group(1)
+    return None
+
+
+# Plan header ---------------------------------------------------------------------
+
+
+@dataclass
+class PlanHeader:
+    has_header: bool = False
+    task_id: str = ""
+    classification: str = ""
+    repos: list[str] = field(default_factory=list)
+    declared_files: list[str] = field(default_factory=list)
+    kb_impact: str = ""
+    kb_files: list[str] = field(default_factory=list)
+    new_dependencies: str = ""
+    pg_container: str = ""
+    raw: dict[str, str] = field(default_factory=dict)
+
+
+_KB_IMPACT_LINE_RE = re.compile(r"^\s*KB Impact:\s*(NONE|VERIFY_ONLY|UPDATE_REQUIRED)\b", re.MULTILINE)
+
+
+def _split_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def read_plan_header(plan_text: str) -> PlanHeader:
+    """Parse flat `key: value` front matter. A plan without it still yields its `KB Impact:` line."""
+    text = plan_text.lstrip("\ufeff")
+    header = PlanHeader()
+    lines = text.split("\n")
+    if lines and lines[0].strip() == "---":
+        for end, line in enumerate(lines[1:], start=1):
+            if line.strip() == "---":
+                raw: dict[str, str] = {}
+                for item in lines[1:end]:
+                    key, separator, value = item.partition(":")
+                    if separator and key.strip():
+                        raw[key.strip()] = value.strip()
+                header = PlanHeader(
+                    has_header=True,
+                    task_id=raw.get("task_id", ""),
+                    classification=raw.get("classification", "").upper(),
+                    repos=_split_list(raw.get("repos", "")),
+                    declared_files=_split_list(raw.get("declared_files", "")),
+                    kb_impact=raw.get("kb_impact", "").upper(),
+                    kb_files=_split_list(raw.get("kb_files", "")),
+                    new_dependencies=raw.get("new_dependencies", ""),
+                    pg_container=raw.get("pg_container", ""),
+                    raw=raw,
+                )
+                break
+    if not header.kb_impact:
+        match = _KB_IMPACT_LINE_RE.search(text)
+        if match:
+            header.kb_impact = match.group(1)
+    return header
+
+
+# Git -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Change:
+    repo: str
+    path: str
+    change_type: str
+    old_path: str = ""
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+
+
+def _out(result: subprocess.CompletedProcess) -> str:
+    return result.stdout.decode("utf-8", "replace").strip()
+
+
+def head_sha(repo: Path) -> str:
+    result = _git(repo, "rev-parse", "HEAD")
+    return _out(result) if result.returncode == 0 else ""
+
+
+def merge_base(repo: Path, *candidates: str) -> str:
+    """Merge base of HEAD with the first candidate ref that resolves, or ''."""
+    for candidate in candidates:
+        result = _git(repo, "merge-base", candidate, "HEAD")
+        if result.returncode == 0 and _out(result):
+            return _out(result)
+    return ""
+
+
+def _parse_porcelain_z(raw: bytes) -> list[tuple[str, str, str]]:
+    """Parse `status --porcelain=v1 -z` into (XY, path, old_path) tuples."""
+    entries: list[tuple[str, str, str]] = []
+    tokens = raw.decode("utf-8", "replace").split("\0")
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if len(token) < 4:
+            continue
+        status, path = token[:2], token[3:]
+        old_path = ""
+        if "R" in status or "C" in status:
+            old_path = tokens[index] if index < len(tokens) else ""
+            index += 1
+        entries.append((status, path, old_path))
+    return entries
+
+
+def worktree_changes(repo: Path) -> list[Change]:
+    """Staged, unstaged and untracked changes, one entry per file (renames are one entry)."""
+    result = _git(repo, "status", "--porcelain=v1", "-z", "-uall")
+    if result.returncode != 0:
+        return []
+    changes: list[Change] = []
+    for status, path, old_path in _parse_porcelain_z(result.stdout):
+        if "R" in status or "C" in status:
+            change_type = "R"
+        elif status == "??":
+            change_type = "A"
+        elif "D" in status:
+            change_type = "D"
+        elif "A" in status:
+            change_type = "A"
+        else:
+            change_type = "M"
+        changes.append(Change(repo.name, path, change_type, old_path))
+    return changes
+
+
+def is_clean(repo: Path, ignore: tuple[str, ...] | list[str] = ()) -> bool:
+    """True when the work tree has no changes outside the `ignore` glob patterns."""
+    for change in worktree_changes(repo):
+        if any(fnmatch.fnmatch(change.path, pattern) for pattern in ignore):
+            continue
+        return False
+    return True
+
+
+def committed_changes(repo: Path, base: str, head: str) -> list[Change]:
+    """Files changed between two commits, with rename detection and NUL-safe paths."""
+    if not base or not head or base == head:
+        return []
+    result = _git(repo, "diff", "--name-status", "-z", "-M", base, head)
+    if result.returncode != 0:
+        return []
+    tokens = result.stdout.decode("utf-8", "replace").split("\0")
+    changes: list[Change] = []
+    index = 0
+    while index < len(tokens):
+        status = tokens[index]
+        index += 1
+        if not status:
+            continue
+        if status[0] in {"R", "C"}:
+            old_path = tokens[index] if index < len(tokens) else ""
+            path = tokens[index + 1] if index + 1 < len(tokens) else ""
+            index += 2
+            changes.append(Change(repo.name, path, "R" if status[0] == "R" else "A", old_path))
+        else:
+            path = tokens[index] if index < len(tokens) else ""
+            index += 1
+            changes.append(Change(repo.name, path, status[0]))
+    return changes
+
+
+def _blob_id(repo: Path, path: str, rev: str | None) -> str:
+    if rev is None:
+        if not (repo / path).is_file():
+            return "DELETED"
+        result = _git(repo, "hash-object", "--", path)
+    else:
+        result = _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}:{path}")
+    return _out(result) if result.returncode == 0 and _out(result) else "DELETED"
+
+
+def content_fingerprint(repo: Path, paths: list[str] | tuple[str, ...], rev: str | None = "HEAD") -> str:
+    """SHA-256 over (path, git blob id) pairs. `rev=None` reads the work tree.
+
+    Work-tree and commit fingerprints are comparable: both use git blob ids, so a review
+    taken before a commit still matches the committed content.
+    """
+    lines = [f"{path}\0{_blob_id(repo, path, rev)}" for path in sorted(set(paths))]
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+# Findings ------------------------------------------------------------------------
+
+PRE_EXISTING_SCOPE = "PRE_EXISTING_OUT_OF_SCOPE"
+REQUIRED_DEPENDENCY_SCOPE = "REQUIRED_DEPENDENCY"
+
+
+def is_preexisting(finding: dict) -> bool:
+    """The one predicate for "this finding does not block the task".
+
+    A REQUIRED_DEPENDENCY finding always blocks, even when the debt predates the task.
+    """
+    if finding.get("scope_classification") == REQUIRED_DEPENDENCY_SCOPE:
+        return False
+    return bool(finding.get("is_preexisting")) or finding.get("scope_classification") == PRE_EXISTING_SCOPE
