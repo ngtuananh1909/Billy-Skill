@@ -303,6 +303,12 @@ class TestReceipt(PackFixture):
         receipt = self.pack("TASK-E02-005").receipt
         self.assertIn("Decision: PROCEED", receipt)
 
+    def test_an_omitted_blocking_question_still_stops_the_receipt(self):
+        pack = self.pack("TASK-E02-004", max_bytes=100)
+        self.assertIn("Q-002", pack.omitted)
+        self.assertIn("Q-002", pack.receipt)
+        self.assertIn("ASK_USER", pack.receipt)
+
     def test_the_receipt_is_part_of_the_markdown(self):
         pack = self.pack()
         self.assertIn(pack.receipt, pack.markdown)

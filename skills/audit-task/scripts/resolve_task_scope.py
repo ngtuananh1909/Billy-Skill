@@ -23,6 +23,7 @@ from classify_change import (  # noqa: E402
     effective_classification,
 )
 from workspace_state import (  # noqa: E402
+    Change,
     REPO_DOCS,
     find_task_row,
     normalize_status,
@@ -67,6 +68,11 @@ def parse_tasks_ledger(tasks_file: Path, task_id: str) -> dict:
         "branch": row.branch,
         "audit_status": row.audit_status,
     }
+
+
+def _change_from_label(label: str) -> Change:
+    repo, _separator, path = label.partition(":")
+    return Change(repo, path, "M")
 
 
 def resolve_scope(workspace_root: Path, task_id: str) -> dict:
@@ -168,8 +174,21 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
     diff_changes, diff_lines, diff_warnings = collect_changes(workspace_root, list(repos_manifest))
     diff_changes = [c for c in diff_changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
     diff_lines = {k: v for k, v in diff_lines.items() if not (k[0] == REPO_DOCS and k[1].startswith("agent-work/"))}
-    computed = classify(diff_changes, diff_lines)
-    effective = effective_classification(header.classification, computed.classification)
+    cone = dependency_cone(workspace_root, diff_changes)
+    related = [_change_from_label(label) for label in cone["consumers"]]
+    applicability = domain_applicability(diff_changes, diff_lines, related=related)
+    if diff_warnings:
+        # An unreadable diff proves nothing, so it must neither lower the class nor seed any N/A record.
+        ineligibility_reasons.append("The task diff cannot be read: " + "; ".join(diff_warnings))
+        computed_class, requires_pg, risk_signals = "UNVERIFIED", False, []
+        effective = effective_classification(header.classification, "HEAVY")
+        applicability = [
+            {**item, "applies": True, "reason": "the task diff cannot be read, so every domain is treated as applicable"} for item in applicability
+        ]
+    else:
+        computed = classify(diff_changes, diff_lines)
+        computed_class, requires_pg, risk_signals = computed.classification, computed.requires_pg_evidence, computed.risk_signals
+        effective = effective_classification(header.classification, computed_class)
 
     manifest = {
         "$schema": "https://smart5.ethostech.edu.vn/schemas/audit-manifest.schema.json",
@@ -183,16 +202,16 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
         "is_eligible": len(ineligibility_reasons) == 0,
         "ineligibility_reasons": ineligibility_reasons,
         "classification_declared": header.classification,
-        "classification_computed": computed.classification,
+        "classification_computed": computed_class,
         "classification": effective,
         "audit_depth": audit_depth_for(effective),
-        "requires_pg_evidence": computed.requires_pg_evidence,
-        "risk_signals": computed.risk_signals,
+        "requires_pg_evidence": requires_pg,
+        "risk_signals": risk_signals,
         "classification_warnings": diff_warnings,
-        "domain_applicability": domain_applicability(diff_changes, diff_lines),
+        "domain_applicability": applicability,
         "repositories": repos_manifest,
         "changed_files": all_changed_files,
-        "dependency_cone": dependency_cone(workspace_root, diff_changes),
+        "dependency_cone": cone,
     }
 
     return manifest
@@ -228,6 +247,14 @@ def main():
     args = parser.parse_args()
 
     workspace_root = args.workspace.resolve()
+    if args.seed_evidence and args.seed_evidence.is_file() and args.seed_evidence.stat().st_size > 0:
+        # Phase 6 appends command and coverage records to this file; truncating it would lose them.
+        print(
+            f"error: refusing to overwrite {args.seed_evidence}, which already holds evidence; "
+            "delete it first or seed a new file",
+            file=sys.stderr,
+        )
+        return 2
     manifest = resolve_scope(workspace_root, args.task_id)
 
     if args.output:

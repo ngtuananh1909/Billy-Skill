@@ -270,12 +270,17 @@ def find_digest_binding(decisions_text: str, kind: str, digest: str) -> str | No
     return None
 
 
+# DEC-AW-008 introduced the external `spec_content_sha256` binding; earlier approvals have no digest to compare.
+DIGEST_BINDING_SINCE = 8
+
+
 def spec_approval_state(decisions_text: str, spec_id: str, current_digest: str) -> tuple[str, str]:
     """Classify the Gate A record of a SPEC as (state, dec_id).
 
     BOUND                  the current file digest is recorded in DECISIONS.md
     CHANGED_AFTER_APPROVAL an approval entry records a digest, but the file no longer matches it
-    LEGACY_UNBOUND         approved before external digest binding existed (SPEC-E00, SPEC-E01)
+    LEGACY_UNBOUND         approved before external digest binding existed (DEC-AW-001 to DEC-AW-007)
+    UNBOUND_AFTER_BINDING  approved from DEC-AW-008 on, which requires a digest, but none is recorded
     NOT_APPROVED           no approval entry names this SPEC
     """
     bound = find_digest_binding(decisions_text, "spec", current_digest)
@@ -293,6 +298,9 @@ def spec_approval_state(decisions_text: str, spec_id: str, current_digest: str) 
     dec_id = approvals[-1][0]
     if any(has_digest for _id, has_digest in approvals):
         return "CHANGED_AFTER_APPROVAL", dec_id
+    number = int(re.search(r"\d+", dec_id).group(0))
+    if number >= DIGEST_BINDING_SINCE:
+        return "UNBOUND_AFTER_BINDING", dec_id
     return "LEGACY_UNBOUND", dec_id
 
 
@@ -313,11 +321,25 @@ class PlanHeader:
     raw: dict[str, str] = field(default_factory=dict)
 
 
-_KB_IMPACT_LINE_RE = re.compile(r"^\s*KB Impact:\s*(NONE|VERIFY_ONLY|UPDATE_REQUIRED)\b", re.MULTILINE)
+# Legacy plans write the declaration as plain text, a bullet, bold, in code ticks or as a quote.
+_KB_IMPACT_LINE_RE = re.compile(
+    r"^[ \t>*`\-]*KB Impact[ \t*`]*:[ \t*`]*(NONE|VERIFY_ONLY|UPDATE_REQUIRED)\b", re.MULTILINE
+)
+_CLASS_RANK = ("LIGHT", "MEDIUM", "HEAVY", "CRITICAL")
+_KB_IMPACT_RANK = ("", "NONE", "VERIFY_ONLY", "UPDATE_REQUIRED")
+_INLINE_COMMENT_RE = re.compile(r"\s+#")
+
+
+def _header_value(value: str) -> str:
+    """A flat front-matter value without its trailing ` # comment`."""
+    return _INLINE_COMMENT_RE.split(value.strip(), maxsplit=1)[0].strip()
 
 
 def _split_list(value: str) -> list[str]:
-    return [item.strip() for item in value.split(",") if item.strip()]
+    inner = value.strip()
+    if inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    return [item.strip() for item in inner.split(",") if item.strip()]
 
 
 def read_plan_header(plan_text: str) -> PlanHeader:
@@ -332,7 +354,7 @@ def read_plan_header(plan_text: str) -> PlanHeader:
                 for item in lines[1:end]:
                     key, separator, value = item.partition(":")
                     if separator and key.strip():
-                        raw[key.strip()] = value.strip()
+                        raw[key.strip()] = _header_value(value)
                 header = PlanHeader(
                     has_header=True,
                     task_id=raw.get("task_id", ""),
@@ -351,6 +373,32 @@ def read_plan_header(plan_text: str) -> PlanHeader:
         if match:
             header.kb_impact = match.group(1)
     return header
+
+
+def merge_plan_headers(headers: list[PlanHeader]) -> PlanHeader:
+    """One header for a task with a main plan and remediation plans.
+
+    Declared files and KB files are the union, because an approved remediation plan may extend the
+    scope. The class and the KB impact keep the strongest value any plan declares.
+    """
+    present = [header for header in headers if header.has_header]
+    if not present:
+        return headers[0] if headers else PlanHeader()
+    merged = PlanHeader(has_header=True, task_id=present[0].task_id, raw=dict(present[0].raw))
+    for header in present:
+        merged.repos = list(dict.fromkeys([*merged.repos, *header.repos]))
+        merged.declared_files = list(dict.fromkeys([*merged.declared_files, *header.declared_files]))
+        merged.kb_files = list(dict.fromkeys([*merged.kb_files, *header.kb_files]))
+        if header.classification in _CLASS_RANK and (
+            merged.classification not in _CLASS_RANK
+            or _CLASS_RANK.index(header.classification) > _CLASS_RANK.index(merged.classification)
+        ):
+            merged.classification = header.classification
+        if header.kb_impact in _KB_IMPACT_RANK and _KB_IMPACT_RANK.index(header.kb_impact) > _KB_IMPACT_RANK.index(merged.kb_impact):
+            merged.kb_impact = header.kb_impact
+        merged.new_dependencies = merged.new_dependencies or header.new_dependencies
+        merged.pg_container = merged.pg_container or header.pg_container
+    return merged
 
 
 # Git -----------------------------------------------------------------------------
@@ -496,8 +544,12 @@ REQUIRED_DEPENDENCY_SCOPE = "REQUIRED_DEPENDENCY"
 def is_preexisting(finding: dict) -> bool:
     """The one predicate for "this finding does not block the task".
 
-    A REQUIRED_DEPENDENCY finding always blocks, even when the debt predates the task.
+    The scope classification decides when it is present: PRE_EXISTING_OUT_OF_SCOPE does not block;
+    REQUIRED_DEPENDENCY, INTRODUCED_BY_TASK and EXPOSED_BY_TASK always block, even when the
+    `is_preexisting` flag contradicts them; an unknown value blocks. Without a scope classification
+    the flag decides, and only a real boolean true counts (the string "false" is truthy).
     """
-    if finding.get("scope_classification") == REQUIRED_DEPENDENCY_SCOPE:
-        return False
-    return bool(finding.get("is_preexisting")) or finding.get("scope_classification") == PRE_EXISTING_SCOPE
+    scope = str(finding.get("scope_classification") or "").strip().upper()
+    if scope:
+        return scope == PRE_EXISTING_SCOPE
+    return finding.get("is_preexisting") is True

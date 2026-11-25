@@ -24,6 +24,8 @@ import workspace_state as workspace_state_module  # noqa: E402
 
 TASK = "TASK-E00-001"
 AWAITING = "🧪 IMPLEMENTED_AWAITING_AUDIT"
+COMBINED = "c" * 64  # the combined content fingerprint a review sidecar records
+COMBINED_VALUE = COMBINED
 HEADER = (
     "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | "
     "Branch | Audit Status | Test evidence | Updated |\n"
@@ -149,7 +151,7 @@ class TestValidFixture(PreflightFixture):
             [c.check_id for c in report.checks],
             [
                 "TASK_ROW", "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-                "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
+                "DIFF_READABLE", "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
             ],
         )
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS")
@@ -665,9 +667,9 @@ class TestPlanScope(PreflightFixture):
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
         self.assertIn("tests/test_other.py", self.message_of(report, "PLAN_SCOPE"))
 
-    def test_undeclared_code_in_a_light_task_only_warns(self):
+    def test_undeclared_production_code_fails_whatever_class_the_plan_declares(self):
         report = self.scope(header_fields={"classification": "LIGHT"}, files={"app/other/x.py": "x\n"})
-        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "FAIL")
 
     def test_accept_undeclared_marks_a_path_as_agreed(self):
         report = self.scope(files={"app/other/x.py": "x\n"}, preflight={"accept_undeclared": ["smart5-backend:app/other/x.py"]})
@@ -865,7 +867,7 @@ class TestKbPins(PreflightFixture):
         self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL")
         self.assertIn("missing", self.message_of(report, "KB_PINS"))
 
-    def test_skipped_without_the_kb_repository(self):
+    def test_skipped_without_a_knowledge_map(self):
         self.build(repo_cell="Backend")
         self.assertEqual(self.status_of(self.run_preflight(), "KB_PINS"), "SKIP")
 
@@ -891,6 +893,7 @@ class TestReviewBinding(PreflightFixture):
             "attempt": number,
             "verdict": verdict,
             "classification": classification,
+            "combined_fingerprint": COMBINED,
             "semantic_review": semantic,
             "repositories": {repo: {"files": paths, "content_fingerprint": fingerprint or actual, "head": "x", "merge_base": "y"}},
         }
@@ -901,8 +904,11 @@ class TestReviewBinding(PreflightFixture):
         git(info["docs"], "add", "-A")
         git(info["docs"], "commit", "-m", f"review {number}")
 
-    def semantic(self, degraded=False):
-        return {"reviewer": "fresh subagent", "model": "m", "degraded": degraded, "domains_reviewed": ["Business Correctness"], "findings": [], "summary": "ok"}
+    def semantic(self, degraded=False, fingerprint=COMBINED_VALUE):
+        record = {"reviewer": "fresh subagent", "model": "m", "degraded": degraded, "domains_reviewed": ["Business Correctness"], "findings": [], "summary": "ok"}
+        if fingerprint:
+            record["content_fingerprint"] = fingerprint
+        return record
 
     def test_no_review_at_all_fails(self):
         self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
@@ -974,6 +980,20 @@ class TestReviewBinding(PreflightFixture):
         info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic())
         self.assertEqual(self.status_of(self.run_preflight(), "SEMANTIC_REVIEW"), "PASS")
+
+    def test_a_semantic_review_without_a_fingerprint_fails(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic(fingerprint=""))
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "FAIL")
+        self.assertIn("content_fingerprint", self.message_of(report, "SEMANTIC_REVIEW"))
+
+    def test_a_semantic_review_bound_to_other_content_fails(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic(fingerprint="d" * 64))
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "FAIL")
+        self.assertIn("different content", self.message_of(report, "SEMANTIC_REVIEW"))
 
     def test_degraded_semantic_review_warns(self):
         info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
@@ -1138,6 +1158,164 @@ class TestRunnerGuard(PreflightFixture):
         audits, result = self.run_runner("--blocked", "sandbox has no PostgreSQL")
         self.assertNotIn("PREFLIGHT_FAILED", result.stderr)
         self.assertTrue((audits / TASK / "attempt-001").is_dir())
+
+
+
+class TestKbPinsWithoutTheKbInTheTask(PreflightFixture):
+    """A backend task that edits a pinned file is a KB drift risk even when its ledger row never names the KB."""
+
+    PINNED = "app/modules/cycles/service.py"
+
+    def scenario(self, impact):
+        pin = {
+            "kb_id": "KB-BE-001",
+            "source_refs": [
+                {"repo": "smart5-backend", "path": self.PINNED, "commit_sha": "a" * 40, "content_sha256": sha256_text("v1\n"),
+                 "working_tree_state": "clean", "verified_at": "2026-11-25T00:00:00Z"}
+            ],
+        }
+        self.build(
+            repo_cell="Backend",
+            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**", kb_impact=impact),
+            repo_files={"smart5-backend": {self.PINNED: "v1\n"}},
+            branch_work={"smart5-backend": {self.PINNED: "v2\n"}},
+        )
+        make_repo(self.ws / "smart5-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": [pin]}), "scripts/validate_kb.py": "print('ok')\n"})
+        return self.run_preflight()
+
+    def test_impact_none_fails_and_names_the_entry(self):
+        report = self.scenario("NONE")
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL", self.message_of(report, "KB_PINS"))
+        self.assertIn("KB-BE-001", self.message_of(report, "KB_PINS"))
+
+    def test_impact_verify_only_warns(self):
+        self.assertEqual(self.status_of(self.scenario("VERIFY_ONLY"), "KB_PINS"), "WARN")
+
+    def test_a_task_without_any_pinned_change_still_passes(self):
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**", kb_impact="NONE"),
+                   branch_work={"smart5-backend": {"app/modules/cycles/schemas.py": "x\n"}})
+        make_repo(self.ws / "smart5-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": []})})
+        self.assertEqual(self.status_of(self.run_preflight(), "KB_PINS"), "PASS")
+
+
+class TestDiffMustBeReadable(PreflightFixture):
+    def test_an_unreadable_diff_fails_instead_of_looking_like_an_empty_one(self):
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="LIGHT"), branch_work={"smart5-backend": {"alembic/versions/0010_x.py": "x\n"}})
+        git(self.ws / "smart5-backend", "branch", "-m", "main", "trunk")
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "DIFF_READABLE"), "FAIL")
+        self.assertIn("merge base", self.message_of(report, "DIFF_READABLE"))
+        self.assertEqual(report.exit_code, 1)
+
+    def test_a_readable_diff_passes(self):
+        self.build(repo_cell="Backend", branch_work={"smart5-backend": {"app/modules/cycles/schemas.py": "x\n"}})
+        self.assertEqual(self.status_of(self.run_preflight(), "DIFF_READABLE"), "PASS")
+
+
+class TestSpecWithoutDigestAfterBinding(PreflightFixture):
+    def test_a_spec_approved_after_digest_binding_without_a_digest_fails(self):
+        late = "### DEC-AW-020 — Approval of SPEC-E02 (Gate A)\n- **Decision**: APPROVED as written.\n\n"
+        self.build(repo_cell="Backend", spec_cell="SPEC-E02", spec_text="# spec\n", spec_dec=late)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "SPEC_BOUND"), "FAIL")
+        self.assertIn("DEC-AW-020", self.message_of(report, "SPEC_BOUND"))
+        self.assertIn("spec_content_sha256", self.message_of(report, "SPEC_BOUND"))
+
+
+class TestRemediationPlanScope(PreflightFixture):
+    def test_a_bound_remediation_plan_extends_the_declared_scope(self):
+        remediation = plan_header(classification="MEDIUM", declared_files="smart5-backend:app/b/**")
+        bound = f"### DEC-AW-002 — Approval of remediation plan (Gate B)\n- `plan_content_sha256: {sha256_text(remediation)}`\n\n"
+        self.build(
+            repo_cell="Backend",
+            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/a/**"),
+            extra_plans={f"{TASK}-remediation-001": remediation},
+            decisions_extra=bound,
+            branch_work={"smart5-backend": {"app/a/x.py": "x\n", "app/b/y.py": "y\n"}},
+        )
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS", self.message_of(report, "PLAN_BOUND"))
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
+
+
+class TestScopeUsesTheEffectiveClass(PreflightFixture):
+    def test_a_declared_light_class_does_not_excuse_undeclared_production_code(self):
+        self.build(
+            repo_cell="Backend",
+            plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:README.md"),
+            branch_work={"smart5-backend": {"app/modules/auth/service.py": "x\n"}},
+        )
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "FAIL", self.message_of(report, "PLAN_SCOPE"))
+
+    def test_the_gate_names_the_override_that_exists_at_audit_time(self):
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/a/**"),
+                   branch_work={"smart5-backend": {"app/zzz/x.py": "x\n"}})
+        message = self.message_of(self.run_preflight(), "PLAN_SCOPE")
+        self.assertIn("remediation plan", message)
+        self.assertIn("audit_preflight.py --accept-undeclared", message)
+
+
+class TestSkillGateSelection(PreflightFixture):
+    def skill_gates(self, files, runner):
+        self.build(repo_cell="Tooling (Smart5-Skill)", branch_work={"Smart5-Skill": files})
+        return self.run_preflight(runner=runner, run_gates=True), runner
+
+    def test_every_test_module_is_mapped_to_a_skill_or_marked_full_suite_only(self):
+        mapped = set(pf.SKILL_CORE_MODULES) | {m for modules in pf.SKILL_MODULES.values() for m in modules} | set(pf.SKILL_FULL_SUITE_ONLY)
+        on_disk = {path.stem for path in (REPO_ROOT / "tests").glob("test_*.py")}
+        self.assertEqual(sorted(on_disk - mapped), [], "a test module that no changed skill selects is only run by the advisory full suite")
+
+    def test_new_pick_task_modules_are_selected(self):
+        _report, runner = self.skill_gates({"core-skills/pick-task/scripts/task_reviewer.py": "x\n"}, RecordingRunner())
+        targeted = runner.commands("Smart5-Skill")[0]
+        for module in ("tests.test_task_reviewer", "tests.test_context_pack"):
+            self.assertIn(module, targeted)
+
+    def test_new_audit_task_modules_are_selected(self):
+        _report, runner = self.skill_gates({"core-skills/audit-task/scripts/render_audit_report.py": "x\n"}, RecordingRunner())
+        targeted = runner.commands("Smart5-Skill")[0]
+        for module in ("tests.test_report_compaction", "tests.test_audit_engine_changes"):
+            self.assertIn(module, targeted)
+
+    def test_a_deleted_test_file_is_not_selected(self):
+        self.build(repo_cell="Tooling (Smart5-Skill)", repo_files={"Smart5-Skill": {"tests/test_gone.py": "x = 1\n"}})
+        repo = self.ws / "Smart5-Skill"
+        git(repo, "switch", "-c", "task")
+        git(repo, "rm", "-q", "tests/test_gone.py")
+        git(repo, "commit", "-m", "remove test")
+        runner = RecordingRunner()
+        self.run_preflight(runner=runner, run_gates=True)
+        self.assertNotIn("tests.test_gone", runner.commands("Smart5-Skill")[0])
+
+
+class TestKnownLiveDataTests(PreflightFixture):
+    """Tests that read ~/.gemini or the live ledger fail on a clean clone (TASK-E00-014); they must not block a gate."""
+
+    UNITTEST_OUTPUT = (
+        "======================================================================\n"
+        "FAIL: test_live_workspace_e01_dry_run (tests.test_audit_epic.TestArtifactRenderingAndRunner.test_live_workspace_e01_dry_run)\n"
+        "----------------------------------------------------------------------\n"
+        "Ran 40 tests in 1.0s\n\nFAILED (failures=1)\n"
+    )
+    FILES = {"core-skills/audit-epic/scripts/x.py": "x\n"}
+
+    def run_with(self, output):
+        self.build(repo_cell="Tooling (Smart5-Skill)", branch_work={"Smart5-Skill": self.FILES})
+        runner = RecordingRunner(fail={("python3", "-m", "unittest", "tests.test_audit_epic"): (1, output)})
+        return self.run_preflight(runner=runner, run_gates=True)
+
+    def test_only_known_live_data_failures_warn(self):
+        report = self.run_with(self.UNITTEST_OUTPUT)
+        self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "WARN", self.message_of(report, "GATES_AT_COMMIT"))
+        self.assertIn("test_live_workspace_e01_dry_run", self.message_of(report, "GATES_AT_COMMIT"))
+
+    def test_any_other_failure_still_fails(self):
+        output = self.UNITTEST_OUTPUT + "FAIL: test_real_regression (tests.test_audit_epic.TestX.test_real_regression)\n"
+        self.assertEqual(self.status_of(self.run_with(output), "GATES_AT_COMMIT"), "FAIL")
+
+    def test_a_failure_without_parseable_test_names_still_fails(self):
+        self.assertEqual(self.status_of(self.run_with("ModuleNotFoundError: no module named x\n"), "GATES_AT_COMMIT"), "FAIL")
 
 
 if __name__ == "__main__":

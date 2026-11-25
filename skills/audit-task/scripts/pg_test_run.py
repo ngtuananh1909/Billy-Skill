@@ -120,7 +120,7 @@ PytestRunner = Callable[[list[str], Path, dict, int], "tuple[int, str]"]
 def default_pytest_runner(cmd: list[str], cwd: Path, env: dict, timeout: int) -> tuple[int, str]:
     try:
         done = subprocess.run(
-            cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False
+            cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
         )
     except FileNotFoundError:
         return 127, f"command not found: {cmd[0]}"
@@ -225,7 +225,9 @@ def default_docker(argv: list[str], env: dict | None = None, timeout: int = 60) 
     full_env = dict(os.environ)
     full_env.update(env or {})
     try:
-        done = subprocess.run(argv, env=full_env, capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run(
+            argv, env=full_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+        )
     except FileNotFoundError:
         return 127, "", "docker not found"
     except subprocess.TimeoutExpired:
@@ -315,7 +317,10 @@ def throwaway_postgres(
         yield PostgresHandle(url=url, container=name, secrets=hidden)
     finally:
         if started:
-            docker(["docker", "rm", "-f", name], None, 60)
+            code, _out, err = docker(["docker", "rm", "-f", name], None, 60)
+            if code != 0:
+                # A container that outlives the run still holds the password in its environment.
+                print(f"warning: could not remove container {name}: {_one_line(err, hidden)}; run `docker rm -f {name}`", file=sys.stderr)
 
 
 # Command line -----------------------------------------------------------------------

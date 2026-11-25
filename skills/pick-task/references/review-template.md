@@ -52,47 +52,36 @@ List of exact files modified for this task in target repositories (strictly avoi
 
 ---
 
-## 4. Developer Craftsmanship & Conventions Checklist
-
-| Check Item | Standard | Status | Notes |
-|---|---|:---:|---|
-| **Layering Rules** | `app/api/` (validation/DI) vs `app/modules/` (domain/service) | PASS / FAIL | Architecture separation respected |
-| **Strict Typing** | No `Any` in Python or TypeScript | PASS / FAIL | Strict type contracts enforced |
-| **Error Handling** | No bare `except:`, structured error envelopes | PASS / FAIL | Safe exception handling |
-| **AI Attribution** | Zero AI generated signatures or co-authored headers | PASS / FAIL | Clean commit/source hygiene |
-| **Relative APIs** | Frontend calls relative `/api/v1/...` | PASS / FAIL | Gateway reverse proxy transparent |
-
+## 4. Scripted Craftsmanship Checks
+| Check | Standard | Status |
+|---|---|:---:|
+| **Layering** | `app/api/` holds no raw queries | PASS / FAIL |
+| **Strict typing** | No `Any` in Python, no `any` in TypeScript | PASS / FAIL |
+| **Error handling** | No bare `except:` | PASS / FAIL |
+| **Attribution** | No AI attribution in code or comments | PASS / FAIL |
+| **Relative API paths** | Frontend calls `/api/v1/...` | PASS / FAIL |
 ---
-
-## 5. Risk-Scoped Audit Preflight Ledger
-
-Selectively preflighted high-risk domains for this task (from the 22 expanded domains):
-
-| # | Target Domain | Preflight Status | Risk Evaluation / Notes |
+## 5. Independent Semantic Review
+Required for `HEAVY` and `CRITICAL`. Reviewer, model, mode (`independent` or `DEGRADED_VERIFICATION`), domains reviewed and summary, as given in `--semantic-review-json`. Its `content_fingerprint` equals this report's content fingerprint.
+## 6. Domain Treatment
+| # | Domain | Treatment | Basis |
 |---|---|:---:|---|
-| 1 | Requirements & Traceability | **PREFLIGHT_PASS** | All planned acceptance criteria traced |
-| 2 | Business Correctness | **PREFLIGHT_PASS** | Concurrency, state transitions validated |
-| ... | [Relevant Domain] | **PREFLIGHT_PASS** | [Verification summary] |
-
+| 1 | [Domain] | **SEMANTIC_REVIEW** / **MECHANICAL_ONLY** / **NOT_APPLICABLE** | [Rule that makes the domain apply or not] |
+`MECHANICAL_ONLY` means only the scripted checks looked at the domain; `audit-task` performs the full domain audit.
 ---
-
-## 6. Findings Ledger & Remediation
-
-| Finding ID | Severity | Domain | Location | Description | Remediation Status |
+## 7. Findings Ledger & Remediation
+| Finding ID | Severity | Domain | Location | Description | Status |
 |---|:---:|---|---|---|:---:|
 | `F-001` | **P1** | [Domain] | `[repo:file:line]` | [Detailed issue description] | **RESOLVED** |
-
 *Severity Guide:*
 - **P0 (Blocker)**: Critical vulnerability, data loss, regression, or contract break. MUST REMEDIATE.
 - **P1 (High)**: Incomplete error envelope, unhandled UI error state, strict typing violation (`any`). MUST REMEDIATE.
 - **P2 (Major)**: Missing test for key edge case, architectural layering violation. MUST REMEDIATE.
 - **P3 (Minor)**: Naming polish, cosmetic improvement. Permitted to proceed with suggestions noted.
-
+A finding classified `PRE_EXISTING_OUT_OF_SCOPE` is listed as "(pre-existing)" and does not block.
 ---
-
-## 7. Pre-Commit Gate Decision
-
-- **Verdict**: `APPROVED_TO_COMMIT` (All P0–P2 resolved) | `REMEDIATION_REQUIRED` (P0–P2 open).
-- **Gate Enforcement**: Commit is strictly forbidden if any P0, P1, or P2 finding remains OPEN.
+## 8. Pre-Commit Gate Decision
+- **Verdict**: `APPROVED_TO_COMMIT` (no open task-related P0-P2) | `REMEDIATION_REQUIRED` (task-related P0-P2 open).
+- **Binding**: this review covers one content fingerprint; `audit_preflight.py` compares it with HEAD.
 - **Post-Commit Requirement**: `audit-task <TASK-ID>` remains mandatory as the final independent audit after commit.
 ```

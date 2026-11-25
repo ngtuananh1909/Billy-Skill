@@ -94,32 +94,47 @@ def is_preexisting_finding(finding: dict) -> bool:
     A pre-existing finding is logged for the backlog and never fails a task or an epic. A finding that
     breaks a required dependency always counts, even when the underlying debt predates the task.
     """
-    if finding.get("scope_classification") == "REQUIRED_DEPENDENCY":
-        return False
-    return bool(finding.get("is_preexisting")) or finding.get("scope_classification") == "PRE_EXISTING_OUT_OF_SCOPE"
+    scope = str(finding.get("scope_classification") or "").strip().upper()
+    if scope:
+        return scope == "PRE_EXISTING_OUT_OF_SCOPE"
+    return finding.get("is_preexisting") is True
 
 
 def read_recorded_verdict(attempt_dir: Path) -> str:
-    """The verdict audit-task wrote to verdict.json, or '' when the file is absent or not usable."""
+    """The verdict audit-task wrote to verdict.json: '' when the file is absent, INVALID_STATE when it is unusable.
+
+    A verdict file that exists but cannot be trusted is not ignored: falling back to the findings could turn a
+    recorded AUDIT_FAIL into a pass.
+    """
     path = attempt_dir / "verdict.json"
     if not path.is_file():
         return ""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ""
+        return "INVALID_STATE"
     verdict = data.get("verdict") if isinstance(data, dict) else None
-    return verdict if verdict in RECORDED_VERDICTS else ""
+    return verdict if verdict in RECORDED_VERDICTS else "INVALID_STATE"
+
+
+def read_recorded_preflight(attempt_dir: Path) -> str:
+    """The Phase 0 result audit-task recorded in verdict.json ('' for attempts that predate it)."""
+    try:
+        data = json.loads((attempt_dir / "verdict.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    value = data.get("preflight") if isinstance(data, dict) else ""
+    return value if isinstance(value, str) else ""
 
 
 def derive_verdict_from_findings(findings_path: Path) -> str:
     """Fallback for attempts without verdict.json: blocking findings are task-related P0-P2 findings."""
     if not findings_path.is_file():
-        return "PASS"
+        return "INVALID_STATE"
     try:
         findings = json.loads(findings_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return "PASS"
+        return "INVALID_STATE"
     if isinstance(findings, dict):
         findings = findings.get("findings", [])
     findings = [f for f in findings if isinstance(f, dict)]
@@ -177,18 +192,17 @@ def inspect_task_audit(
 
                     # Commit SHA from task manifest
                     commit_sha = ""
+                    commit_repo = ""
                     repos = t_manifest.get("repositories", {})
-                    repo_list = list(repos.values()) if isinstance(repos, dict) else (repos if isinstance(repos, list) else [])
-                    for repo in repo_list:
+                    if isinstance(repos, dict):
+                        repo_items = list(repos.items())
+                    else:
+                        repo_items = [(repo.get("name", "") if isinstance(repo, dict) else "", repo) for repo in repos] if isinstance(repos, list) else []
+                    for repo_name, repo in repo_items:
                         if isinstance(repo, dict):
-                            if repo.get("target_sha"):
-                                commit_sha = repo["target_sha"]
-                                break
-                            elif repo.get("target_commit_sha"):
-                                commit_sha = repo["target_commit_sha"]
-                                break
-                            elif repo.get("commit_sha"):
-                                commit_sha = repo["commit_sha"]
+                            found = repo.get("target_sha") or repo.get("target_commit_sha") or repo.get("commit_sha")
+                            if found:
+                                commit_sha, commit_repo = found, str(repo_name or "")
                                 break
 
                     # The verdict the task audit recorded (verdict.json); older attempts have none, so the
@@ -200,6 +214,8 @@ def inspect_task_audit(
                         "audit_attempt": attempt_num,
                         "audit_verdict": verdict,
                         "commit_sha": commit_sha,
+                        "commit_repo": commit_repo,
+                        "preflight": read_recorded_preflight(latest_attempt_dir),
                         "evidence_valid": evidence_p.is_file() and report_p.is_file(),
                     }
             except json.JSONDecodeError:
@@ -227,6 +243,10 @@ def inspect_task_audit(
 
 def map_repo_name(repo_column: str) -> str:
     col = repo_column.strip().lower()
+    if "smart5-skill" in col or "tooling" in col:
+        return "Smart5-Skill"
+    if "smart5-kb" in col or re.search(r"\bkb\b", col):
+        return "smart5-kb"
     if "backend" in col:
         return "smart5-backend"
     if "frontend" in col:
@@ -271,8 +291,8 @@ def verify_task_ledger(
         audit_info = inspect_task_audit(audits_dir, tid, legacy_reg)
         task_status = normalize_status(raw_info.get("status", "BACKLOG"))
 
-        # Determine target repository directory
-        repo_name = map_repo_name(raw_info.get("repo_column", ""))
+        # The audit manifest names the repository its SHA belongs to; the ledger cell is only the fallback.
+        repo_name = audit_info.get("commit_repo") or map_repo_name(raw_info.get("repo_column", ""))
         repo_path = workspace_root / repo_name
 
         # If commit_sha is empty, try to parse from test_evidence in TASKS.md (e.g. "c7092a5; ...")
@@ -294,7 +314,10 @@ def verify_task_ledger(
             legacy_v1_count += 1
 
         is_done = task_status in ("DONE", "READY_TO_PUBLISH")
-        if is_done and audit_status == "VALID_V2" and in_target:
+        # A task whose latest attempt failed or is unusable is not complete, whatever the ledger status says.
+        # An attempt written without --workspace never ran the Phase 0 preflight, so it cannot close a task.
+        audit_passed = audit_info["audit_verdict"] in ("PASS", "PASS_WITH_WARNINGS") and audit_info.get("preflight") != "SKIPPED_NO_WORKSPACE"
+        if is_done and audit_status == "VALID_V2" and audit_passed and in_target:
             completed_count += 1
         else:
             incomplete_count += 1

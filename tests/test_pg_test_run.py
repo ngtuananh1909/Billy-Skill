@@ -4,6 +4,8 @@ The Docker CLI is replaced by a recording fake. Nothing here starts a real conta
 or touches the Docker daemon (DEC-AW-047 R6).
 """
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -396,6 +398,32 @@ class TestCommandLine(unittest.TestCase):
         result = self.run_cli("--start-container", env_extra={"MIGRATION_DATABASE_URL": url})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("MIGRATION_DATABASE_URL", result.stdout)
+
+
+
+class TestReviewFixes(unittest.TestCase):
+    def test_output_with_an_invalid_utf8_byte_does_not_crash_the_runner(self):
+        code, output = pg.default_pytest_runner(
+            [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'caf\\xe9 5 passed in 1.0s')"],
+            Path.cwd(), dict(os.environ), 30,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("5 passed in 1.0s", output)
+
+    def test_docker_output_with_an_invalid_byte_does_not_crash(self):
+        code, out, _err = pg.default_docker([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x\\xe9y')"], None, 30)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("x"))
+
+    def test_a_failed_container_removal_is_reported_on_stderr(self):
+        docker = FakeDocker({"rm": [(1, "", "removal of container is already in progress")]})
+        captured = io.StringIO()
+        with contextlib.redirect_stderr(captured):
+            with pg.throwaway_postgres(docker=docker, which=which_all, sleep=lambda s: None, free_port=fixed_ports(55001), token=lambda: PASSWORD):
+                pass
+        message = captured.getvalue()
+        self.assertIn("could not remove container", message)
+        self.assertNotIn(PASSWORD, message)
 
 
 if __name__ == "__main__":

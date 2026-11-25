@@ -287,13 +287,14 @@ def setup_task_branch(
     target_repos = map_repo_column_to_dirs(task_meta.get("repo_column", "Docs"))
     existing_branch = task_meta.get("existing_branch", "").strip()
 
-    switched_repos = []
+    # Every repository must be clean before any of them is switched: a claim that stops halfway leaves
+    # the first repositories on the task branch and the ledger unchanged. Atomic claim files created in
+    # smart5-docs during pick-task Step 3 are exempt.
+    claimable = []
     for r_name in target_repos:
         repo_dir = workspace_root / r_name
         if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
             continue
-
-        # Check worktree (exempt atomic claims in smart5-docs created during pick-task Step 3)
         code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
         dirty_lines = [
             l for l in status_out.splitlines()
@@ -305,12 +306,21 @@ def setup_task_branch(
                 "repo": r_name,
                 "message": f"Cannot create or switch branch in {r_name}: worktree has uncommitted changes.",
             }
+        claimable.append((r_name, repo_dir))
 
+    switched_repos = []
+    for r_name, repo_dir in claimable:
         # Check if new branch already exists locally
         code, _, _ = run_git(repo_dir, "rev-parse", "--verify", f"refs/heads/{new_branch_name}")
         if code == 0:
             # Switch to existing
-            run_git(repo_dir, "switch", new_branch_name)
+            code_switch, _out, err_switch = run_git(repo_dir, "switch", new_branch_name)
+            if code_switch != 0:
+                return {
+                    "status": "BRANCH_SWITCH_FAILED",
+                    "repo": r_name,
+                    "message": f"Failed to switch to existing branch '{new_branch_name}' in {r_name}: {err_switch}",
+                }
             switched_repos.append({"repo": r_name, "branch": new_branch_name, "action": "SWITCHED_EXISTING"})
             continue
 

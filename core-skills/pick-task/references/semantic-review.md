@@ -36,7 +36,7 @@ One JSON object, passed as `--semantic-review-json`:
   "degraded": false,
   "degraded_reason": "",
   "domains_reviewed": ["Authentication & Sessions", "Database & Migrations"],
-  "content_fingerprint": "<combined fingerprint printed by the diff action, optional>",
+  "content_fingerprint": "<the 'Content fingerprint' line printed by the diff action>",
   "summary": "one paragraph: what was read, what was not",
   "findings": [
     {
@@ -52,10 +52,10 @@ One JSON object, passed as `--semantic-review-json`:
 }
 ```
 
-- `reviewer`, `model`, `summary`, `degraded` and a non-empty `domains_reviewed` are required; the command exits 2 without them and writes nothing.
+- `reviewer`, `model`, `summary`, `degraded`, a non-empty `domains_reviewed` and `content_fingerprint` are required; the command exits 2 without them and writes nothing. `degraded_reason`, when present, is text; `findings` may be left out (no findings).
 - Every finding needs `severity` (`P0` to `P3`) and `status` (`OPEN` or `RESOLVED`).
 - Open task-related `P0`, `P1` and `P2` findings block the commit (`REMEDIATION_REQUIRED`).
-- A `content_fingerprint` that does not match the current work tree makes the command exit 2: run the review again on the current code.
+- A `content_fingerprint` that does not match the current work tree makes the command exit 2 and names the current value: run the review again on the current code. `audit_preflight.py` also checks that the fingerprint equals the one the review sidecar records.
 
 ## Then
 

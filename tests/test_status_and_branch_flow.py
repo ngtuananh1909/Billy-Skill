@@ -274,6 +274,30 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.assertEqual(git("branch", "--show-current", cwd=self.backend), expected_branch)
         self.assertEqual(git("branch", "--show-current", cwd=self.frontend), expected_branch)
 
+    def test_a_dirty_repository_stops_the_claim_before_any_repository_is_switched(self):
+        self.tasks_file.write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            "| TASK-E01-022 | Backend+Frontend | Both | None | SPEC-E01 | B | 📥 BACKLOG | Billy | Billy | — | — | — | — | 2026-11-25 | Mô tả |\n",
+            encoding="utf-8",
+        )
+        (self.frontend / "README.md").write_text("# Frontend\nlocal edit\n")
+        before = self.tasks_file.read_text(encoding="utf-8")
+        res = setup_task_branch(self.ws, "TASK-E01-022", "billy")
+        self.assertEqual(res["status"], "DIRTY_WORKTREE", res)
+        self.assertEqual(res["repo"], "smart5-frontend")
+        self.assertEqual(git("branch", "--show-current", cwd=self.backend), "main")
+        self.assertEqual(self.tasks_file.read_text(encoding="utf-8"), before)
+
+    def test_a_failed_switch_to_an_existing_branch_is_reported_not_claimed(self):
+        branch = f"billy-{datetime.now().strftime('%Y%m%d')}-task-e01-006"
+        git("branch", branch, cwd=self.frontend)
+        other = self.ws.parent / "other-worktree"
+        git("worktree", "add", str(other), branch, cwd=self.frontend)
+        res = setup_task_branch(self.ws, "TASK-E01-006", "billy")
+        self.assertNotEqual(res["status"], "SUCCESS", res)
+        self.assertIn(res["status"], ("BRANCH_SWITCH_FAILED", "BRANCH_CREATION_FAILED"))
+
     def test_setup_task_branch_writes_cells_by_header_when_columns_are_reordered(self):
         """Status, assignee and branch are written where the header says they are."""
         self.tasks_file.write_text(

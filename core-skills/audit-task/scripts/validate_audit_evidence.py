@@ -117,13 +117,20 @@ def validate_evidence(
     # 2. Extract and validate coverage records
     coverage_map = {}
     command_records = []
-    for rec in evidence_records:
-        rec_type = rec.get("type")
+    for position, rec in enumerate(evidence_records, start=1):
+        rec_type = rec.get("type") if isinstance(rec, dict) else None
         if rec_type == "domain_coverage":
             dom = rec.get("domain", "")
             coverage_map[dom] = rec
         elif rec_type == "command_evidence":
             command_records.append(rec)
+        else:
+            # A record the verdict engine would ignore (for example a failed command typed "command") is
+            # evidence that is silently lost, so it is rejected instead.
+            errors.append(
+                f"UNKNOWN_EVIDENCE_TYPE: evidence record {position} has type {rec_type!r}; "
+                "expected 'domain_coverage' or 'command_evidence'"
+            )
 
     # If coverage ledger is embedded in manifest or provided as a list
     if not coverage_map and "coverage_ledger" in manifest_data:
@@ -195,7 +202,9 @@ def validate_evidence(
         if not str(cmd.get("command", "")).strip():
             errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has an empty command")
         recorded_sha = str(cmd.get("commit_sha", "")).strip().lower()
-        if recorded_sha:
+        if not recorded_sha:
+            errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has no commit_sha, so it cannot be tied to the audited commit")
+        else:
             if recorded_sha == "unknown_sha" or not re.fullmatch(r"[0-9a-f]{7,40}", recorded_sha):
                 errors.append(f"INVALID_COMMAND_RECORD: Command {command_id} has commit_sha '{cmd.get('commit_sha')}', which is not a commit SHA")
             elif target_shas and not any(sha.startswith(recorded_sha) or recorded_sha.startswith(sha) for sha in target_shas):

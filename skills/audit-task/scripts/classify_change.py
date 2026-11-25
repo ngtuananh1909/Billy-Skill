@@ -237,11 +237,14 @@ def domain_applicability(
     changes: list[Change],
     changed_lines: dict | None = None,
     rules: dict | None = None,
+    related: list[Change] | None = None,
 ) -> list[dict]:
     """For each of the 22 audit domains: does the change touch it, and why (or why not).
 
     Domains that do not apply carry an `AUTO: <reason> [<rule id>]` justification that the audit can
     record as a not-applicable entry. Names and order equal validate_audit_evidence.ALL_22_DOMAINS.
+    `related` lists files that import a changed file (the dependency cone): a domain whose path rule
+    matches one of them applies too, because the change reaches that code.
     """
     rules = rules or load_rules()
     lines = changed_lines or {}
@@ -262,6 +265,14 @@ def domain_applicability(
                             trigger = f"{change.repo}:{candidate} matches"
                             break
                     if trigger:
+                        break
+                if trigger:
+                    break
+        if not trigger:
+            for neighbour in related or []:
+                for path_rule in entry["paths"]:
+                    if path_rule["repo"] in (neighbour.repo, "*") and _matches_any(path_rule["patterns"], neighbour.path):
+                        trigger = f"{neighbour.repo}:{neighbour.path} imports a changed file and matches"
                         break
                 if trigger:
                     break
@@ -486,8 +497,9 @@ def collect_changes(
     merged: dict[tuple[str, str], Change] = {}
     lines: dict[tuple[str, str], list[str]] = {}
     warnings: list[str] = []
-    for name in repo_names:
-        repo = workspace / name
+    for given in repo_names:
+        name = Path(given).name or given  # "smart5-backend/" and "./smart5-backend" are the same repository
+        repo = workspace / given
         if not (repo / ".git").exists():
             warnings.append(f"{name}: repository not found at {repo}")
             continue
@@ -509,6 +521,10 @@ def collect_changes(
             warnings.append(f"{name}: no merge base with origin/main or main; committed changes were not read")
         if include_worktree:
             for change in worktree_changes(repo):
+                earlier = merged.get((name, change.path))
+                if earlier and earlier.old_path and not change.old_path:
+                    # A committed move followed by an uncommitted edit is still the moved file.
+                    change = Change(change.repo, change.path, earlier.change_type, earlier.old_path)
                 merged[(name, change.path)] = change
             for path, text in worktree_changed_lines(repo).items():
                 lines.setdefault((name, path), []).extend(text)

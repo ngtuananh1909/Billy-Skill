@@ -40,6 +40,7 @@ from workspace_state import (  # noqa: E402
     find_digest_binding,
     find_task_row,
     head_sha,
+    merge_plan_headers,
     read_plan_header,
     repos_for,
     sha256_file,
@@ -70,16 +71,29 @@ GATEWAY_GATES = [("docker compose config", ["docker", "compose", "config", "--qu
 SKILL_CORE_MODULES = ["test_skills_frontmatter", "test_shared_scripts"]
 SKILL_MODULES = {
     "audit-task": [
-        "test_audit_task_v2", "test_audit_preflight", "test_classify_change",
-        "test_pg_test_run", "test_workspace_state", "test_v4",
+        "test_audit_task_v2", "test_audit_preflight", "test_classify_change", "test_pg_test_run",
+        "test_workspace_state", "test_v4", "test_audit_engine_changes", "test_report_compaction",
     ],
     "pick-task": [
-        "test_pick_task_review", "test_status_and_branch_flow", "test_audit_preflight",
-        "test_classify_change", "test_workspace_state",
+        "test_pick_task_review", "test_status_and_branch_flow", "test_audit_preflight", "test_classify_change",
+        "test_workspace_state", "test_task_reviewer", "test_context_pack",
     ],
-    "audit-epic": ["test_audit_epic"],
+    "audit-epic": ["test_audit_epic", "test_audit_engine_changes"],
     "safe-git-pr": ["test_status_and_branch_flow"],
 }
+# Modules for skills outside the audit workflow; they only run in the advisory full suite.
+SKILL_FULL_SUITE_ONLY = ["test_installer", "test_jira_sync", "test_swarm_model_routing"]
+# Tests that read ~/.gemini or the live smart5-docs ledger, so they fail on a clean clone (TASK-E00-014).
+# A targeted module whose only failures are in this list warns instead of failing. Remove the list
+# when TASK-E00-014 makes those tests hermetic.
+KNOWN_LIVE_DATA_TESTS = frozenset({
+    "test_03_agents_md_integration_section",
+    "test_04_gemini_md_preservation_and_standalone_summary",
+    "test_live_workspace_e01_dry_run",
+    "test_production_dry_run_isolates_sync_test_issues",
+    "test_real_smart5_docs_fixture_parsing",
+})
+_FAILED_TEST_RE = re.compile(r"^(?:FAIL|ERROR): (\w+) \(", re.MULTILINE)
 _SKILL_PATH_RE = re.compile(r"^(?:core-skills|skills)/([^/]+)/")
 _TEST_FILE_RE = re.compile(r"^tests/(test_[A-Za-z0-9_]+)\.py$")
 
@@ -133,7 +147,9 @@ class PreflightReport:
 
 def default_runner(cmd: list[str], cwd: Path, timeout: int) -> tuple[int, str, str]:
     try:
-        done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run(
+            cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+        )
     except FileNotFoundError:
         return 127, "", f"command not found: {cmd[0]}"
     except subprocess.TimeoutExpired:
@@ -203,6 +219,11 @@ def check_spec_bound(row, docs: Path, decisions: str) -> CheckResult:
             passes.append(f"{spec_id}→{dec_id}")
         elif state == "CHANGED_AFTER_APPROVAL":
             failures.append(f"{spec_id} changed after approval ({dec_id}): its current digest is not recorded")
+        elif state == "UNBOUND_AFTER_BINDING":
+            failures.append(
+                f"{spec_id} was approved at {dec_id} without a spec_content_sha256, which every approval from DEC-AW-008 on must record; "
+                "its content cannot be compared"
+            )
         elif state == "LEGACY_UNBOUND":
             warnings.append(f"{spec_id} was approved before digest binding ({dec_id}); no digest to compare")
         else:
@@ -322,6 +343,16 @@ def read_task_diff(workspace: Path, header: PlanHeader, repo_names: list[str]) -
     return TaskDiff(header=header, changes=changes, result=result, warnings=warnings)
 
 
+def check_diff_readable(diff: TaskDiff) -> CheckResult:
+    """The classification, scope, KB, review and PostgreSQL checks all read this diff; an unreadable one proves nothing."""
+    if diff.warnings:
+        return CheckResult(
+            "DIFF_READABLE", "FAIL",
+            "the task diff cannot be read, so scope, classification, review and PostgreSQL checks are unverified: " + "; ".join(diff.warnings),
+        )
+    return CheckResult("DIFF_READABLE", "PASS", f"{len(diff.changes)} changed file(s) read since the merge base")
+
+
 def check_classification(diff: TaskDiff) -> CheckResult:
     """Compare the class computed from the real diff with the class the plan header declares."""
     if diff.warnings:
@@ -396,14 +427,17 @@ def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResul
         label = f"{change.repo}:{change.path}"
         is_code = not any(change.path.lower().endswith(ext) for ext in non_code)
         (production if is_code and not _TEST_PATH_RE.search(change.path) else other).append(label)
-    light = header.classification == "LIGHT"
-    if production and not light:
+    declared = header.classification if header.classification in CLASS_ORDER else ""
+    computed = diff.result.classification if diff.result else ""
+    effective = max([c for c in (declared, computed) if c], key=CLASS_ORDER.index, default="")
+    if production and effective != "LIGHT":
         listing = _shown(production)
         return CheckResult(
             "PLAN_SCOPE",
             "FAIL",
             f"{len(production)} production file(s) changed outside the plan's declared files: {listing}; "
-            "amend the plan with approval, or pass --accept-undeclared repo:path",
+            "approve a remediation plan that declares them (it extends the scope), "
+            "or agree to the paths with audit_preflight.py --accept-undeclared repo:path",
             details=production + other,
         )
     leftovers = production + other
@@ -438,8 +472,6 @@ def _pin_hits(knowledge_map: dict, changes: list[Change]) -> list[dict]:
 
 def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> CheckResult:
     """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update."""
-    if REPO_KB not in repo_names:
-        return CheckResult("KB_PINS", "SKIP", "smart5-kb is not part of the task")
     map_path = workspace / REPO_KB / "KNOWLEDGE_MAP.json"
     if not map_path.is_file():
         return CheckResult("KB_PINS", "SKIP", "smart5-kb/KNOWLEDGE_MAP.json not found")
@@ -561,6 +593,11 @@ def check_semantic_review(review: ReviewState, diff: TaskDiff) -> CheckResult:
             if review.number else f"classification {effective} requires an independent semantic review, and no review exists",
         )
     who = f"{semantic.get('reviewer', '?')} ({semantic.get('model', '?')})"
+    recorded = semantic.get("content_fingerprint")
+    if not isinstance(recorded, str) or not recorded:
+        return CheckResult("SEMANTIC_REVIEW", "FAIL", f"the semantic review by {who} has no content_fingerprint, so it is not bound to the code it reviewed")
+    if recorded != (review.data or {}).get("combined_fingerprint"):
+        return CheckResult("SEMANTIC_REVIEW", "FAIL", f"the semantic review by {who} was written for different content than the review that records it")
     if semantic.get("degraded"):
         reason = semantic.get("degraded_reason")
         return CheckResult("SEMANTIC_REVIEW", "WARN", f"DEGRADED_VERIFICATION by {who}" + (f": {reason}" if reason else ""))
@@ -594,9 +631,17 @@ def _skill_test_modules(changes: list[Change]) -> list[str]:
         if skill:
             modules.extend(SKILL_MODULES.get(skill.group(1), []))
         test_file = _TEST_FILE_RE.match(change.path)
-        if test_file:
+        if test_file and change.change_type != "D":
             modules.append(test_file.group(1))
     return sorted({f"tests.{name}" for name in modules})
+
+
+def _only_known_live_data_failures(repo: str, output: str) -> list[str]:
+    """The failing test names when every failure is a known live-data test, else an empty list."""
+    if repo != REPO_SKILL:
+        return []
+    failed = sorted(set(_FAILED_TEST_RE.findall(output)))
+    return failed if failed and all(name in KNOWN_LIVE_DATA_TESTS for name in failed) else []
 
 
 def _gates_for(repo: str, changes: list[Change]) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
@@ -632,10 +677,14 @@ def check_gates(
         blocking, advisory = _gates_for(repo, changes)
         for label, cmd in blocking:
             code, out, err = runner(cmd, workspace / repo, GATE_TIMEOUT_S)
-            if code != 0:
-                failures.append(f"{repo}: {label} failed (exit {code}): {_last_line(err) or _last_line(out)}")
-            else:
+            if code == 0:
                 passed.append(f"{repo}: {label}")
+                continue
+            known = _only_known_live_data_failures(repo, out + "\n" + err)
+            if known:
+                warnings.append(f"{repo}: {label} failed only in tests that read live data ({', '.join(known)}); see TASK-E00-014")
+            else:
+                failures.append(f"{repo}: {label} failed (exit {code}): {_last_line(err) or _last_line(out)}")
         for label, cmd in advisory:
             code, out, err = runner(cmd, workspace / repo, GATE_TIMEOUT_S)
             if code != 0:
@@ -736,12 +785,13 @@ def run_preflight(
         reason = "task is not in the ledger"
         for check_id in (
             "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
-            "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
+            "DIFF_READABLE", "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
         ):
             report.checks.append(CheckResult(check_id, "SKIP", reason))
         return report
 
-    header = read_plan_header(_read(docs / "agent-work" / "plans" / f"{task_id}.md"))
+    # The main plan and every remediation plan form one scope: an approved remediation may add files.
+    header = merge_plan_headers([read_plan_header(_read(plan)) for plan in _plan_files(docs, task_id)])
     repo_names = repos_for(row.repo)
     if REPO_DOCS not in repo_names:
         repo_names.append(REPO_DOCS)
@@ -758,6 +808,7 @@ def run_preflight(
     report.checks.append(check_target_shas(workspace, row, repo_names))
     report.checks.append(check_environment(workspace, code_repos, runner, which))
     diff = read_task_diff(workspace, header, repo_names)
+    report.checks.append(check_diff_readable(diff))
     report.checks.append(check_classification(diff))
     report.checks.append(check_plan_scope(diff, accept_undeclared or []))
     report.checks.append(check_plan_size(docs, task_id, diff))

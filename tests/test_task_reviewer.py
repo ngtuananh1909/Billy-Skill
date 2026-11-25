@@ -84,6 +84,10 @@ class ReviewFixture(unittest.TestCase):
     def classification(self, value="MEDIUM") -> str:
         return self.json_file("classification.json", {"classification": value, "audit_depth": "MEDIUM", "requires_pg_evidence": False, "risk_signals": []})
 
+    def current_fingerprint(self, repos=("smart5-backend",)) -> str:
+        changes, _lines, _warnings = tr.collect_review_changes(self.ws, list(repos))
+        return tr.combined_fingerprint(self.ws, tr.files_by_repo(changes))
+
     def semantic(self, **overrides) -> str:
         payload = {
             "reviewer": "fresh read-only subagent",
@@ -92,8 +96,10 @@ class ReviewFixture(unittest.TestCase):
             "domains_reviewed": ["Business Correctness", "Authentication & Sessions"],
             "findings": [],
             "summary": "reviewed the whole diff",
+            "content_fingerprint": self.current_fingerprint(),
         }
         payload.update(overrides)
+        payload = {key: value for key, value in payload.items() if value is not None}
         return self.json_file("semantic.json", payload)
 
     def evaluate(self, *extra: str, classification="MEDIUM", with_classification=True):
@@ -435,9 +441,156 @@ class TestOtherActions(ReviewFixture):
         self.assertIn("STRICT_TYPING_NO_ANY", result.stdout)
         self.assertFalse((self.reviews / TASK).exists())
 
-    def test_default_repos_still_include_the_three_application_repositories(self):
-        result = self.run_cli("--action", "diff")
-        self.assertEqual(result.returncode, 0)
+    def test_every_action_without_repos_and_without_a_ledger_row_asks_for_them(self):
+        for action in ("diff", "preflight", "evaluate"):
+            with self.subTest(action=action):
+                result = self.run_cli("--action", action)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("--repos", result.stderr)
+
+
+
+class TestReviewHardening(ReviewFixture):
+    CODE = {"app/modules/cycles/service.py": "def add(a: int, b: int) -> int:\n    return a + b\n"}
+
+    def test_a_semantic_review_without_a_fingerprint_is_refused_for_heavy_work(self):
+        self.commit_work(self.CODE)
+        result = self.evaluate("--semantic-review-json", self.semantic(content_fingerprint=None), classification="HEAVY")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("content_fingerprint", result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_a_semantic_review_goes_stale_when_the_code_changes_afterwards(self):
+        self.commit_work(self.CODE)
+        semantic = self.semantic()
+        self.assertEqual(self.evaluate("--semantic-review-json", semantic, classification="HEAVY").returncode, 0)
+        write(self.backend, "app/modules/cycles/service.py", "def add(a, b):\n    return eval(a)\n")
+        stale = self.evaluate("--semantic-review-json", semantic, classification="HEAVY")
+        self.assertEqual(stale.returncode, 2, stale.stdout + stale.stderr)
+        self.assertIn(self.current_fingerprint(), stale.stderr)
+
+    def test_the_diff_action_prints_the_fingerprint_a_reviewer_must_echo(self):
+        self.commit_work(self.CODE)
+        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Content fingerprint: {self.current_fingerprint()}", result.stdout)
+
+    def test_the_class_in_the_plan_header_counts_even_when_the_classification_file_is_lower(self):
+        self.commit_work(self.CODE)
+        (self.ws / "smart5-docs" / "agent-work" / "plans" / f"{TASK}.md").write_text(
+            f"---\ntask_id: {TASK}\nclassification: HEAVY\n---\n# plan\n", encoding="utf-8"
+        )
+        result = self.evaluate(classification="MEDIUM")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("HEAVY", result.stderr)
+        self.assertIn("semantic review", result.stderr)
+
+    def test_a_misspelled_repository_exits_two_instead_of_approving_a_subset(self):
+        self.commit_work(self.CODE)
+        result = self.run_cli(
+            "--action", "evaluate", "--repos", "smart5-backend", "smart5-frntend", "--plan-sha256", PLAN_SHA,
+            "--classification-json", self.classification("MEDIUM"),
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("smart5-frntend", result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_without_repos_the_repositories_come_from_the_ledger_row(self):
+        docs = self.ws / "smart5-docs"
+        (docs / "agent-work" / "TASKS.md").write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            f"| {TASK} | Backend | Desc | None | — | B | 🔄 IN_PROGRESS | Billy | billy | — | br | — | — | 2026-11-25 |\n",
+            encoding="utf-8",
+        )
+        init_repo(docs)
+        self.commit_work(self.CODE)
+        result = self.run_cli("--action", "evaluate", "--plan-sha256", PLAN_SHA, "--classification-json", self.classification("MEDIUM"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("smart5-backend", self.sidecar()["repositories"])
+
+    def test_without_repos_and_without_a_ledger_row_the_command_asks_for_them(self):
+        self.commit_work(self.CODE)
+        result = self.run_cli("--action", "evaluate", "--plan-sha256", PLAN_SHA, "--classification-json", self.classification("MEDIUM"))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("--repos", result.stderr)
+
+    def test_a_semantic_review_without_a_findings_key_is_valid(self):
+        self.commit_work(self.CODE)
+        payload = {
+            "reviewer": "fresh read-only subagent", "model": "m", "degraded": False,
+            "domains_reviewed": ["Business Correctness"], "summary": "ok", "content_fingerprint": self.current_fingerprint(),
+        }
+        result = self.evaluate("--semantic-review-json", self.json_file("semantic-no-findings.json", payload), classification="HEAVY")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_degraded_reason_that_is_not_text_exits_two_and_writes_nothing(self):
+        self.commit_work(self.CODE)
+        result = self.evaluate("--semantic-review-json", self.semantic(degraded=True, degraded_reason=["x"]), classification="HEAVY")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse((self.reviews / TASK).exists())
+
+    def test_a_render_failure_leaves_no_partial_attempt_files(self):
+        directory = self.reviews / TASK
+        with self.assertRaises(ZeroDivisionError):
+            tr.write_attempt(directory, lambda n: "report", lambda n: str(1 / 0))
+        self.assertEqual(list(directory.glob("review-attempt-*")), [])
+
+    def test_the_sidecar_has_the_fields_of_review_report_schema_json(self):
+        self.commit_work(self.CODE)
+        self.assertEqual(self.evaluate().returncode, 0)
+        data = self.sidecar()
+        for key in ("task_id", "attempt", "target_repositories", "reviewer", "timestamp_utc", "verdict", "findings", "summary"):
+            self.assertIn(key, data)
+        self.assertEqual(data["target_repositories"], ["smart5-backend"])
+        for finding in data["findings"]:
+            for key in ("id", "severity", "domain", "location", "description", "status"):
+                self.assertIn(key, finding)
+
+    def test_auto_findings_in_the_sidecar_carry_a_location(self):
+        self.commit_work({"app/api/v1/endpoints/x.py": "def f(session):\n    return session.execute('x')\n"})
+        self.evaluate()
+        finding = next(f for f in self.sidecar()["findings"] if f.get("rule") == "BACKEND_LAYERING")
+        self.assertEqual(finding["location"], "smart5-backend:app/api/v1/endpoints/x.py:2")
+
+
+class TestAttributionInDocuments(unittest.TestCase):
+    def scan(self, rel, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "smart5-docs"
+            write(repo, rel, text)
+            return tr.scan_craftsmanship_violations(Path(tmp), {"smart5-docs": [rel]})
+
+    def phrase(self, *parts):
+        return " ".join(parts)
+
+    def test_a_document_that_quotes_the_prohibition_is_not_flagged(self):
+        quoted = '- **NO AI ATTRIBUTION**: Never include "' + self.phrase("generated", "by", "AI") + '", "' + "Co-authored-by" + ': Claude/Gemini" in commits.\n'
+        self.assertEqual(self.scan("AGENTS.md", quoted), [])
+
+    def test_a_document_that_really_claims_attribution_is_flagged(self):
+        self.assertEqual(len(self.scan("README.md", "This section was " + self.phrase("generated", "by", "Claude") + ".\n")), 1)
+
+    def test_code_is_flagged_even_when_the_line_says_never(self):
+        findings = self.scan("tool.py", "# never mind, " + self.phrase("generated", "by", "Claude") + "\n")
+        self.assertEqual(len(findings), 1)
+
+
+class TestDiffActionContent(ReviewFixture):
+    def test_untracked_files_are_shown_with_their_content(self):
+        self.commit_work({"app/a.py": "a = 1\n"})
+        write(self.backend, "app/untracked.py", "secret_marker = 42\n")
+        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("secret_marker = 42", result.stdout)
+
+    def test_a_file_with_an_invalid_utf8_byte_does_not_crash_the_diff(self):
+        self.commit_work({"app/a.py": "a = 1\n"})
+        (self.backend / "app" / "legacy.txt").write_bytes(b"caf\xe9 au lait\n")
+        git(self.backend, "add", "app/legacy.txt")
+        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("au lait", result.stdout)
 
 
 if __name__ == "__main__":

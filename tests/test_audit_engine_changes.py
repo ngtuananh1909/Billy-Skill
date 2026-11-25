@@ -174,7 +174,7 @@ class ScopeFixture(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.ws = Path(self.tmp.name) / "ws"
 
-    def build(self, repo_cell="Backend", plan_header="MEDIUM", branch_files=None, spec_cell="—") -> Path:
+    def build(self, repo_cell="Backend", plan_header="MEDIUM", branch_files=None, spec_cell="—", base_files=None) -> Path:
         docs = self.ws / "smart5-docs"
         plan = f"---\ntask_id: {self.TASK}\nclassification: {plan_header}\n---\n# plan\n" if plan_header else "# plan\n"
         make_repo(
@@ -189,7 +189,7 @@ class ScopeFixture(unittest.TestCase):
             },
         )
         for name in ("smart5-backend", "smart5-frontend", "smart5-kb", "Smart5-Skill"):
-            make_repo(self.ws / name, {"README.md": "base\n"})
+            make_repo(self.ws / name, {"README.md": "base\n", **(base_files or {}).get(name, {})})
         if branch_files:
             for name, files in branch_files.items():
                 commit_branch(self.ws / name, files)
@@ -378,10 +378,22 @@ class TestValidatorRules(unittest.TestCase):
         self.assertTrue(any(e.startswith("INVALID_COMMAND_RECORD") for e in bad[1]))
         self.assertTrue(validate_evidence(self.manifest(), self.records() + [self.command(commit_sha="abc1234")], [])[0])
 
-    def test_record_without_a_sha_is_accepted_for_backward_compatibility(self):
+    def test_record_without_a_sha_is_invalid(self):
         record = self.command()
         del record["commit_sha"]
-        self.assertTrue(validate_evidence(self.manifest(), self.records() + [record], [])[0])
+        ok, errors = validate_evidence(self.manifest(), self.records() + [record], [])
+        self.assertFalse(ok)
+        self.assertTrue(any(e.startswith("INVALID_COMMAND_RECORD") and "no commit_sha" in e for e in errors), errors)
+
+    def test_a_record_with_an_unknown_type_is_rejected(self):
+        ok, errors = validate_evidence(self.manifest(), self.records() + [{"type": "command", "command_id": "C", "exit_code": 1}], [])
+        self.assertFalse(ok)
+        self.assertTrue(any(e.startswith("UNKNOWN_EVIDENCE_TYPE") for e in errors), errors)
+
+    def test_a_record_without_a_type_is_rejected(self):
+        ok, errors = validate_evidence(self.manifest(), self.records() + [{"command_id": "C"}], [])
+        self.assertFalse(ok)
+        self.assertTrue(any(e.startswith("UNKNOWN_EVIDENCE_TYPE") for e in errors), errors)
 
 
 class RunnerFixture(unittest.TestCase):
@@ -410,7 +422,7 @@ class RunnerFixture(unittest.TestCase):
         manifest.update(extra)
         return manifest
 
-    def run_runner(self, with_findings=False):
+    def run_runner(self, with_findings=False, extra=()):
         args = [
             sys.executable, str(AUDIT_SCRIPTS / "audit_runner.py"),
             "--task-id", "TASK-TEST-009", "--commit-sha", "fedcba987654", "--audits-dir", str(self.audits),
@@ -418,7 +430,7 @@ class RunnerFixture(unittest.TestCase):
         ]
         if with_findings:
             args += ["--findings-file", str(self.ws / "findings.json")]
-        return subprocess.run(args, capture_output=True, text=True, check=False)
+        return subprocess.run([*args, *extra], capture_output=True, text=True, check=False)
 
 
 class TestVerdictJson(RunnerFixture):
@@ -482,6 +494,31 @@ class TestRunnerAborts(RunnerFixture):
         self.write(self.manifest(), records)
         self.assertEqual(self.run_runner().returncode, 0)
 
+    def test_a_truncated_evidence_line_exits_two_instead_of_being_dropped(self):
+        failing = {"type": "command_evidence", "command_id": "C", "repository": BE, "command": "pytest", "exit_code": 1, "commit_sha": "fedcba987654"}
+        self.write(self.manifest(), full_coverage())
+        with open(self.ws / "evidence.jsonl", "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(failing)[:-12] + "\n")
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("INVALID_EVIDENCE_LINE", result.stderr)
+        self.assertFalse((self.audits / "TASK-TEST-009").exists())
+
+    def test_a_record_with_an_unknown_type_exits_two(self):
+        self.write(self.manifest(), full_coverage() + [{"type": "command", "command_id": "C", "exit_code": 1}])
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("UNKNOWN_EVIDENCE_TYPE", result.stderr)
+
+    def test_a_blocker_record_is_written_even_when_a_command_record_is_unusable(self):
+        record = {"type": "command_evidence", "command_id": "C", "repository": BE, "command": "git status", "exit_code": 128, "commit_sha": "UNKNOWN_SHA"}
+        self.write(self.manifest(), full_coverage() + [record])
+        result = self.run_runner(extra=["--blocked", "git cannot read the repository"])
+        self.assertNotEqual(result.returncode, 2, result.stdout + result.stderr)
+        verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
+        self.assertEqual(verdict["verdict"], "BLOCKED")
+        self.assertTrue(any(e.startswith("INVALID_COMMAND_RECORD") for e in verdict["validator_errors"]))
+
     def test_other_validation_errors_still_produce_an_attempt(self):
         records = [r for r in full_coverage() if r["domain"] != "Backup & Recovery"]
         self.write(self.manifest(), records)
@@ -502,6 +539,10 @@ class TestOnePredicate(unittest.TestCase):
         ({"scope_classification": "IN_RANGE"}, False),
         ({"is_preexisting": True, "scope_classification": "REQUIRED_DEPENDENCY"}, False),
         ({"scope_classification": "REQUIRED_DEPENDENCY"}, False),
+        ({"is_preexisting": True, "scope_classification": "INTRODUCED_BY_TASK"}, False),
+        ({"is_preexisting": True, "scope_classification": "EXPOSED_BY_TASK"}, False),
+        ({"is_preexisting": "false"}, False),
+        ({"scope_classification": " required_dependency ", "is_preexisting": True}, False),
     ]
 
     def test_audit_epic_uses_the_same_answers_as_the_shared_predicate(self):
@@ -581,13 +622,18 @@ class TestEpicReadsTheSameVerdict(EpicFixture):
         task = self.attempt([], {"verdict": "AUDIT_FAIL"})
         self.assertEqual(self.inspect(task)["audit_verdict"], "AUDIT_FAIL")
 
-    def test_malformed_or_unknown_verdict_json_falls_back_to_the_predicate(self):
+    def test_a_malformed_or_unknown_verdict_json_fails_closed(self):
         for raw in ["{broken", json.dumps({"verdict": "MAYBE"}), json.dumps(["x"]), json.dumps({})]:
             with self.subTest(raw=raw):
                 with tempfile.TemporaryDirectory() as tmp:
                     self.audits = Path(tmp) / "audits"
                     task = self.attempt([self.PRE], raw_verdict=raw)
-                    self.assertEqual(self.inspect(task)["audit_verdict"], "PASS_WITH_WARNINGS")
+                    self.assertEqual(self.inspect(task)["audit_verdict"], "INVALID_STATE")
+
+    def test_an_attempt_with_unreadable_findings_and_no_verdict_json_fails_closed(self):
+        task = self.attempt([self.INTRODUCED])
+        (self.audits / task / "attempt-001" / "findings.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.inspect(task)["audit_verdict"], "INVALID_STATE")
 
     def test_the_latest_attempt_is_the_one_read(self):
         self.attempt([self.INTRODUCED], number=1)
@@ -608,6 +654,146 @@ class TestEpicReadsTheSameVerdict(EpicFixture):
                     self.audits = Path(tmp) / "audits"
                     task = self.attempt([], {"verdict": verdict})
                     self.assertEqual(self.inspect(task)["audit_verdict"], verdict)
+
+
+
+class TestScopeFixes(ScopeFixture):
+    def test_an_unreadable_diff_makes_the_manifest_ineligible_and_never_light(self):
+        self.build(plan_header="LIGHT", branch_files={BE: {"alembic/versions/0010_x.py": "x = 1\n"}})
+        git(self.ws / BE, "branch", "-m", "main", "trunk")
+        manifest = resolve_scope(self.ws, self.TASK)
+        self.assertFalse(manifest["is_eligible"])
+        self.assertTrue(any("cannot be read" in reason for reason in manifest["ineligibility_reasons"]), manifest["ineligibility_reasons"])
+        self.assertEqual(manifest["classification"], "HEAVY")
+        self.assertEqual(manifest["audit_depth"], "HIGH")
+        self.assertTrue(manifest["classification_warnings"])
+        self.assertTrue(all(item["applies"] for item in manifest["domain_applicability"]))
+
+    def test_an_importer_of_a_changed_file_makes_the_domain_apply_in_the_manifest(self):
+        self.build(
+            base_files={BE: {"app/api/v1/endpoints/cycles.py": "from app.modules.cycles.service import run\n", "app/modules/cycles/service.py": "def run():\n    pass\n"}},
+            branch_files={BE: {"app/modules/cycles/service.py": "def run():\n    return 1\n"}},
+        )
+        manifest = resolve_scope(self.ws, self.TASK)
+        api = next(d for d in manifest["domain_applicability"] if d["domain"] == "API & Contract Compatibility")
+        self.assertTrue(api["applies"], api)
+        self.assertIn("imports a changed file", api["reason"])
+
+
+class TestSeedIsNeverDestructive(ScopeFixture):
+    def run_cli(self, seed: Path):
+        return subprocess.run(
+            [sys.executable, str(AUDIT_SCRIPTS / "resolve_task_scope.py"), "--task-id", self.TASK, "--workspace", str(self.ws), "--seed-evidence", str(seed)],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_an_existing_evidence_file_is_not_truncated(self):
+        self.build(branch_files={BE: {"alembic/versions/0010_x.py": "x = 1\n"}})
+        seed = Path(self.tmp.name) / "evidence.jsonl"
+        self.assertIn(self.run_cli(seed).returncode, (0, 1))
+        with open(seed, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "command_evidence", "command_id": "C1", "command": "pytest", "exit_code": 0}) + "\n")
+        before = seed.read_text(encoding="utf-8")
+        result = self.run_cli(seed)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("refusing to overwrite", result.stderr)
+        self.assertEqual(seed.read_text(encoding="utf-8"), before)
+
+    def test_an_empty_existing_file_may_be_seeded(self):
+        self.build(branch_files={BE: {"alembic/versions/0010_x.py": "x = 1\n"}})
+        seed = Path(self.tmp.name) / "evidence.jsonl"
+        seed.write_text("", encoding="utf-8")
+        self.assertIn(self.run_cli(seed).returncode, (0, 1))
+        self.assertGreater(len(seed.read_text(encoding="utf-8").splitlines()), 0)
+
+
+class LedgerFixture(unittest.TestCase):
+    TASK = "TASK-E00-012"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = Path(self.tmp.name)
+        self.docs = self.ws / "smart5-docs"
+        (self.docs / "agent-work" / "audits").mkdir(parents=True)
+
+    def ledger_row(self, repo_cell, status="✅ DONE", evidence="—"):
+        (self.docs / "agent-work" / "TASKS.md").write_text(
+            "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+            f"| {self.TASK} | {repo_cell} | Desc | None | — | B | {status} | Billy | billy | — | br | PASS | {evidence} | 2026-11-25 |\n",
+            encoding="utf-8",
+        )
+
+    def audit(self, manifest_repos, verdict="PASS", preflight=None):
+        directory = self.docs / "agent-work" / "audits" / self.TASK / "attempt-001"
+        directory.mkdir(parents=True)
+        (directory / "manifest.json").write_text(json.dumps({"schema_version": 2, "repositories": manifest_repos}), encoding="utf-8")
+        (directory / "evidence.jsonl").write_text("{}\n", encoding="utf-8")
+        (directory / "report.md").write_text("# r\n", encoding="utf-8")
+        (directory / "findings.json").write_text("[]", encoding="utf-8")
+        record = {"verdict": verdict}
+        if preflight:
+            record["preflight"] = preflight
+        (directory / "verdict.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def ledger(self):
+        return vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks"][0]
+
+
+class TestLedgerRepository(LedgerFixture):
+    def test_a_tooling_task_is_checked_in_the_skill_repository_not_the_backend(self):
+        sha = make_repo(self.ws / "Smart5-Skill", {"README.md": "x\n"})
+        self.ledger_row("Tooling (Smart5-Skill)")
+        self.audit({"Smart5-Skill": {"target_sha": sha}, "smart5-docs": {"target_sha": "0" * 40}})
+        self.assertTrue(self.ledger()["commit_in_target_history"])
+
+    def test_the_sha_is_checked_in_the_repository_the_audit_manifest_names(self):
+        sha = make_repo(self.ws / "smart5-kb", {"README.md": "x\n"})
+        self.ledger_row("KB (smart5-kb)")
+        self.audit({"smart5-kb": {"target_sha": sha}})
+        self.assertTrue(self.ledger()["commit_in_target_history"])
+
+    def test_an_evidence_sha_without_an_audit_is_resolved_through_the_ledger_cell(self):
+        sha = make_repo(self.ws / "Smart5-Skill", {"README.md": "x\n"})
+        self.ledger_row("Tooling (Smart5-Skill)", status="🚀 READY_TO_PUBLISH", evidence=f"skill={sha[:7]}")
+        self.assertTrue(self.ledger()["commit_in_target_history"])
+
+
+class TestLedgerVerdictCounts(LedgerFixture):
+    def completed(self, verdict):
+        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        self.ledger_row("Backend")
+        self.audit({"smart5-backend": {"target_sha": sha}}, verdict=verdict)
+        return vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks_summary"]["completed"]
+
+    def test_a_done_task_whose_latest_attempt_failed_is_not_completed(self):
+        for verdict in ("AUDIT_FAIL", "BLOCKED", "INVALID_STATE", "STALE"):
+            with self.subTest(verdict=verdict):
+                self.tearDown_ws()
+                self.assertEqual(self.completed(verdict), 0)
+
+    def test_a_passing_attempt_counts(self):
+        self.assertEqual(self.completed("PASS_WITH_WARNINGS"), 1)
+
+    def test_an_attempt_that_skipped_the_preflight_does_not_count(self):
+        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        self.ledger_row("Backend")
+        self.audit({"smart5-backend": {"target_sha": sha}}, verdict="PASS", preflight="SKIPPED_NO_WORKSPACE")
+        summary = vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks_summary"]
+        self.assertEqual((summary["completed"], summary["incomplete"]), (0, 1))
+
+    def test_an_attempt_that_passed_the_preflight_counts(self):
+        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        self.ledger_row("Backend")
+        self.audit({"smart5-backend": {"target_sha": sha}}, verdict="PASS", preflight="PASS")
+        self.assertEqual(vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks_summary"]["completed"], 1)
+
+    def tearDown_ws(self):
+        import shutil
+
+        shutil.rmtree(self.ws / "smart5-backend", ignore_errors=True)
+        shutil.rmtree(self.docs / "agent-work" / "audits" / self.TASK, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -444,5 +444,78 @@ class TestSha256AndPredicate(unittest.TestCase):
         self.assertFalse(ws.is_preexisting(finding))
 
 
+class TestSemanticReviewFixes(unittest.TestCase):
+    """Defects an independent review found in the first version of these helpers."""
+
+    def test_spec_approved_after_digest_binding_without_a_digest_is_not_legacy(self):
+        late = "### DEC-AW-020 — Approval of SPEC-E02 (Gate A)\n- **Decision**: APPROVED as written.\n\n"
+        state, dec_id = ws.spec_approval_state(late, "SPEC-E02", "a" * 64)
+        self.assertEqual((state, dec_id), ("UNBOUND_AFTER_BINDING", "DEC-AW-020"))
+
+    def test_spec_approved_before_digest_binding_stays_legacy(self):
+        early = "### DEC-AW-003 — SPEC-E02 approved (Gate A)\n- **Decision**: APPROVED.\n\n"
+        self.assertEqual(ws.spec_approval_state(early, "SPEC-E02", "a" * 64), ("LEGACY_UNBOUND", "DEC-AW-003"))
+
+    def test_kb_impact_is_found_in_the_markdown_forms_real_plans_use(self):
+        forms = [
+            "KB Impact: NONE",
+            "- KB Impact: NONE",
+            "- **KB Impact**: `NONE`",
+            "- **`KB Impact`**: `NONE`",
+            "**KB Impact:** NONE",
+            "> KB Impact: NONE",
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                self.assertEqual(ws.read_plan_header(f"# plan\n\n{form}\n").kb_impact, "NONE")
+
+    def test_inline_comments_and_flow_brackets_in_the_header_are_ignored(self):
+        text = (
+            "---\n"
+            "task_id: TASK-E00-001\n"
+            "classification: MEDIUM   # from classify_change.py, never lower than the computed class\n"
+            "declared_files: [smart5-backend:app/a/**, smart5-backend:app/b.py]  # exact list\n"
+            "---\n# plan\n"
+        )
+        header = ws.read_plan_header(text)
+        self.assertEqual(header.classification, "MEDIUM")
+        self.assertEqual(header.declared_files, ["smart5-backend:app/a/**", "smart5-backend:app/b.py"])
+
+    def test_a_hash_inside_a_value_without_leading_space_is_kept(self):
+        header = ws.read_plan_header("---\ntask_id: T\ndeclared_files: a/b#c.py\n---\n")
+        self.assertEqual(header.declared_files, ["a/b#c.py"])
+
+    def test_merge_plan_headers_unions_scope_and_keeps_the_higher_class_and_impact(self):
+        main = ws.read_plan_header("---\ntask_id: T\nclassification: MEDIUM\ndeclared_files: a/**\nkb_impact: NONE\n---\n")
+        extra = ws.read_plan_header("---\ntask_id: T\nclassification: HEAVY\ndeclared_files: b/**\nkb_files: smart5-kb:X.md\nkb_impact: UPDATE_REQUIRED\n---\n")
+        merged = ws.merge_plan_headers([main, extra])
+        self.assertEqual(merged.classification, "HEAVY")
+        self.assertEqual(merged.declared_files, ["a/**", "b/**"])
+        self.assertEqual(merged.kb_files, ["smart5-kb:X.md"])
+        self.assertEqual(merged.kb_impact, "UPDATE_REQUIRED")
+        self.assertTrue(merged.has_header)
+
+    def test_merge_plan_headers_of_nothing_is_an_empty_header(self):
+        self.assertFalse(ws.merge_plan_headers([]).has_header)
+
+    def test_predicate_ignores_is_preexisting_when_the_scope_says_the_task_caused_it(self):
+        for scope in ("INTRODUCED_BY_TASK", "EXPOSED_BY_TASK", "REQUIRED_DEPENDENCY"):
+            with self.subTest(scope=scope):
+                self.assertFalse(ws.is_preexisting({"scope_classification": scope, "is_preexisting": True}))
+
+    def test_predicate_is_case_and_whitespace_tolerant_for_the_blocking_scopes(self):
+        self.assertFalse(ws.is_preexisting({"scope_classification": " required_dependency ", "is_preexisting": True}))
+        self.assertTrue(ws.is_preexisting({"scope_classification": " pre_existing_out_of_scope "}))
+
+    def test_predicate_accepts_only_a_real_boolean_flag_when_no_scope_is_given(self):
+        self.assertTrue(ws.is_preexisting({"is_preexisting": True}))
+        self.assertFalse(ws.is_preexisting({"is_preexisting": "false"}))
+        self.assertFalse(ws.is_preexisting({"is_preexisting": "true"}))
+        self.assertFalse(ws.is_preexisting({"is_preexisting": 1}))
+
+    def test_predicate_blocks_an_unknown_scope_value(self):
+        self.assertFalse(ws.is_preexisting({"scope_classification": "WHATEVER", "is_preexisting": True}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -87,7 +87,7 @@ The pack (default budget 40 000 bytes) contains:
 1. The task row and the rows of the tasks it depends on, with their status, so a blocker is visible.
 2. The tasks of its epic, one line each (other epics are not read).
 3. The SPEC outline, its acceptance-criteria ids, and whether the SPEC digest is still the one approved in `DECISIONS.md` (`BOUND`, `CHANGED_AFTER_APPROVAL`, `LEGACY_UNBOUND` or `NOT_APPROVED`).
-4. The `DECISIONS.md`, `QUESTIONS.md` and `HANDOFF.md` entries that name the task, its dependencies or its SPEC (blocking questions are flagged). Entries cut for the budget are listed by id under "Omitted": open the source file if one of them matters.
+4. The `DECISIONS.md`, `QUESTIONS.md` and `HANDOFF.md` entries that name the task, its dependencies or its SPEC (blocking questions are flagged). Entries cut for the budget are counted under "Omitted", with the first 12 ids: open the source file if one of them matters. A blocking question that was cut still turns the receipt into `ASK_USER`.
 5. The knowledge-base files to read: the core pack plus the routes for the repositories the task touches, with overdue or non-approved entries flagged `STALE`. The map itself is not copied.
 6. A `KB_READ_RECEIPT` already filled from those facts. Its `Decision` is `ASK_USER` when a blocking question, a stale KB entry or a SPEC conflict exists, otherwise `PROCEED`.
 
@@ -185,7 +185,9 @@ Before creating the local commit, perform an independent developer-grade code re
      --action evaluate
    ```
    - The command reads committed and uncommitted work, so run it before or after the commit.
-   - Malformed JSON, a missing classification, a missing semantic review or no changed files exit 2 and write nothing. It never approves on an input it could not read.
+   - `--repos` may be left out: the repositories then come from the task's ledger row (plus smart5-docs, and smart5-kb when the plan updates it). A repository that cannot be read, a misspelled name, malformed JSON, a missing classification, a missing semantic review or no changed files exit 2 and write nothing. It never approves on an input it could not read.
+   - The class is the highest of the plan header(s), `classification.json` and the class computed from the diff.
+   - `--action diff` prints `Content fingerprint: <hex>`. The semantic reviewer echoes it as `content_fingerprint`; a review without it, or with the fingerprint of older code, exits 2. Edit the code after the review and the review must be run again.
    - Generates immutable evidence at `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md` and `review-attempt-<NNN>.json` (plan digest, per-repository head and merge base, content fingerprints). `audit_preflight.py` compares those fingerprints with HEAD.
 5. **Enforce P0–P2 Remediation Gate**:
    - **P0 (Blocker)** / **P1 (Critical)** / **P2 (Major)**: results in `REMEDIATION_REQUIRED` when the finding is task-related. A finding marked `PRE_EXISTING_OUT_OF_SCOPE` is recorded for the backlog and does not block (`REQUIRED_DEPENDENCY` always blocks).

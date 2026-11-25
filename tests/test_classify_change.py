@@ -593,6 +593,72 @@ class TestChangedLines(unittest.TestCase):
         self.assertTrue(any("does-not-exist" in w for w in warnings))
 
 
+class TestReviewFixes(unittest.TestCase):
+    def applies(self, domain, *specs, related=()):
+        result = {d["domain"]: d for d in cc.domain_applicability(changes(*specs), None, None, related=changes(*related))}
+        return result[domain]["applies"]
+
+    def test_the_auth_dependency_module_applies_the_authorization_domain(self):
+        self.assertTrue(self.applies("Authorization & RBAC", f"{BE}:app/modules/auth/dependencies.py"))
+
+    def test_application_wiring_and_the_error_envelope_apply_the_api_domain(self):
+        self.assertTrue(self.applies("API & Contract Compatibility", f"{BE}:app/main.py"))
+        self.assertTrue(self.applies("API & Contract Compatibility", f"{BE}:app/core/errors.py"))
+
+    def test_an_importer_of_a_changed_file_makes_the_domains_it_matches_apply(self):
+        specs = (f"{BE}:app/modules/cycles/service.py",)
+        self.assertFalse(self.applies("API & Contract Compatibility", *specs))
+        related = (f"{BE}:app/api/v1/endpoints/cycles.py",)
+        self.assertTrue(self.applies("API & Contract Compatibility", *specs, related=related))
+
+    def test_the_reason_names_the_importer(self):
+        result = cc.domain_applicability(
+            changes(f"{BE}:app/modules/cycles/service.py"), None, None, related=changes(f"{BE}:app/api/v1/endpoints/cycles.py")
+        )
+        api = next(d for d in result if d["domain"] == "API & Contract Compatibility")
+        self.assertIn("imports a changed file", api["reason"])
+        self.assertIn("app/api/v1/endpoints/cycles.py", api["reason"])
+
+
+class TestCollectChangesFixes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "smart5-backend"
+        (self.repo / "app" / "modules" / "auth").mkdir(parents=True)
+        git(self.repo, "init", "-b", "main")
+        git(self.repo, "config", "user.name", "T")
+        git(self.repo, "config", "user.email", "t@t.local")
+        (self.repo / "app" / "modules" / "auth" / "service.py").write_text("x = 1\n" * 30, encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-m", "base")
+        git(self.repo, "switch", "-c", "task")
+
+    def test_a_repository_named_with_a_trailing_slash_or_dot_prefix_gives_the_same_result(self):
+        (self.repo / "app" / "modules" / "cycles").mkdir()
+        (self.repo / "app" / "modules" / "cycles" / "service.py").write_text("with_for_update()\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-m", "work")
+        results = []
+        for name in ("smart5-backend", "smart5-backend/", "./smart5-backend"):
+            found, lines, _warnings = cc.collect_changes(self.root, [name])
+            results.append((sorted((c.repo, c.path) for c in found), sorted(lines)))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], results[2])
+        self.assertIn(("smart5-backend", "app/modules/cycles/service.py"), results[0][1])
+
+    def test_an_uncommitted_edit_of_a_moved_file_keeps_the_old_path(self):
+        (self.repo / "app" / "utils").mkdir()
+        git(self.repo, "mv", "app/modules/auth/service.py", "app/utils/service.py")
+        git(self.repo, "commit", "-m", "move")
+        (self.repo / "app" / "utils" / "service.py").write_text("x = 2\n" * 30, encoding="utf-8")
+        found, _lines, _warnings = cc.collect_changes(self.root, ["smart5-backend"], include_worktree=True)
+        moved = next(c for c in found if c.path == "app/utils/service.py")
+        self.assertEqual(moved.old_path, "app/modules/auth/service.py")
+        self.assertEqual(cc.classify(found, {}).classification, "CRITICAL")
+
+
 class TestCommandLine(unittest.TestCase):
     def run_cli(self, *args: str):
         return subprocess.run([sys.executable, str(SCRIPTS_DIR / "classify_change.py"), *args], capture_output=True, text=True, check=False)

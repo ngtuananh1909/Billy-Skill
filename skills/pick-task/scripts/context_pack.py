@@ -13,8 +13,9 @@ Reading TASKS.md (89 KB), DECISIONS.md (76 KB) and KNOWLEDGE_MAP.json (70 KB) in
 * a KB_READ_RECEIPT filled from the same facts.
 
 The pack stays inside a byte budget (default 40 000). The task row, the header and the receipt are never
-dropped; everything else is added in priority order and whatever does not fit is listed by id, never
-dropped silently. Python 3.10+, standard library only.
+dropped; everything else is added in priority order. Whatever does not fit is counted, the first 12 ids
+are listed, and a blocking question that was cut still makes the receipt say ASK_USER.
+Python 3.10+, standard library only.
 
 Exit codes: 0 pack printed, 2 usage error or unknown task.
 """
@@ -380,7 +381,8 @@ def build_pack(
         omitted = [u.label for u in units if id(u) not in included_keys]
         decisions = [u.meta["id"] for u in included if u.section == "decisions"]
         questions = sorted(u.meta["id"] for u in included if u.section == "questions")
-        blocking = sorted(u.meta["id"] for u in included if u.section == "questions" and u.meta["blocking"])
+        # A blocking question stops the receipt even when the byte budget left it out of the pack.
+        blocking = sorted(u.meta["id"] for u in units if u.section == "questions" and u.meta["blocking"])
         receipt = _receipt(row, core, kb_files, spec_list, decisions, questions, blocking, stale, spec_conflicts, missing, summaries, len(omitted))
         parts = [header, task_text]
         for section in section_order:

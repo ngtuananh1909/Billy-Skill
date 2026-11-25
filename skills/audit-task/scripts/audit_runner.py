@@ -111,16 +111,24 @@ def main():
     if args.commit_sha:
         manifest_data["target_sha"] = args.commit_sha
 
-    # 2. Load evidence records
+    # 2. Load evidence records. A line that is not a JSON object is reported, never skipped: a truncated
+    # line may be the failing command the verdict depends on.
     evidence_records = []
+    evidence_load_errors = []
     if args.evidence_file and args.evidence_file.is_file():
-        for line in args.evidence_file.read_text(encoding="utf-8").splitlines():
+        for number, line in enumerate(args.evidence_file.read_text(encoding="utf-8").splitlines(), start=1):
             line = line.strip()
-            if line:
-                try:
-                    evidence_records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as error:
+                evidence_load_errors.append(f"INVALID_EVIDENCE_LINE: {args.evidence_file.name} line {number} is not valid JSON ({error.msg})")
+                continue
+            if not isinstance(record, dict):
+                evidence_load_errors.append(f"INVALID_EVIDENCE_LINE: {args.evidence_file.name} line {number} is not a JSON object")
+                continue
+            evidence_records.append(record)
 
     # 3. Load findings
     findings = []
@@ -140,6 +148,9 @@ def main():
         findings_data=findings,
         workspace_root=workspace_root if not args.stale else None,
     )
+    if evidence_load_errors:
+        is_valid = False
+        validation_errors = [*evidence_load_errors, *validation_errors]
 
     # 5. Derive verdict
     blocked_reason = args.blocked
@@ -169,9 +180,14 @@ def main():
         is_stale=args.stale,
     )
 
-    # 5b. Rules that make the evidence unusable abort the run before any attempt directory exists.
-    aborting = [e for e in validation_errors if e.startswith(("INVALID_COMMAND_RECORD", "UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN"))]
-    if aborting:
+    # 5b. Rules that make the evidence unusable abort the run before any attempt directory exists. A recorded
+    # blocker or a stale audit still gets its attempt: those are the cases where the evidence is unusable.
+    aborting = [
+        e
+        for e in validation_errors
+        if e.startswith(("INVALID_COMMAND_RECORD", "UNJUSTIFIED_NA_FOR_APPLICABLE_DOMAIN", "INVALID_EVIDENCE_LINE", "UNKNOWN_EVIDENCE_TYPE"))
+    ]
+    if aborting and not (blocked_reason or args.stale):
         for error in aborting:
             print(f"ABORTED: {error}", file=sys.stderr)
         print("No attempt directory was created. Fix the evidence and run again.", file=sys.stderr)

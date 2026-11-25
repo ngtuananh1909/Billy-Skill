@@ -383,6 +383,7 @@
           "repo": "smart5-backend",
           "patterns": [
             "app/modules/*/policy.py",
+            "app/modules/auth/dependencies.py",
             "app/modules/users/**",
             "app/api/v1/endpoints/auth.py",
             "app/api/v1/endpoints/users.py",
@@ -559,7 +560,9 @@
           "repo": "smart5-backend",
           "patterns": [
             "app/api/**",
-            "app/modules/*/schemas.py"
+            "app/modules/*/schemas.py",
+            "app/main.py",
+            "app/core/errors.py"
           ]
         },
         {
