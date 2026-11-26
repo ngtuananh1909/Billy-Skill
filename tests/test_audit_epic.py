@@ -65,9 +65,10 @@ class TestEpicScopeResolution(unittest.TestCase):
         self.assertFalse(validate_epic_id("INVALID"))
 
     def test_invalid_epic_id_returns_invalid_epic(self):
-        res = resolve_epic_scope(REPO_ROOT.parent, "INVALID_ID")
-        self.assertIn("error", res)
-        self.assertEqual(res.get("error_type"), "INVALID_EPIC")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = resolve_epic_scope(Path(tmpdir), "INVALID_ID")
+            self.assertIn("error", res)
+            self.assertEqual(res.get("error_type"), "INVALID_EPIC")
 
     def test_missing_spec_returns_invalid_epic(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -440,12 +441,37 @@ class TestArtifactRenderingAndRunner(unittest.TestCase):
         self.assertIn("`EPIC_READY`", md)
 
     def test_live_workspace_e01_dry_run(self):
-        ws_root = REPO_ROOT.parent
-        res = run_epic_audit("E01", workspace_root=ws_root, dry_run=True)
-        # E01 currently has tasks E01-003..008 in BACKLOG, or working tree is dirty during development -> INCOMPLETE or BLOCKED
-        self.assertEqual(res["epic_id"], "E01")
-        self.assertIn(res["verdict"], ("INCOMPLETE", "BLOCKED"))
-        self.assertIn(res["proposed_status"], ("EPIC_INCOMPLETE", "BLOCKED"))
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws_root = Path(tmpdir)
+            docs_dir = ws_root / "smart5-docs"
+            (docs_dir / "specs").mkdir(parents=True)
+            (docs_dir / "agent-work").mkdir(parents=True)
+
+            (docs_dir / "specs" / "SPEC-E01.md").write_text(
+                "# SPEC-E01 — Authentication and Session\n\n"
+                "### 3. Acceptance Criteria (E01)\n"
+                "- **AC-E01-1 (Account Ingestion)**: Uploading a valid CSV/XLSX imports accounts.\n",
+                encoding="utf-8",
+            )
+            shutil.copy2(
+                REPO_ROOT / "tests" / "fixtures" / "tasks_168_snapshot.md",
+                docs_dir / "agent-work" / "TASKS.md",
+            )
+
+            # Initialize a clean git repository so cleanliness checks pass deterministically
+            subprocess.run(["git", "-C", str(docs_dir), "init"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(docs_dir), "config", "user.email", "test@example.com"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(docs_dir), "config", "user.name", "Test User"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(docs_dir), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(docs_dir), "commit", "-m", "Seed fixture"], check=True, capture_output=True)
+
+            res = run_epic_audit("E01", workspace_root=ws_root, dry_run=True)
+            # Snapshot has tasks E01-003..008 in BACKLOG -> deterministic INCOMPLETE / EPIC_INCOMPLETE
+            self.assertEqual(res["epic_id"], "E01")
+            self.assertEqual(res["verdict"], "INCOMPLETE")
+            self.assertEqual(res["proposed_status"], "EPIC_INCOMPLETE")
 
 
 if __name__ == "__main__":

@@ -20,8 +20,7 @@ import tempfile
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-USER_HOME = Path.home()
-GLOBAL_GEMINI_DIR = USER_HOME / ".gemini"
+GLOBAL_GEMINI_DIR = REPO_ROOT / "tests" / "fixtures" / "gemini_global"
 GLOBAL_RULES_DIR = GLOBAL_GEMINI_DIR / "config" / "rules"
 ROUTING_RULE_FILE = GLOBAL_RULES_DIR / "swarm-model-routing.md"
 AGENTS_MD_FILE = GLOBAL_GEMINI_DIR / "AGENTS.md"

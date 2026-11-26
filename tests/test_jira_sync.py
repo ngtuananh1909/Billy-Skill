@@ -284,105 +284,103 @@ class TestJiraSyncEngine(unittest.TestCase):
         self.assertIn("Write error on TASK-E00-007", res2["error"])
 
     def test_real_smart5_docs_fixture_parsing(self):
-        """Test parsing of the actual project smart5-docs repository."""
-        real_docs = REPO_ROOT.parent / "smart5-docs"
-        if real_docs.is_dir():
-            engine = JiraSyncEngine(docs_dir=real_docs, status_map_path=self.status_map_path)
-            tasks, skips = engine.parse_tasks_md()
-            self.assertEqual(len(tasks), 168)
-            epics = [t for t in tasks if t["issue_type"] == "Epic"]
-            self.assertEqual(len(epics), 18)
-            regular_tasks = [t for t in tasks if t["issue_type"] == "Task"]
-            self.assertEqual(len(regular_tasks), 150)
-            self.assertEqual(len(skips), 0)
+        """Test parsing of the hermetic 168-item smart5-docs TASKS.md snapshot."""
+        fixture_tasks = REPO_ROOT / "tests" / "fixtures" / "tasks_168_snapshot.md"
+        shutil.copy2(fixture_tasks, self.agent_work / "TASKS.md")
 
-            # Check topological order: all Epics before Tasks
-            first_task_idx = next(i for i, t in enumerate(tasks) if t["issue_type"] == "Task")
-            last_epic_idx = max(i for i, t in enumerate(tasks) if t["issue_type"] == "Epic")
-            self.assertLess(last_epic_idx, first_task_idx)
+        engine = JiraSyncEngine(docs_dir=self.docs_dir, status_map_path=self.status_map_path)
+        tasks, skips = engine.parse_tasks_md()
+        self.assertEqual(len(tasks), 168)
+        epics = [t for t in tasks if t["issue_type"] == "Epic"]
+        self.assertEqual(len(epics), 18)
+        regular_tasks = [t for t in tasks if t["issue_type"] == "Task"]
+        self.assertEqual(len(regular_tasks), 150)
+        self.assertEqual(len(skips), 0)
 
-            task_ids = [t["task_id"] for t in tasks]
-            self.assertIn("E00", task_ids)
-            self.assertIn("E17", task_ids)
-            self.assertIn("TASK-E00-001", task_ids)
-            self.assertIn("TASK-E00-006", task_ids)
-            self.assertIn("TASK-E00-007", task_ids)
-            self.assertIn("TASK-E00-008", task_ids)
-            self.assertIn("TASK-E17-008", task_ids)
+        # Check topological order: all Epics before Tasks
+        first_task_idx = next(i for i, t in enumerate(tasks) if t["issue_type"] == "Task")
+        last_epic_idx = max(i for i, t in enumerate(tasks) if t["issue_type"] == "Epic")
+        self.assertLess(last_epic_idx, first_task_idx)
+
+        task_ids = [t["task_id"] for t in tasks]
+        self.assertIn("E00", task_ids)
+        self.assertIn("E17", task_ids)
+        self.assertIn("TASK-E00-001", task_ids)
+        self.assertIn("TASK-E00-006", task_ids)
+        self.assertIn("TASK-E00-007", task_ids)
+        self.assertIn("TASK-E00-008", task_ids)
+        self.assertIn("TASK-E17-008", task_ids)
 
     def test_production_dry_run_isolates_sync_test_issues(self):
         """Test production dry-run ignores isolated test issues in Jira remote state."""
-        real_docs = REPO_ROOT.parent / "smart5-docs"
-        real_tasks_file = real_docs / "agent-work" / "TASKS.md"
-        if real_tasks_file.is_file():
-            # Copy canonical TASKS.md to isolated test dir to ensure clean mapping state
-            tasks_content = real_tasks_file.read_text(encoding="utf-8")
-            (self.agent_work / "TASKS.md").write_text(tasks_content, encoding="utf-8")
-            (self.agent_work / "CURRENT.md").write_text("task: None\n", encoding="utf-8")
+        fixture_tasks = REPO_ROOT / "tests" / "fixtures" / "tasks_168_snapshot.md"
+        # Copy canonical snapshot TASKS.md to isolated test dir to ensure clean mapping state
+        shutil.copy2(fixture_tasks, self.agent_work / "TASKS.md")
+        (self.agent_work / "CURRENT.md").write_text("task: None\n", encoding="utf-8")
 
-            mock_jira = {
-                "connector_available": True,
-                "connector_type": "MOCK",
-                "issues": {
-                    "SMART5-1": {
-                        "key": "SMART5-1",
-                        "status": "Backlog",
-                        "planned_owner": "Billy",
-                        "labels": ["sync-test", "source-smart5-docs", "test-only"],
-                        "is_test": True,
-                    },
-                    "SMART5-2": {
-                        "key": "SMART5-2",
-                        "status": "Backlog",
-                        "planned_owner": "Billy",
-                        "labels": ["sync-test", "source-smart5-docs", "test-only"],
-                        "is_test": True,
-                    },
-                    "SMART5-3": {
-                        "key": "SMART5-3",
-                        "status": "Backlog",
-                        "planned_owner": "Billy",
-                        "labels": ["sync-test", "source-smart5-docs", "test-only"],
-                        "is_test": True,
-                    },
-                }
+        mock_jira = {
+            "connector_available": True,
+            "connector_type": "MOCK",
+            "issues": {
+                "SMART5-1": {
+                    "key": "SMART5-1",
+                    "status": "Backlog",
+                    "planned_owner": "Billy",
+                    "labels": ["sync-test", "source-smart5-docs", "test-only"],
+                    "is_test": True,
+                },
+                "SMART5-2": {
+                    "key": "SMART5-2",
+                    "status": "Backlog",
+                    "planned_owner": "Billy",
+                    "labels": ["sync-test", "source-smart5-docs", "test-only"],
+                    "is_test": True,
+                },
+                "SMART5-3": {
+                    "key": "SMART5-3",
+                    "status": "Backlog",
+                    "planned_owner": "Billy",
+                    "labels": ["sync-test", "source-smart5-docs", "test-only"],
+                    "is_test": True,
+                },
             }
-            engine = JiraSyncEngine(docs_dir=self.docs_dir, status_map_path=self.status_map_path, mock_jira_state=mock_jira)
-            plan = engine.generate_dry_run_plan(mode="all")
+        }
+        engine = JiraSyncEngine(docs_dir=self.docs_dir, status_map_path=self.status_map_path, mock_jira_state=mock_jira)
+        plan = engine.generate_dry_run_plan(mode="all")
 
-            # Must have 168 operations, all CREATE
-            self.assertEqual(plan["summary_counts"]["total_tasks_evaluated"], 168)
-            self.assertEqual(plan["summary_counts"]["create"], 168)
-            self.assertEqual(plan["summary_counts"]["update"], 0)
-            self.assertEqual(plan["summary_counts"]["transition"], 0)
-            self.assertEqual(plan["summary_counts"]["no_op"], 0)
-            self.assertEqual(plan["summary_counts"]["skipped"], 0)
+        # Must have 168 operations, all CREATE
+        self.assertEqual(plan["summary_counts"]["total_tasks_evaluated"], 168)
+        self.assertEqual(plan["summary_counts"]["create"], 168)
+        self.assertEqual(plan["summary_counts"]["update"], 0)
+        self.assertEqual(plan["summary_counts"]["transition"], 0)
+        self.assertEqual(plan["summary_counts"]["no_op"], 0)
+        self.assertEqual(plan["summary_counts"]["skipped"], 0)
 
-            # Check owner breakdown
-            owners = {}
-            for op in plan["operations"]:
-                o = op["proposed_after_state"]["planned_owner"]
-                owners[o] = owners.get(o, 0) + 1
-            self.assertEqual(owners.get("Billy"), 122)
-            self.assertEqual(owners.get("DuyTan"), 24)
-            self.assertEqual(owners.get("TanPhat"), 22)
-            self.assertNotIn("HISTORICAL:claude", owners)
-            self.assertNotIn("HISTORICAL:worker_e00_1", owners)
+        # Check owner breakdown
+        owners = {}
+        for op in plan["operations"]:
+            o = op["proposed_after_state"]["planned_owner"]
+            owners[o] = owners.get(o, 0) + 1
+        self.assertEqual(owners.get("Billy"), 122)
+        self.assertEqual(owners.get("DuyTan"), 24)
+        self.assertEqual(owners.get("TanPhat"), 22)
+        self.assertNotIn("HISTORICAL:claude", owners)
+        self.assertNotIn("HISTORICAL:worker_e00_1", owners)
 
-            # Check target status breakdown
-            target_statuses = {}
-            for op in plan["operations"]:
-                st = op["proposed_after_state"]["status"]
-                target_statuses[st] = target_statuses.get(st, 0) + 1
-            self.assertEqual(target_statuses.get("Backlog"), 153)
-            self.assertEqual(target_statuses.get("Done"), 14)
-            self.assertEqual(target_statuses.get("Audit"), 1)
+        # Check target status breakdown
+        target_statuses = {}
+        for op in plan["operations"]:
+            st = op["proposed_after_state"]["status"]
+            target_statuses[st] = target_statuses.get(st, 0) + 1
+        self.assertEqual(target_statuses.get("Backlog"), 153)
+        self.assertEqual(target_statuses.get("Done"), 14)
+        self.assertEqual(target_statuses.get("Audit"), 1)
 
-            # Ensure zero sync-test issues matched
-            op_keys = [op.get("jira_key") for op in plan["operations"]]
-            self.assertNotIn("SMART5-1", op_keys)
-            self.assertNotIn("SMART5-2", op_keys)
-            self.assertNotIn("SMART5-3", op_keys)
+        # Ensure zero sync-test issues matched
+        op_keys = [op.get("jira_key") for op in plan["operations"]]
+        self.assertNotIn("SMART5-1", op_keys)
+        self.assertNotIn("SMART5-2", op_keys)
+        self.assertNotIn("SMART5-3", op_keys)
 
 
 if __name__ == "__main__":
