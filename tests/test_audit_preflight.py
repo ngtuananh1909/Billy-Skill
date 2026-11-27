@@ -836,20 +836,46 @@ class TestKbPins(PreflightFixture):
         self.assertEqual(self.status_of(report, "KB_PINS"), "WARN")
         self.assertIn("KB Impact", self.message_of(report, "KB_PINS"))
 
-    def test_task_records_in_docs_agent_work_do_not_count(self):
+    def decisions_scenario(self, impact: str, *, edit: bool):
+        """A task whose docs branch appends a DEC-AW record to the pinned DECISIONS.md, or edits the existing one."""
         pins = ("KB-CORE-001", "smart5-docs", "agent-work/DECISIONS.md", "0" * 64)
         info = self.build(
             repo_cell=self.KB_CELL,
-            plan_text=plan_header(classification="LIGHT", kb_impact="NONE"),
+            plan_text=plan_header(classification="LIGHT", kb_impact=impact),
             repo_files={"smart5-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(pins)}},
             branch_work={"Smart5-Skill": {"CHANGELOG.md": "c\n"}},
         )
         docs = info["docs"]
+        decisions = docs / "agent-work" / "DECISIONS.md"
+        current = decisions.read_text(encoding="utf-8")
         git(docs, "switch", "-c", "task")
-        (docs / "agent-work" / "DECISIONS.md").write_text("### DEC-AW-001\nnew\n", encoding="utf-8")
+        if edit:
+            changed = current.replace("(Gate B)", "(Gate B, reworded)", 1)
+            self.assertNotEqual(changed, current)
+        else:
+            changed = current + "### DEC-AW-002 — Approval of Gate C Audit TASK-E00-001\n- **Decision**: APPROVED.\n"
+        decisions.write_text(changed, encoding="utf-8")
         git(docs, "add", "-A")
         git(docs, "commit", "-m", "decision")
-        self.assertEqual(self.status_of(self.run_preflight(), "KB_PINS"), "PASS")
+        return self.run_preflight()
+
+    def test_an_appended_decision_record_warns(self):
+        """EPIC-E03-F13: the pin on DECISIONS.md was never checked. An append only warns, whatever the KB Impact."""
+        report = self.decisions_scenario("NONE", edit=False)
+        self.assertEqual(self.status_of(report, "KB_PINS"), "WARN", self.message_of(report, "KB_PINS"))
+        self.assertIn("KB-CORE-001", self.message_of(report, "KB_PINS"))
+        self.assertIn("append", self.message_of(report, "KB_PINS"))
+
+    def test_an_edited_decision_record_fails_under_none(self):
+        report = self.decisions_scenario("NONE", edit=True)
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL", self.message_of(report, "KB_PINS"))
+        self.assertIn("KB-CORE-001", self.message_of(report, "KB_PINS"))
+
+    def test_an_appended_ledger_needs_no_repin(self):
+        """The stale pin and the missing KB commit do not matter when DECISIONS.md only grew."""
+        report = self.decisions_scenario("UPDATE_REQUIRED", edit=False)
+        self.assertIn(self.status_of(report, "KB_PINS"), ("PASS", "WARN"), self.message_of(report, "KB_PINS"))
+        self.assertNotIn("stale", self.message_of(report, "KB_PINS"))
 
     def test_a_pin_on_a_deleted_file_is_stale(self):
         pins = [("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text("v1\n"))]
@@ -1294,6 +1320,12 @@ class TestSkillGateSelection(PreflightFixture):
         for module in ("tests.test_report_compaction", "tests.test_audit_engine_changes"):
             self.assertIn(module, targeted)
 
+    def test_the_ledger_guard_tests_run_for_each_skill_that_ships_the_guard(self):
+        for skill in ("pick-task", "audit-task", "safe-git-pr"):
+            with self.subTest(skill=skill):
+                modules = pf._skill_test_modules([pf.Change(pf.REPO_SKILL, f"core-skills/{skill}/scripts/ledger_merge_guard.py", "M")])
+                self.assertIn("tests.test_ledger_merge_guard", modules)
+
     def test_a_deleted_test_file_is_not_selected(self):
         self.build(repo_cell="Tooling (Smart5-Skill)", repo_files={"Smart5-Skill": {"tests/test_gone.py": "x = 1\n"}})
         repo = self.ws / "Smart5-Skill"
@@ -1363,6 +1395,123 @@ class TestRunnerAcceptsAgreedUndeclaredPaths(PreflightFixture):
         self.build_with_undeclared_file()
         _audits, result = self.run_runner("--accept-undeclared", "smart5-backend:app/zzz/x.py")
         self.assertIn("[PASS] PLAN_SCOPE", result.stderr, result.stderr)
+
+
+class TestGovernanceLedgers(PreflightFixture):
+    """Governance ledgers reach the preflight; only generated records stay out (TASK-E00-015, EPIC-E03-F13)."""
+
+    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    GENERATED = ("audits", "reviews", "plans", "epic-audits", "evidence")
+
+    @staticmethod
+    def docs_branch(docs: Path, files: dict[str, str], *, append: bool = False) -> None:
+        """Commit `files` on a docs task branch; `append` adds the text to the file instead of replacing it."""
+        if git(docs, "branch", "--show-current") != "task":
+            git(docs, "switch", "-c", "task")
+        for rel, content in files.items():
+            target = docs / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            existing = target.read_text(encoding="utf-8") if append and target.is_file() else ""
+            target.write_text(existing + content, encoding="utf-8")
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "docs work")
+
+    def write_review(self, docs: Path, repositories: dict) -> None:
+        payload = {
+            "schema_version": 1, "task_id": TASK, "attempt": 1, "verdict": "APPROVED_TO_COMMIT", "classification": "LIGHT",
+            "combined_fingerprint": COMBINED, "semantic_review": None, "repositories": repositories,
+        }
+        directory = docs / "agent-work" / "reviews" / TASK
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "review-attempt-001.json").write_text(json.dumps(payload), encoding="utf-8")
+        (directory / "review-attempt-001.md").write_text("# review\n", encoding="utf-8")
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "review")
+
+    def docs_only_ledger_task(self) -> dict:
+        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:README.md"))
+        self.docs_branch(info["docs"], {"agent-work/DECISIONS.md": "### DEC-AW-002 — Approval of Gate C\n- **Decision**: APPROVED.\n"}, append=True)
+        return info
+
+    def test_generated_records_stay_excluded(self):
+        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:README.md"))
+        self.docs_branch(info["docs"], {f"agent-work/{folder}/sample/record.md": "record\n" for folder in self.GENERATED})
+        diff = pf.read_task_diff(self.ws, pf.PlanHeader(), [pf.REPO_DOCS])
+        self.assertEqual(diff.changes, [])
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "SKIP", self.message_of(report, "REVIEW_PRESENT"))
+
+    def test_a_docs_only_ledger_change_needs_a_review(self):
+        """TASK-E03-011-F02: a DECISIONS.md-only change skipped the review check with 'no changed files'."""
+        info = self.docs_only_ledger_task()
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL", self.message_of(report, "REVIEW_PRESENT"))
+        self.assertIn("no pre-commit review", self.message_of(report, "REVIEW_PRESENT"))
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
+        # The review the reviewer now writes lists the ledger outside its bound files.
+        docs = info["docs"]
+        empty = workspace_state_module.content_fingerprint(docs, [], rev="HEAD")
+        self.write_review(docs, {pf.REPO_DOCS: {"files": [], "ledger_files": ["agent-work/DECISIONS.md"], "content_fingerprint": empty, "head": "x", "merge_base": "y"}})
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "PASS", self.message_of(report, "REVIEW_PRESENT"))
+
+    def test_the_audit_manifest_sees_the_ledger_change(self):
+        from resolve_task_scope import resolve_scope
+
+        self.docs_only_ledger_task()
+        manifest = resolve_scope(self.ws, TASK)
+        self.assertNotIn("NO_CHANGES", [signal["id"] for signal in manifest["risk_signals"]], manifest["risk_signals"])
+        self.assertEqual(manifest["classification_computed"], "LIGHT")
+
+    def test_ledger_edits_after_review_keep_it_valid(self):
+        """The checkpoint edits TASKS.md and DECISIONS.md after the review; an older sidecar never listed them."""
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        backend = self.ws / "smart5-backend"
+        paths = ["app/modules/cycles/schemas.py"]
+        actual = workspace_state_module.content_fingerprint(backend, paths, rev="HEAD")
+        self.write_review(info["docs"], {"smart5-backend": {"files": paths, "content_fingerprint": actual, "head": "x", "merge_base": "y"}})
+        self.docs_branch(
+            info["docs"],
+            {"agent-work/TASKS.md": "\nCheckpoint note.\n", "agent-work/DECISIONS.md": "### DEC-AW-002 — Gate C\n- **Decision**: APPROVED.\n"},
+            append=True,
+        )
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "PASS", self.message_of(report, "REVIEW_PRESENT"))
+
+    def test_governance_ledgers_need_no_declaration(self):
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.docs_branch(
+            info["docs"],
+            {
+                "agent-work/TASKS.md": "\nCheckpoint note.\n",
+                "agent-work/DECISIONS.md": "### DEC-AW-002 — Gate C\n- **Decision**: APPROVED.\n",
+                "agent-work/TRACEABILITY.md": "| AC | Test |\n",
+                "agent-work/QUESTIONS.md": "## Q1\n",
+            },
+            append=True,
+        )
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
+
+    def test_a_goal_md_pin_is_caught(self):
+        """EPIC-E03-F13: KB-CORE-003 pins GOAL.md, which the old agent-work filter hid from KB_PINS."""
+        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:agent-work/GOAL.md", kb_impact="NONE"))
+        docs = info["docs"]
+        (docs / "agent-work" / "GOAL.md").write_text("goal v1\n", encoding="utf-8")
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "goal")
+        pin = {
+            "kb_id": "KB-CORE-003",
+            "source_refs": [
+                {"repo": "smart5-docs", "path": "agent-work/GOAL.md", "commit_sha": "a" * 40, "content_sha256": sha256_text("goal v1\n"),
+                 "working_tree_state": "clean", "verified_at": "2026-11-25T00:00:00Z"}
+            ],
+        }
+        make_repo(self.ws / "smart5-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": [pin]})})
+        self.docs_branch(docs, {"agent-work/GOAL.md": "goal v2\n"})
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL", self.message_of(report, "KB_PINS"))
+        self.assertIn("KB-CORE-003", self.message_of(report, "KB_PINS"))
 
 
 class TestSwarmRoutingModuleIsAdvisory(unittest.TestCase):

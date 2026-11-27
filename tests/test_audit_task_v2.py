@@ -415,5 +415,79 @@ class TestAuditTaskV2(unittest.TestCase):
         self.assertEqual(status, "AUDIT_FAIL")
 
 
+class TestEvidenceRedaction(unittest.TestCase):
+    """TASK-E03-011 attempt-002 committed a PostgreSQL DSN password in its evidence (EPIC-E03-F04, TASK-E00-015)."""
+
+    SECRET = "hunter2pg"
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.root = Path(self.temp_dir.name)
+
+    def test_dsn_password_is_masked(self):
+        for dsn in (
+            f"postgresql+asyncpg://smart5:{self.SECRET}@db:5432/smart5",
+            f"postgresql://smart5:p%40{self.SECRET}@localhost/smart5",
+        ):
+            with self.subTest(dsn=dsn):
+                clean, count = redact_sensitive_data(f"connecting to {dsn} now")
+                self.assertNotIn(self.SECRET, clean)
+                self.assertIn("://smart5:***@", clean)
+                self.assertEqual(count, 1)
+        self.assertEqual(redact_sensitive_data("see https://example.org/path and git@github.com:org/repo"), ("see https://example.org/path and git@github.com:org/repo", 0))
+
+    def test_password_env_assignment_is_masked(self):
+        clean, count = redact_sensitive_data(f"PGPASSWORD={self.SECRET} psql -h db && POSTGRES_PASSWORD={self.SECRET}x up")
+        self.assertNotIn(self.SECRET, clean)
+        self.assertIn("PGPASSWORD=***", clean)
+        self.assertIn("POSTGRES_PASSWORD=***", clean)
+        self.assertEqual(count, 2)
+
+    def test_the_recorded_command_is_masked_and_counted(self):
+        from capture_command_evidence import capture_command
+
+        evidence = self.root / "evidence.jsonl"
+        command = f"echo postgresql://smart5:{self.SECRET}@db/smart5"
+        record = capture_command(self.root, command, "CMD-PG", "smart5-backend", output_file=evidence)
+        self.assertEqual(record["exit_code"], 0)
+        self.assertNotIn(self.SECRET, record["command"])
+        self.assertEqual(record["redacted_tokens_count"], 2)
+        self.assertNotIn(self.SECRET, evidence.read_text(encoding="utf-8"))
+
+    def test_attempt_files_never_hold_a_dsn_password(self):
+        audits = self.root / "audits"
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps({"schema_version": 2, "task_id": "TASK-E03-011", "is_eligible": True, "repositories": {}}), encoding="utf-8")
+        evidence = self.root / "evidence.jsonl"
+        records = [
+            {
+                "type": "command_evidence", "command_id": "CMD-PG", "repository": "smart5-backend",
+                "command": f"psql postgresql://smart5:{self.SECRET}@db/x", "commit_sha": "a" * 40, "exit_code": 0,
+                "passed": 1, "failed": 0, "skipped": 0, "status": "EXECUTED",
+            },
+            {
+                "type": "domain_coverage", "domain": "Database & Migrations", "status": "COVERED",
+                "evidence_refs": ["smart5-backend:alembic/versions/0005.py:1-20"], "notes": f"ran with PGPASSWORD={self.SECRET}",
+            },
+        ]
+        evidence.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        result = subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "audit_runner.py"), "--task-id", "TASK-E03-011", "--audits-dir", str(audits),
+                "--manifest-file", str(manifest), "--evidence-file", str(evidence), "--blocked", "fixture without a workspace",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        attempt = audits / "TASK-E03-011" / "attempt-001"
+        self.assertTrue(attempt.is_dir(), result.stdout + result.stderr)
+        for name in ("evidence.jsonl", "report.md"):
+            with self.subTest(file=name):
+                text = (attempt / name).read_text(encoding="utf-8")
+                self.assertNotIn(self.SECRET, text)
+        self.assertIn("smart5:***@", (attempt / "evidence.jsonl").read_text(encoding="utf-8"))
+        self.assertIn("CMD-PG", (attempt / "report.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

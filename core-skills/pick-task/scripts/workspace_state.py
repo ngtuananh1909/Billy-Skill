@@ -208,6 +208,23 @@ _NO_SPEC_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na"}
 _SPEC_ID_RE = re.compile(r"SPEC-E\d{2}(?:-[A-Z0-9]+)*")
 
 
+# Task records under smart5-docs/agent-work. Generated records (plans, audits, reviews, evidence) are written
+# around a task and are never its reviewed content. The governance ledgers are content: a task that changes
+# them is reviewed and its KB pins are checked (TASK-E00-015). Every other agent-work file is an ordinary file.
+GENERATED_RECORD_DIRS = ("audits", "reviews", "plans", "epic-audits", "evidence")
+GOVERNANCE_LEDGERS = ("DECISIONS.md", "TASKS.md", "TRACEABILITY.md", "QUESTIONS.md")
+
+
+def is_generated_record(repo: str, path: str) -> bool:
+    """True for smart5-docs agent-work/{audits,reviews,plans,epic-audits,evidence}/ files."""
+    return repo == REPO_DOCS and any(path.startswith(f"agent-work/{folder}/") for folder in GENERATED_RECORD_DIRS)
+
+
+def is_governance_ledger(repo: str, path: str) -> bool:
+    """True for smart5-docs agent-work/{DECISIONS,TASKS,TRACEABILITY,QUESTIONS}.md."""
+    return repo == REPO_DOCS and path in {f"agent-work/{name}" for name in GOVERNANCE_LEDGERS}
+
+
 def spec_ids(spec_cell: str | None) -> list[str]:
     """Return the SPEC ids named by a ledger Spec cell. '—', 'None' and 'TBD…' name no SPEC."""
     value = (spec_cell or "").strip().strip("`").strip()
