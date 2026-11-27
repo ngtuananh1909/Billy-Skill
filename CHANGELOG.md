@@ -31,6 +31,7 @@ Governance-ledger guards (TASK-E00-015, DEC-AW-061, DEC-AW-062): a merge can no 
 - **`sync_main.py`** prints a notice when the local-only `CURRENT.md` is missing.
 
 ### Fixed
+- **`audit-epic` runner (TASK-E00-016, E03 Gate D B3: EPIC-E03-F09..F12)**: traces all epic-owned SPEC tables, addenda, and `Linked Acceptance Criteria` rows (preserving 3-part IDs, rejecting missing named SPECs with `INVALID_EPIC`, mapping via `TRACEABILITY.md` columns then Spec cell without number heuristics); fails closed (`BLOCKED`) on 0 criteria, `NOT_RUN`/`BLOCKED` gates/scans, or missing/invalid `--craftsmanship` / `--findings` inputs; renders Section 6 from `--craftsmanship` (`UNKNOWN` when absent); runs real Phase 4 gates (`B1..B4` with `pg_test_run.py`, `F1..F4`, `G1`) sequentially by default and supports `--skip-gates`; runs `H1` attribution scan across all 6 manifest repositories from the earliest epic commit date (or `--since`); verifies commit ancestry for every repository in each task manifest; freezes all 6 repositories; and keeps `--dry-run` completely write-free.
 - `resolve_task_scope.py` matched task IDs by substring; it now matches the Task column exactly.
 - The attribution scan flags attribution phrases only, not every mention of an assistant name.
 - A docs-only change to a governance ledger exited 2 in `task_reviewer.py` ("no changed files") and skipped `REVIEW_PRESENT` (TASK-E03-011-F02), and pins on `DECISIONS.md` and `GOAL.md` were never checked (EPIC-E03-F13).

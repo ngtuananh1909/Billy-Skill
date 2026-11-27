@@ -16,6 +16,7 @@ Captures the frozen environmental snapshot and scope of the audit.
   "schema_version": 2,
   "epic_id": "E01",
   "spec_id": "SPEC-E01",
+  "spec_sha256": "...",
   "title": "Authentication & Session Management",
   "attempt": 1,
   "auditor": {
@@ -53,8 +54,33 @@ Captures the frozen environmental snapshot and scope of the audit.
       "branch": "main",
       "commit_sha": "d4e5f67890123456789abcdef0123456789abc",
       "clean": true
+    },
+    {
+      "name": "smart5-kb",
+      "path": "smart5-kb",
+      "branch": "main",
+      "commit_sha": "e5f67890123456789abcdef0123456789abcd",
+      "clean": true
+    },
+    {
+      "name": "Smart5-Skill",
+      "path": "Smart5-Skill",
+      "branch": "main",
+      "commit_sha": "f67890123456789abcdef0123456789abcde",
+      "clean": true
     }
   ],
+  "spec_files": [
+    {
+      "spec_id": "SPEC-E01",
+      "path": "smart5-docs/specs/SPEC-E01.md",
+      "sha256": "..."
+    }
+  ],
+  "ignored_specs": [],
+  "task_specs": {
+    "TASK-E01-001": ["SPEC-E01"]
+  },
   "task_ids": [
     "TASK-E01-001",
     "TASK-E01-002",
@@ -62,6 +88,7 @@ Captures the frozen environmental snapshot and scope of the audit.
   ]
 }
 ```
+Note: `repositories` freezes all present repositories among `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`, `smart5-kb`, and `Smart5-Skill`.
 
 ---
 
@@ -73,6 +100,10 @@ Evaluates each task declared in `TASKS.md` for this epic.
 {
   "total_tasks": 3,
   "completed_tasks": 3,
+  "ancestry_summary": {
+    "checks": 3,
+    "in_history": 3
+  },
   "tasks": [
     {
       "task_id": "TASK-E01-001",
@@ -84,6 +115,14 @@ Evaluates each task declared in `TASKS.md` for this epic.
       "audit_verdict": "PASS",
       "commit_sha": "a1b2c3d4e5f67890123456789abcdef012345678",
       "commit_in_target_history": true,
+      "ancestry_checks": [
+        {
+          "repo": "smart5-backend",
+          "commit_sha": "a1b2c3d4e5f67890123456789abcdef012345678",
+          "in_history": true,
+          "reason": ""
+        }
+      ],
       "evidence_valid": true
     }
   ]
@@ -103,11 +142,15 @@ Maps requirements from `specs/SPEC-E??.md` to tasks, code files, and automated t
 
 ```json
 {
+  "sources": {
+    "SPEC-E01": 4
+  },
   "total_criteria": 4,
   "verified_criteria": 4,
   "items": [
     {
       "ac_id": "AC-E01-01",
+      "spec_id": "SPEC-E01",
       "description": "User can log in with valid credentials and receive JWT access token",
       "implementing_tasks": ["TASK-E01-001"],
       "code_files": ["smart5-backend/app/services/auth_service.py"],
@@ -130,9 +173,10 @@ Status Values:
 Append-only log of real commands executed during Phase 4 integration checks.
 
 ```jsonl
-{"timestamp": "2026-11-17T08:05:00Z", "command": "docker compose -f smart5-gateway/docker-compose.yml config --quiet", "cwd": "/mnt/data/Documents/NCKH/NCKH-Ethostech", "exit_code": 0, "duration_ms": 320, "output_redacted": "", "passed": true}
-{"timestamp": "2026-11-17T08:05:05Z", "command": "uv run pytest tests/integration", "cwd": "smart5-backend", "exit_code": 0, "duration_ms": 4200, "output_redacted": "22 passed in 4.20s", "passed": true}
+{"check_id": "G1", "timestamp": "2026-11-17T08:05:00Z", "command": "docker compose config --quiet", "cwd": "/mnt/data/Documents/NCKH/NCKH-Ethostech/smart5-gateway", "exit_code": 0, "duration_ms": 320, "output_redacted": "", "status": "PASS", "reason": "", "passed": true}
+{"check_id": "B3", "timestamp": "2026-11-17T08:05:05Z", "command": "uv run --frozen pytest -q -p no:cacheprovider", "cwd": "/mnt/data/Documents/NCKH/NCKH-Ethostech/smart5-backend", "exit_code": 0, "duration_ms": 4200, "output_redacted": "22 passed in 4.20s", "status": "PASS", "reason": "", "passed": true}
 ```
+Status values: `PASS`, `FAIL`, `NOT_RUN` (`exit_code: null`), `BLOCKED`. `output_redacted` retains the redacted last 4000 characters and masks `://user:pass@` DSNs.
 
 ---
 
@@ -153,3 +197,27 @@ Structured list of findings identified across tasks and cross-repo boundaries.
   }
 ]
 ```
+
+---
+
+## 6. `craftsmanship.json`
+
+8-axis craftsmanship input (`--craftsmanship <json>`), copied into the attempt bundle when valid:
+
+```json
+{
+  "schema_version": 1,
+  "epic_id": "E01",
+  "axes": {
+    "layering": {"status": "PASS", "notes": "Layer boundaries intact.", "finding_ids": []},
+    "contracts": {"status": "PASS", "notes": "DTOs match.", "finding_ids": []},
+    "naming": {"status": "PASS", "notes": "Consistent domain terms.", "finding_ids": []},
+    "error_handling": {"status": "PASS", "notes": "Standard envelopes.", "finding_ids": []},
+    "type_safety": {"status": "PASS", "notes": "Strict types.", "finding_ids": []},
+    "test_quality": {"status": "PASS", "notes": "Real assertions.", "finding_ids": []},
+    "docs_sync": {"status": "PASS", "notes": "Specs and KB aligned.", "finding_ids": []},
+    "security": {"status": "PASS", "notes": "Auth guards intact.", "finding_ids": []}
+  }
+}
+```
+Axis `status` must be `PASS`, `PASS_WITH_WARNINGS` (must cite >=1 finding id), or `FAIL` (must cite >=1 `P0`-`P2` finding id), with non-empty `notes`.

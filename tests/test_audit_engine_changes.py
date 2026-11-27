@@ -750,8 +750,9 @@ class LedgerFixture(unittest.TestCase):
 class TestLedgerRepository(LedgerFixture):
     def test_a_tooling_task_is_checked_in_the_skill_repository_not_the_backend(self):
         sha = make_repo(self.ws / "Smart5-Skill", {"README.md": "x\n"})
+        docs_sha = make_repo(self.docs, {"README.md": "docs\n"})
         self.ledger_row("Tooling (Smart5-Skill)")
-        self.audit({"Smart5-Skill": {"target_sha": sha}, "smart5-docs": {"target_sha": "0" * 40}})
+        self.audit({"Smart5-Skill": {"target_sha": sha}, "smart5-docs": {"target_sha": docs_sha}})
         self.assertTrue(self.ledger()["commit_in_target_history"])
 
     def test_the_sha_is_checked_in_the_repository_the_audit_manifest_names(self):
