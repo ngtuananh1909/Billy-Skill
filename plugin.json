@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "smart5-agent-skills",
+  "displayName": "Smart5 Agent Skills",
+  "version": "1.0.0",
+  "description": "Standardized Multi-Agent Skills for Smart5 (NCKH-Ethostech)",
+  "publisher": "NCKH-Ethostech",
+  "engines": {
+    "antigravity": ">=1.0.0",
+    "claude": ">=1.0.0",
+    "codex": ">=1.0.0"
+  },
+  "categories": [
+    "Development",
+    "Workflow",
+    "Productivity"
+  ],
+  "skills": [
+    "core-skills/pick-task",
+    "core-skills/audit-task",
+    "core-skills/safe-git-pr",
+    "core-skills/jira-sync",
+    "core-skills/find-skill",
+    "core-skills/code-audit",
+    "core-skills/code-review",
+    "core-skills/project-init",
+    "core-skills/project-orchestrator",
+    "core-skills/project-skill-creator"
+  ]
+}

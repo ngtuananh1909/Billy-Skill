@@ -1,0 +1,829 @@
+{
+  "schema_version": 1,
+  "description": "Smart5 change classification rules (TASK-E00-013, DEC-AW-047). Vocabulary follows swarm-model-routing.md section 3: classes LIGHT, MEDIUM, HEAVY, CRITICAL and audit depth LOW, MEDIUM, HIGH. The word 'Tier' is not used, it names the AI pipeline.",
+  "classes": [
+    "LIGHT",
+    "MEDIUM",
+    "HEAVY",
+    "CRITICAL"
+  ],
+  "audit_depth": {
+    "LIGHT": "LOW",
+    "MEDIUM": "MEDIUM",
+    "HEAVY": "HIGH",
+    "CRITICAL": "HIGH"
+  },
+  "application_repos": [
+    "smart5-backend",
+    "smart5-frontend",
+    "smart5-gateway"
+  ],
+  "non_code_extensions": [
+    ".md",
+    ".txt",
+    ".rst",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico"
+  ],
+  "critical_paths": [
+    {
+      "id": "CRIT-MIGRATION",
+      "repo": "smart5-backend",
+      "patterns": [
+        "alembic/**"
+      ],
+      "reason": "Alembic migration or environment: data and schema changes are hard to reverse"
+    },
+    {
+      "id": "CRIT-SENSITIVE-MODULE",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/modules/auth/**",
+        "app/modules/users/**",
+        "app/modules/audit/**",
+        "app/modules/evidence/**",
+        "app/modules/jobs/**"
+      ],
+      "reason": "Authentication, RBAC, user lifecycle and PII, audit log, evidence or AI job code"
+    },
+    {
+      "id": "CRIT-MODEL-OR-POLICY",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/modules/*/models.py",
+        "app/modules/*/policy.py"
+      ],
+      "reason": "ORM model or authorization policy: schema and access rules"
+    },
+    {
+      "id": "CRIT-DB-LAYER",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/db/**"
+      ],
+      "reason": "Database base and engine layer"
+    },
+    {
+      "id": "CRIT-OPERATOR-CLI",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/cli/**"
+      ],
+      "reason": "Operator commands run with system privileges outside the HTTP layer"
+    },
+    {
+      "id": "CRIT-CORE-RUNTIME",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/core/config.py",
+        "app/core/database.py",
+        "app/core/errors.py",
+        "app/main.py",
+        "app/api/v1/router.py"
+      ],
+      "reason": "Settings and secrets defaults, transaction semantics, error envelope, application wiring"
+    },
+    {
+      "id": "CRIT-AUTHZ-ENDPOINT",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/api/v1/endpoints/auth.py",
+        "app/api/v1/endpoints/users.py",
+        "app/api/v1/endpoints/role_assignments.py",
+        "app/api/v1/endpoints/support_grants.py",
+        "app/api/v1/endpoints/organizations.py"
+      ],
+      "reason": "Endpoints that authenticate or authorize"
+    },
+    {
+      "id": "CRIT-BE-SUPPLY-CHAIN",
+      "repo": "smart5-backend",
+      "patterns": [
+        "pyproject.toml",
+        "uv.lock",
+        "Dockerfile",
+        ".env.example",
+        ".github/workflows/**"
+      ],
+      "reason": "Dependencies, container image, secrets template or CI"
+    },
+    {
+      "id": "CRIT-FE-SENSITIVE",
+      "repo": "smart5-frontend",
+      "patterns": [
+        "src/features/auth/**",
+        "src/features/rbac/**",
+        "src/features/users/**",
+        "src/features/support-grants/**",
+        "src/lib/api-client.ts",
+        "src/components/auth/**",
+        "src/app/router.tsx"
+      ],
+      "reason": "Session and token handling, login flows, role-gated UI, API client"
+    },
+    {
+      "id": "CRIT-FE-SUPPLY-CHAIN",
+      "repo": "smart5-frontend",
+      "patterns": [
+        "package.json",
+        "package-lock.json",
+        "Dockerfile",
+        "nginx.conf",
+        ".github/workflows/**"
+      ],
+      "reason": "Dependencies, container image, proxy configuration or CI"
+    },
+    {
+      "id": "CRIT-GATEWAY",
+      "repo": "smart5-gateway",
+      "patterns": [
+        "**"
+      ],
+      "except": [
+        "README.md"
+      ],
+      "reason": "Network isolation, routing and published ports"
+    }
+  ],
+  "critical_lines": [
+    {
+      "id": "CRIT-LINE-ROUTE",
+      "repo": "smart5-backend",
+      "paths": [
+        "app/api/**"
+      ],
+      "regex": "@router\\.",
+      "reason": "Route added or changed: new authorization surface"
+    },
+    {
+      "id": "CRIT-LINE-PRINCIPAL",
+      "repo": "smart5-backend",
+      "paths": [
+        "app/api/**"
+      ],
+      "regex": "Depends\\(\\s*(get_current_\\w+|require_\\w+)",
+      "reason": "Principal or permission dependency added or changed"
+    },
+    {
+      "id": "CRIT-LINE-AUDIT-TARGET",
+      "repo": "smart5-backend",
+      "paths": [
+        "app/**"
+      ],
+      "regex": "target_type\\s*=\\s*[\"']",
+      "reason": "Audit target_type literal: account purge must classify every person-owned type"
+    },
+    {
+      "id": "CRIT-LINE-FE-STORAGE",
+      "repo": "smart5-frontend",
+      "paths": [
+        "src/**"
+      ],
+      "regex": "localStorage|sessionStorage|document\\.cookie|dangerouslySetInnerHTML|refresh_token",
+      "reason": "Browser storage, raw markup or refresh token handling"
+    }
+  ],
+  "pg_paths": [
+    {
+      "id": "PG-MIGRATION",
+      "repo": "smart5-backend",
+      "patterns": [
+        "alembic/**"
+      ],
+      "reason": "Migrations contain PostgreSQL-only DDL; SQLite cannot prove them"
+    },
+    {
+      "id": "PG-MODELS",
+      "repo": "smart5-backend",
+      "patterns": [
+        "app/modules/*/models.py",
+        "app/db/**"
+      ],
+      "reason": "Models carry dialect-specific indexes and types that only migration tests on PostgreSQL compare"
+    },
+    {
+      "id": "PG-TEST-FILES",
+      "repo": "smart5-backend",
+      "patterns": [
+        "tests/test_migrations.py",
+        "tests/test_sec_rbac_matrix_http.py",
+        "tests/test_google_oidc.py",
+        "tests/test_role_assignment_concurrency.py",
+        "tests/test_account_purge_pg.py",
+        "tests/helpers/sqlite_harness.py",
+        "tests/conftest.py"
+      ],
+      "reason": "These tests skip without PostgreSQL, so editing them proves nothing until they run there"
+    }
+  ],
+  "pg_lines": [
+    {
+      "id": "PG-LINE-ROW-LOCK",
+      "repo": "smart5-backend",
+      "paths": [
+        "app/**"
+      ],
+      "regex": "with_for_update|skip_locked|begin_nested|pg_advisory|hashtext",
+      "reason": "Row locks, savepoints or advisory locks behave differently on SQLite"
+    },
+    {
+      "id": "PG-LINE-DIALECT",
+      "repo": "smart5-backend",
+      "paths": [
+        "app/**"
+      ],
+      "regex": "postgresql_where|dialects\\.postgresql|JSONB|@compiles|ON CONFLICT|RAISE EXCEPTION",
+      "reason": "PostgreSQL-only SQL or types"
+    },
+    {
+      "id": "PG-LINE-ISOLATION",
+      "repo": "smart5-backend",
+      "paths": [
+        "app/**"
+      ],
+      "regex": "isolation_level",
+      "reason": "Isolation level changes transaction semantics"
+    }
+  ],
+  "heavy": {
+    "gate_tooling": {
+      "id": "HEAVY-GATE-TOOLING",
+      "repo": "Smart5-Skill",
+      "patterns": [
+        "core-skills/audit-task/**",
+        "core-skills/audit-epic/**",
+        "core-skills/pick-task/**",
+        "core-skills/safe-git-pr/**",
+        "skills/audit-task/**",
+        "skills/audit-epic/**",
+        "skills/pick-task/**",
+        "skills/safe-git-pr/**"
+      ],
+      "reason": "Workflow gate tooling: a defect here changes every later audit"
+    },
+    "multi_repo": {
+      "id": "HEAVY-MULTI-REPO",
+      "min_repos": 2,
+      "reason": "Code changes in two or more application repositories need contract alignment"
+    },
+    "large_change": {
+      "id": "HEAVY-LARGE-CHANGE",
+      "max_code_lines": 400,
+      "reason": "More than 400 changed code lines"
+    }
+  },
+  "light": [
+    {
+      "id": "LIGHT-DOCS",
+      "repo": "smart5-docs",
+      "patterns": [
+        "**/*.md"
+      ],
+      "except": [
+        "specs/**",
+        "governance/**",
+        "schemas/**",
+        "agent-work/plans/**",
+        "agent-work/audits/**",
+        "agent-work/reviews/**",
+        "agent-work/epic-audits/**",
+        "requirements/06_*"
+      ],
+      "reason": "Plain Markdown documentation and ledgers"
+    },
+    {
+      "id": "LIGHT-KB",
+      "repo": "smart5-kb",
+      "patterns": [
+        "**/*.md"
+      ],
+      "except": [
+        "core/SECURITY_AND_PRIVACY.md",
+        "domains/security/**",
+        "governance/**"
+      ],
+      "reason": "Plain Markdown knowledge entries"
+    },
+    {
+      "id": "LIGHT-SKILL-DOCS",
+      "repo": "Smart5-Skill",
+      "patterns": [
+        "README.md",
+        "CHANGELOG.md"
+      ],
+      "reason": "Skill repository documentation"
+    }
+  ],
+  "code_extensions": [
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".sh",
+    ".sql",
+    ".css"
+  ],
+  "domains": [
+    {
+      "id": "DOM-REQ",
+      "domain": "Requirements, Traceability & KB Drift",
+      "always": true,
+      "any_code": false,
+      "paths": [],
+      "lines": [],
+      "na_reason": "n/a"
+    },
+    {
+      "id": "DOM-BIZ",
+      "domain": "Business Correctness",
+      "always": false,
+      "any_code": true,
+      "paths": [],
+      "lines": [],
+      "na_reason": "no application code changed"
+    },
+    {
+      "id": "DOM-AUTH",
+      "domain": "Authentication & Sessions",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/auth/**",
+            "app/api/v1/endpoints/auth.py",
+            "app/core/config.py",
+            "app/cli/**",
+            ".env.example"
+          ]
+        },
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/features/auth/**",
+            "src/lib/api-client.ts"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no authentication, session or settings file changed"
+    },
+    {
+      "id": "DOM-RBAC",
+      "domain": "Authorization & RBAC",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/*/policy.py",
+            "app/modules/auth/dependencies.py",
+            "app/modules/users/**",
+            "app/api/v1/endpoints/auth.py",
+            "app/api/v1/endpoints/users.py",
+            "app/api/v1/endpoints/role_assignments.py",
+            "app/api/v1/endpoints/support_grants.py",
+            "app/api/v1/endpoints/organizations.py",
+            "app/cli/**"
+          ]
+        },
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/features/rbac/**",
+            "src/components/auth/**",
+            "src/app/router.tsx",
+            "src/features/support-grants/**"
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "repo": "smart5-backend",
+          "paths": [
+            "app/api/**"
+          ],
+          "regex": "@router\\.|Depends\\(\\s*(get_current_\\w+|require_\\w+)"
+        }
+      ],
+      "na_reason": "no policy, role, user or authorization-endpoint file changed"
+    },
+    {
+      "id": "DOM-IO",
+      "domain": "Input & Output Safety",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/api/**",
+            "app/modules/*/schemas.py"
+          ]
+        },
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/features/**/*.tsx"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no API, schema or form file changed"
+    },
+    {
+      "id": "DOM-FILES",
+      "domain": "Evidence & File Handling",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/evidence/**",
+            "app/modules/auth/import_service.py"
+          ]
+        },
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/components/ui/file-upload.tsx"
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "repo": "smart5-backend",
+          "paths": [
+            "app/**"
+          ],
+          "regex": "UploadFile"
+        }
+      ],
+      "na_reason": "no evidence, upload or import code changed"
+    },
+    {
+      "id": "DOM-PII",
+      "domain": "Data & Privacy (PII)",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/users/**",
+            "app/modules/auth/**",
+            "app/modules/audit/**",
+            "tests/fixtures/**",
+            "app/cli/**"
+          ]
+        },
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/features/auth/**",
+            "src/features/users/**",
+            "tests/fixtures/**",
+            "src/features/support-grants/**"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no user, authentication, audit or fixture file changed"
+    },
+    {
+      "id": "DOM-AI-SEC",
+      "domain": "AI & Model Security",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/jobs/**",
+            "app/modules/ai*/**",
+            "app/modules/chatbot*/**",
+            "app/modules/rag*/**"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no AI job, model or chatbot code changed"
+    },
+    {
+      "id": "DOM-AI-QUAL",
+      "domain": "AI Quality & Governance",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/jobs/**",
+            "app/modules/ai*/**",
+            "app/modules/chatbot*/**",
+            "app/modules/rag*/**"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no AI job, model or chatbot code changed"
+    },
+    {
+      "id": "DOM-RAG",
+      "domain": "RAG & Chatbot Provenance",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/jobs/**",
+            "app/modules/ai*/**",
+            "app/modules/chatbot*/**",
+            "app/modules/rag*/**"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no AI job, model or chatbot code changed"
+    },
+    {
+      "id": "DOM-API",
+      "domain": "API & Contract Compatibility",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/api/**",
+            "app/modules/*/schemas.py",
+            "app/main.py",
+            "app/core/errors.py"
+          ]
+        },
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/**/api*.ts",
+            "src/types/**",
+            "src/lib/api-client.ts"
+          ]
+        },
+        {
+          "repo": "Smart5-Skill",
+          "patterns": [
+            "core-skills/audit-task/scripts/**",
+            "core-skills/audit-epic/scripts/**",
+            "skills/audit-task/scripts/**",
+            "skills/audit-epic/scripts/**"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no API, schema, client or artifact-contract file changed"
+    },
+    {
+      "id": "DOM-DB",
+      "domain": "Database & Migrations",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "alembic/**",
+            "app/modules/*/models.py",
+            "app/db/**",
+            "app/core/database.py"
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "repo": "smart5-backend",
+          "paths": [
+            "app/**"
+          ],
+          "regex": "with_for_update|skip_locked|begin_nested|pg_advisory|hashtext|postgresql_where|dialects\\.postgresql|JSONB|@compiles|ON CONFLICT|RAISE EXCEPTION|isolation_level"
+        }
+      ],
+      "na_reason": "no migration, model or database-layer file changed"
+    },
+    {
+      "id": "DOM-UI",
+      "domain": "Frontend UI States",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/**/*.tsx"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no frontend component changed"
+    },
+    {
+      "id": "DOM-A11Y",
+      "domain": "Accessibility (WCAG 2.1 AA) & UX",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-frontend",
+          "patterns": [
+            "src/**/*.tsx",
+            "src/styles/**",
+            "src/**/*.css"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no frontend component or style changed"
+    },
+    {
+      "id": "DOM-PERF",
+      "domain": "Performance & Resilience",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/*/service.py",
+            "app/core/database.py"
+          ]
+        },
+        {
+          "repo": "smart5-gateway",
+          "patterns": [
+            "traefik/**"
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "repo": "smart5-backend",
+          "paths": [
+            "app/**"
+          ],
+          "regex": "with_for_update|skip_locked|begin_nested|pg_advisory|hashtext|postgresql_where|dialects\\.postgresql|JSONB|@compiles|ON CONFLICT|RAISE EXCEPTION|isolation_level"
+        }
+      ],
+      "na_reason": "no service, database-layer or proxy file changed"
+    },
+    {
+      "id": "DOM-OBS",
+      "domain": "Observability & Audit Log",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "app/modules/audit/**",
+            "app/core/errors.py"
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "repo": "smart5-backend",
+          "paths": [
+            "app/**"
+          ],
+          "regex": "logging\\.|logger\\."
+        }
+      ],
+      "na_reason": "no audit, error-envelope or logging code changed"
+    },
+    {
+      "id": "DOM-INFRA",
+      "domain": "Infrastructure & Containers",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "*",
+          "patterns": [
+            "Dockerfile",
+            "compose.yaml",
+            "nginx.conf"
+          ]
+        },
+        {
+          "repo": "smart5-gateway",
+          "patterns": [
+            "**"
+          ]
+        },
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            ".env.example"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no container, compose or proxy file changed"
+    },
+    {
+      "id": "DOM-CI",
+      "domain": "CI & Supply Chain",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "*",
+          "patterns": [
+            ".github/workflows/**"
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "repo": "*",
+          "paths": [
+            "Dockerfile"
+          ],
+          "regex": "^\\s*FROM\\b"
+        }
+      ],
+      "na_reason": "no workflow or base-image file changed"
+    },
+    {
+      "id": "DOM-DEPS",
+      "domain": "Dependencies & Licenses",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "*",
+          "patterns": [
+            "pyproject.toml",
+            "uv.lock",
+            "package.json",
+            "package-lock.json"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no dependency manifest or lockfile changed"
+    },
+    {
+      "id": "DOM-TEST",
+      "domain": "Testing Quality",
+      "always": false,
+      "any_code": true,
+      "paths": [],
+      "lines": [],
+      "na_reason": "no code or test file changed"
+    },
+    {
+      "id": "DOM-HYGIENE",
+      "domain": "Maintainability & Hygiene",
+      "always": true,
+      "any_code": false,
+      "paths": [],
+      "lines": [],
+      "na_reason": "n/a"
+    },
+    {
+      "id": "DOM-BACKUP",
+      "domain": "Backup & Recovery",
+      "always": false,
+      "any_code": false,
+      "paths": [
+        {
+          "repo": "smart5-backend",
+          "patterns": [
+            "alembic/**",
+            "app/modules/users/purge_service.py",
+            "app/cli/**"
+          ]
+        },
+        {
+          "repo": "smart5-gateway",
+          "patterns": [
+            "compose.yaml",
+            "scripts/**"
+          ]
+        }
+      ],
+      "lines": [],
+      "na_reason": "no migration, purge or storage-volume file changed"
+    }
+  ]
+}

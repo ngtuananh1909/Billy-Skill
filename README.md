@@ -1,75 +1,112 @@
-# Agent Skills Pack (Dành cho Thành Viên Team Smart5)
+# Smart5 Multi-Agent Skills
 
-Gói công cụ kỹ năng Agent chuẩn hóa cho dự án **Smart5** (NCKH-Ethostech). Gói này giúp các thành viên (Duy Tân & Tấn Phát) thiết lập toàn bộ kỹ năng Agent và danh tính chỉ với **1 cú click**, tương thích hoàn toàn trên Windows.
-
----
-
-## 1. Yêu cầu trước khi cài đặt (Prerequisites)
-Đảm bảo máy tính đã cài đặt:
-1. **Git** (khuyên dùng Git for Windows)
-2. **Python 3.10+** (đã tích chọn "Add Python to PATH" khi cài đặt)
-3. **Node.js LTS** (để chạy `npx` nếu muốn cài đặt thêm các skill từ cộng đồng)
-4. IDE/Agent: **Antigravity IDE**, **Claude Code**, hoặc **Cursor**
+Standardized, portable agent skills toolkit for **Project Smart5** (NCKH-Ethostech), supporting Antigravity IDE, Claude Code, Cursor, Codex, and universal agent engines.
 
 ---
 
-## 2. Hướng dẫn cài đặt 1-Click trên Windows
+## 1. Architectural Philosophy: Docs-First Jira Mirror
 
-### Cách 1: Sử dụng PowerShell (Khuyên dùng)
-1. Mở thư mục chứa gói này.
-2. Click chuột phải vào chỗ trống -> chọn **Open in Terminal** (hoặc mở PowerShell).
-3. Chạy lệnh:
-   ```powershell
-   .\install.ps1
-   ```
-   *(Nếu PowerShell báo lỗi Execution Policy, chạy lệnh: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` rồi chạy lại `.\install.ps1`)*
-4. Script sẽ tự động:
-   - Copy toàn bộ 8 kỹ năng cốt lõi (`pick-task`, `audit-task`, `safe-git-pr`, `code-review`, v.v.) vào thư mục của Antigravity, Claude, Cursor.
-   - Copy toàn bộ kỹ năng BMAD.
-   - Cài đặt `find-skills` qua `npx`.
-   - Hỏi bạn là ai (`DuyTan` hay `TanPhat`) để tự tạo file `.agent/member.local.yaml`.
+Smart5 adopts a strict **Docs-First Architecture**:
 
----
-
-### Cách 2: Sử dụng Git Bash
-1. Mở **Git Bash** tại thư mục giải nén.
-2. Chạy lệnh:
-   ```bash
-   bash install.sh
-   ```
-3. Làm theo hướng dẫn trên màn hình.
+1. **`smart5-docs` is the Single Canonical Source of Truth**:
+   - Task ID, summary, explicit hierarchy (`E00`–`E17`), planned owner, lifecycle status, and evidence originate and reside in `smart5-docs`.
+2. **Jira is a Downstream Synchronized Mirror**:
+   - Synchronization direction is strictly `smart5-docs -> Jira`.
+   - Jira edits are never imported into documentation.
+3. **Skill Isolation & Non-Blocking Workflow**:
+   - Only `jira-sync` interacts with Jira or Atlassian connectors.
+   - Core development skills (`pick-task`, `audit-task`, `safe-git-pr`, etc.) operate completely independently of Jira. If Jira is offline or unconfigured, development continues uninterrupted.
+4. **Dry-Run by Default**:
+   - All standard `jira-sync` commands are dry-run only.
+   - Live mutations require an exact, unexpired, explicitly approved Run ID (`jira-sync apply <approved-run-id>`).
+5. **Main Agent Only Writer**:
+   - Subagents are strictly read-only.
+   - Only the primary agent applies Jira mutations, commits code, or requests human approval.
 
 ---
 
-## 3. Các kỹ năng chính trong bộ công cụ
+## 2. Core Skills Directory
 
-| Lệnh Skill | Mô tả & Cách sử dụng |
-| :--- | :--- |
-| `pick-task <TASK-ID>` | Nhận và bắt đầu một task (VD: `pick-task TASK-E00-006`). Đã được tối ưu **Scoped Reading** (chỉ đọc đúng Epic & Task liên quan, không nuốt toàn bộ backlog giúp tiết kiệm tối đa token). |
-| `audit-task <TASK-ID>` | Kiểm toán commit theo 22 tiêu chí (bảo mật, logic, test, UI...) trước khi publish. |
-| `safe-git-pr` | Đẩy commit lên branch tính năng an toàn theo quy trình 2 pha (không bao giờ đẩy thẳng main). |
-| `code-review` | Yêu cầu AI kiểm tra chất lượng code độc lập. |
-| `code-audit` | Kiểm toán toàn diện module/repository. |
+| Skill | Semantic Intent | Role & Operational Invariants |
+| :--- | :--- | :--- |
+| `pick-task <TASK-ID>` | Claim and start task | Token-optimized scoped reading, atomic lock, SPEC and plan human approval gates, TDD implementation, local commit only. Never pushes. |
+| `audit-task <TASK-ID>` | Audit exact local commit | Manual evidence-led audit of commit SHA across 22 domains. Classifies findings P0–P3, generates immutable report, returns PASS/FAIL. |
+| `audit-epic <EPIC-ID>` | Audit entire Epic snapshot | Cross-repository, evidence-led audit of integrated snapshot on main. Verifies task ledger, AC traceability, cross-repo contracts, and craftsmanship before proposing EPIC_READY. |
+| `safe-git-pr` | Two-phase Git publish | Scoped commit & feature branch push. Mandatory STOP turn. Pull Request created only after separate, explicit user approval. Never auto-merges. |
+| `jira-sync` | Docs-first Jira mirror | Dry-run by default (`all`, `<TASK-ID>`, `reconcile`). Writes require approved run ID (`apply <run-id>`). Read-after-write verification, stop-on-first-error. |
+| `find-skill` | Candidate skill discovery | Evaluates candidate skills via the 10-Point Candidate Gate. Strictly discovery only; no automatic installation. |
+| `code-review` | Code quality review | High-signal read-only review against repository knowledge base and interface contracts. |
+| `code-audit` | Comprehensive audit | Read-only repository audit across correctness, security, architecture, and tests. |
+| `project-init` | Project context mapping | Analyzes workspace topology and creates persistent non-destructive context. |
+| `project-orchestrator`| End-to-end goal runner | Coordinates multi-task workflows delegating to `pick-task` and `audit-task` without skipping gates. |
+| `project-skill-creator`| Propose project skills | Discovers repetitive workflows and proposes project-specific skills after approval. |
 
 ---
 
-## 4. Quy trình làm việc chuẩn cho thành viên
-1. Mở chat với Agent trong IDE (Antigravity hoặc Cursor/Claude).
-2. Gõ lệnh nhận task:
+## 3. Cross-Platform Installation
+
+The toolkit requires zero third-party dependencies and runs with native system shells.
+
+### Linux / macOS / WSL / Git Bash
+```bash
+# Preview proposed actions (zero writes)
+./install.sh --dry-run
+
+# Install into user scope (all detected agents)
+./install.sh
+
+# Verify health
+./verify.sh
+```
+
+### Windows (PowerShell 5.1+)
+```powershell
+# Preview proposed actions (zero writes)
+.\install.ps1 -DryRun
+
+# Install into user scope
+.\install.ps1
+
+# Verify health
+.\verify.ps1
+```
+
+For advanced Windows configuration, see [WINDOWS.md](./WINDOWS.md).
+
+---
+
+## 4. Standard Development Cycle
+
+1. **Claim and Plan**:
    ```text
    pick-task TASK-E00-006
    ```
-3. Agent sẽ tự động:
-   - Kiểm tra trạng thái Git sạch.
-   - Tạo branch `task/<id>-<slug>`.
-   - Đọc SPEC của Epic tương ứng (không đọc tràn lan các Epic cũ).
-   - Soạn Implementation Plan và hỏi bạn duyệt.
-4. Khi code xong:
+   Agent reads scoped docs, proposes plan, and pauses for your approval.
+2. **Implement & Test**:
+   TDD implementation in local workspace. Local commit created upon completion.
+3. **Audit**:
    ```text
    audit-task TASK-E00-006
    ```
-5. Khi audit đạt (`PASS`):
+   Agent verifies exact commit SHA across 22 domains. Must reach `PASS`.
+4. **Publish**:
    ```text
    safe-git-pr
    ```
-   -> Chờ Tech Lead (**Billy**) review và merge vào `main`.
+   Pushes feature branch, reports result, and pauses. Create PR only after you confirm.
+5. **Mirror to Jira (Optional/Periodic)**:
+   ```text
+   jira-sync TASK-E00-006
+   ```
+   Generates dry-run plan. Apply after reviewing:
+   ```text
+   jira-sync apply <approved-run-id>
+   ```
+
+---
+
+## 5. Security Invariants
+
+- **Zero Secret Storage**: No OAuth tokens, API keys, or passwords stored in repository files or manifests.
+- **Read-After-Write Verification**: Every Jira update is verified by immediate read-back before updating local mapping records.
+- **Immutable Audit Trails**: Every audit and sync execution is logged append-only.
