@@ -13,7 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 AUDIT_SCRIPTS = REPO_ROOT / "core-skills" / "audit-task" / "scripts"
 EPIC_SCRIPTS = REPO_ROOT / "core-skills" / "audit-epic" / "scripts"
 PICK_SCRIPTS = REPO_ROOT / "core-skills" / "pick-task" / "scripts"
-for scripts in (AUDIT_SCRIPTS, EPIC_SCRIPTS, PICK_SCRIPTS):
+# The preflight fixture module is imported by name, so the tests directory must be importable too
+# (audit_preflight runs targeted modules as `python3 -m unittest tests.<module>` from the repo root).
+for scripts in (AUDIT_SCRIPTS, EPIC_SCRIPTS, PICK_SCRIPTS, Path(__file__).resolve().parent):
     if str(scripts) not in sys.path:
         sys.path.insert(0, str(scripts))
 
