@@ -131,6 +131,7 @@ STANDARD_REPOS = (
     "smart5-backend",
     "smart5-frontend",
     "smart5-gateway",
+    "smart5-AI",
     "smart5-docs",
     "smart5-kb",
     "Smart5-Skill",

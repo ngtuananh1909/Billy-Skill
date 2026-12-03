@@ -60,6 +60,6 @@ This checklist specifies the automated and structural cross-repository checks re
 
 | Check | Target | Verification Method | Pass Criteria |
 | :--- | :--- | :--- | :--- |
-| **H1: No AI Attribution** | All 6 manifest repositories | `git log HEAD --since=<first-epic-commit-date>` across `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`, `smart5-kb`, `Smart5-Skill` (overridable via `--since`) | Zero occurrences of banned AI signatures in epic-range commits (historical pre-policy exemptions excluded). |
+| **H1: No AI Attribution** | All 7 manifest repositories | `git log HEAD --since=<first-epic-commit-date>` across `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`, `smart5-kb`, `Smart5-Skill` (overridable via `--since`) | Zero occurrences of banned AI signatures in epic-range commits (historical pre-policy exemptions excluded). |
 | **H2: Clean Working Trees** | All affected repositories | `git status -s` | Clean working tree; no uncommitted or untracked changes. |
 | **H3: Single Source of Truth** | `smart5-docs/` | Inspect `agent-work/TASKS.md` vs `CURRENT.md` | Consistent task states; Jira is downstream mirror only. |

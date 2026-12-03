@@ -21,7 +21,7 @@ The command `/audit-epic <EPIC-ID>` executes an independent, cross-repository, e
 ```
 
 ### What Invocation Authorizes:
-- Performing read-only static analysis and inspection across all repositories in the workspace (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`, `smart5-kb`, `Smart5-Skill`).
+- Performing read-only static analysis and inspection across all repositories in the workspace (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`, `smart5-kb`, `Smart5-Skill`).
 - Executing safe, non-destructive integration quality gates (Compose config validation, migration reversibility checks, secret and AI attribution scans, backend/frontend lint, typecheck, build, and test suites).
 - Writing immutable audit attempt bundles to `smart5-docs/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
 - Proposing next status (`EPIC_READY`, `EPIC_FAIL`, `EPIC_INCOMPLETE`, `PRE_INTEGRATION_PASSED`).
@@ -83,7 +83,7 @@ flowchart TD
 4. **Phase 4 — Cross-Repository Integration Checks**:
    - Validates gateway network isolation (`gateway_net` vs `internal_net`), port exposures, and `compose.yaml` syntax (`G1`, `G2`).
    - Validates Alembic database migration linearity and downgrade reversibility (`D2`).
-   - Scans for banned AI attribution strings across all 6 repositories since the epic's earliest task commit date (`H1`, overridable via `--since`).
+   - Scans for banned AI attribution strings across all 7 manifest repositories since the epic's earliest task commit date (`H1`, overridable via `--since`).
    - Runs real subprocess quality gates sequentially (`B1..B4` including `pg_test_run.py`, `F1..F4`, `G1`), failing closed (`BLOCKED`) when any gate is `NOT_RUN` or `BLOCKED` (including `--skip-gates`).
 5. **Phase 5 — 8-Axis Developer Craftsmanship Gate**:
    - Reads the structured `--craftsmanship <json>` input and `--findings <json>` input; fails closed (`BLOCKED`) if craftsmanship input is missing or invalid, rendering `UNKNOWN` when absent.

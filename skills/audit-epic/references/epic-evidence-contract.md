@@ -88,7 +88,7 @@ Captures the frozen environmental snapshot and scope of the audit.
   ]
 }
 ```
-Note: `repositories` freezes all present repositories among `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`, `smart5-kb`, and `Smart5-Skill`.
+Note: `repositories` freezes all present repositories among `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`, `smart5-kb`, and `Smart5-Skill`.
 
 ---
 

@@ -16,7 +16,8 @@
   "application_repos": [
     "smart5-backend",
     "smart5-frontend",
-    "smart5-gateway"
+    "smart5-gateway",
+    "smart5-AI"
   ],
   "non_code_extensions": [
     ".md",
@@ -147,6 +148,30 @@
         "README.md"
       ],
       "reason": "Network isolation, routing and published ports"
+    },
+    {
+      "id": "CRIT-AI-RUNTIME",
+      "repo": "smart5-AI",
+      "patterns": [
+        "app/core/**",
+        "app/main.py",
+        "app/db/**",
+        "alembic/**",
+        "contracts/**"
+      ],
+      "reason": "AI service settings and secrets, service-token auth, error envelope, schema-ai database layer, migrations and the vendored backend contract"
+    },
+    {
+      "id": "CRIT-AI-SUPPLY-CHAIN",
+      "repo": "smart5-AI",
+      "patterns": [
+        "pyproject.toml",
+        "uv.lock",
+        "Dockerfile",
+        ".env.example",
+        ".github/workflows/**"
+      ],
+      "reason": "Dependencies, container image, secrets template or CI of the AI service"
     }
   ],
   "critical_lines": [
@@ -370,6 +395,15 @@
             "src/features/auth/**",
             "src/lib/api-client.ts"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/core/config.py",
+            "app/core/security.py",
+            "app/core/**",
+            ".env.example"
+          ]
         }
       ],
       "lines": [],
@@ -434,6 +468,13 @@
           "patterns": [
             "src/features/**/*.tsx"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/api/**",
+            "app/contracts/**"
+          ]
         }
       ],
       "lines": [],
@@ -494,6 +535,13 @@
             "tests/fixtures/**",
             "src/features/support-grants/**"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/modules/**",
+            "tests/fixtures/**"
+          ]
         }
       ],
       "lines": [],
@@ -512,6 +560,12 @@
             "app/modules/ai*/**",
             "app/modules/chatbot*/**",
             "app/modules/rag*/**"
+          ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/**"
           ]
         }
       ],
@@ -532,6 +586,12 @@
             "app/modules/chatbot*/**",
             "app/modules/rag*/**"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/**"
+          ]
         }
       ],
       "lines": [],
@@ -551,6 +611,12 @@
             "app/modules/chatbot*/**",
             "app/modules/rag*/**"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/**"
+          ]
         }
       ],
       "lines": [],
@@ -568,7 +634,8 @@
             "app/api/**",
             "app/modules/*/schemas.py",
             "app/main.py",
-            "app/core/errors.py"
+            "app/core/errors.py",
+            "contracts/**"
           ]
         },
         {
@@ -586,6 +653,16 @@
             "core-skills/audit-epic/scripts/**",
             "skills/audit-task/scripts/**",
             "skills/audit-epic/scripts/**"
+          ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/api/**",
+            "app/contracts/**",
+            "contracts/**",
+            "app/main.py",
+            "app/core/errors.py"
           ]
         }
       ],
@@ -605,6 +682,15 @@
             "app/modules/*/models.py",
             "app/db/**",
             "app/core/database.py"
+          ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "alembic/**",
+            "app/db/**",
+            "app/core/database.py",
+            "app/modules/*/models.py"
           ]
         }
       ],
@@ -671,6 +757,13 @@
           "patterns": [
             "traefik/**"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/modules/*/service.py",
+            "app/core/database.py"
+          ]
         }
       ],
       "lines": [
@@ -696,11 +789,24 @@
             "app/modules/audit/**",
             "app/core/errors.py"
           ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "app/core/errors.py"
+          ]
         }
       ],
       "lines": [
         {
           "repo": "smart5-backend",
+          "paths": [
+            "app/**"
+          ],
+          "regex": "logging\\.|logger\\."
+        },
+        {
+          "repo": "smart5-AI",
           "paths": [
             "app/**"
           ],
@@ -731,6 +837,12 @@
         },
         {
           "repo": "smart5-backend",
+          "patterns": [
+            ".env.example"
+          ]
+        },
+        {
+          "repo": "smart5-AI",
           "patterns": [
             ".env.example"
           ]
@@ -819,6 +931,12 @@
           "patterns": [
             "compose.yaml",
             "scripts/**"
+          ]
+        },
+        {
+          "repo": "smart5-AI",
+          "patterns": [
+            "alembic/**"
           ]
         }
       ],

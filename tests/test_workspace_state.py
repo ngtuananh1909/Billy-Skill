@@ -148,7 +148,7 @@ class TestRepoAndSpecCells(unittest.TestCase):
             "Frontend": ["smart5-frontend"],
             "Gateway": ["smart5-gateway"],
             "Backend+Frontend": ["smart5-backend", "smart5-frontend"],
-            "All": ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs"],
+            "All": ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-AI", "smart5-docs"],
             "Primary repo": ["smart5-docs"],
             "KB (smart5-kb)": ["smart5-kb"],
             "Tooling (Smart5-Skill)": ["Smart5-Skill"],

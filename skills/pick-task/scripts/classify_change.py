@@ -300,7 +300,8 @@ _PY_IMPORT_RE = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\s+([\w, *()]+)|impo
 _TS_IMPORT_RE = re.compile(r"""(?:from|import)\s+['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)""")
 _SOURCE_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs")
 _CONTRACT_PATTERNS = {
-    "smart5-backend": ["app/api/**", "app/modules/*/schemas.py"],
+    "smart5-backend": ["app/api/**", "app/modules/*/schemas.py", "contracts/**"],
+    "smart5-AI": ["app/api/**", "app/contracts/**", "contracts/**"],
     "smart5-frontend": ["src/**/api*.ts", "src/**/*-api.ts", "src/types/**", "src/lib/api-client.ts"],
     "Smart5-Skill": ["core-skills/audit-task/scripts/**", "core-skills/audit-epic/scripts/**"],
 }

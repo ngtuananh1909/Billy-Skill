@@ -181,13 +181,15 @@ REPO_GATEWAY = "smart5-gateway"
 REPO_DOCS = "smart5-docs"
 REPO_KB = "smart5-kb"
 REPO_SKILL = "Smart5-Skill"
+# Internal AI service repository (DEC-AW-068); ledger Repo value `AI`.
+REPO_AI = "smart5-AI"
 
 
 def repos_for(repo_cell: str | None) -> list[str]:
     """Map a ledger Repo cell to repository directory names. Every keyword counts, not the first."""
     low = (repo_cell or "").lower()
     if re.search(r"\ball\b", low):
-        return [REPO_BACKEND, REPO_FRONTEND, REPO_GATEWAY, REPO_DOCS]
+        return [REPO_BACKEND, REPO_FRONTEND, REPO_GATEWAY, REPO_AI, REPO_DOCS]
     found: list[str] = []
     if "backend" in low:
         found.append(REPO_BACKEND)
@@ -195,6 +197,9 @@ def repos_for(repo_cell: str | None) -> list[str]:
         found.append(REPO_FRONTEND)
     if "gateway" in low:
         found.append(REPO_GATEWAY)
+    # Word match only: "ai" also occurs inside words such as "email" or "detail".
+    if re.search(r"\bai\b", low):
+        found.append(REPO_AI)
     if "docs" in low or "primary repo" in low:
         found.append(REPO_DOCS)
     if re.search(r"\bkb\b", low) or "smart5-kb" in low:

@@ -36,6 +36,7 @@ from workspace_state import (  # noqa: E402
     REPO_BACKEND,
     REPO_DOCS,
     REPO_FRONTEND,
+    REPO_AI,
     REPO_GATEWAY,
     REPO_KB,
     REPO_SKILL,
@@ -59,6 +60,7 @@ REPO_TASK_TYPE = {
     REPO_BACKEND: "backend",
     REPO_FRONTEND: "frontend",
     REPO_GATEWAY: "gateway",
+    REPO_AI: "ai",
     REPO_SKILL: "operations",
 }
 _AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+")

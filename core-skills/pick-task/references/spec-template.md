@@ -39,6 +39,7 @@
 | `smart5-backend` | [FastAPI routers, models, migrations affected] |
 | `smart5-frontend` | [React features, pages, components affected] |
 | `smart5-gateway` | [Traefik routes or compose services affected] |
+| `smart5-AI` | [AI service modules, schema `ai` migrations, contract `ai-service/v1` changes affected] |
 | `smart5-docs` | [Requirements, specs, task records affected] |
 
 ---

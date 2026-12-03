@@ -31,7 +31,7 @@ pick-task <TASK-ID>
 3. Write `.agent/member.local.yaml` with `member_id`, `display_name`, and `role`. Never commit this file. Refer to `references/local-identity.md`.
 
 ### Step 2: Preflight Verification & Task Eligibility
-1. Verify clean Git status across all repositories (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`).
+1. Verify clean Git status across all repositories (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`).
    - If any repository has unstaged changes, untracked files, conflicts, or ongoing Git operations, STOP immediately. Do NOT auto-stash or auto-reset.
 2. Validate task existence and status using the validator helper:
    ```bash
