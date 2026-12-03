@@ -34,6 +34,7 @@ MANIFEST_REPOS = (
     "smart5-backend",
     "smart5-frontend",
     "smart5-gateway",
+    "smart5-AI",
     "smart5-docs",
     "smart5-kb",
     "Smart5-Skill",
@@ -101,6 +102,27 @@ PHASE4_GATES: tuple[dict[str, object], ...] = (
         "tool": "docker",
         "cmd": ["docker", "compose", "config", "--quiet"],
         "description": "Gateway Compose config validation",
+    },
+    {
+        "check_id": "A1",
+        "repo": "smart5-AI",
+        "tool": "uv",
+        "cmd": ["uv", "run", "--frozen", "ruff", "check", "."],
+        "description": "AI service Ruff lint check",
+    },
+    {
+        "check_id": "A2",
+        "repo": "smart5-AI",
+        "tool": "uv",
+        "cmd": ["uv", "run", "--frozen", "ruff", "format", "--check", "."],
+        "description": "AI service Ruff format check",
+    },
+    {
+        "check_id": "A3",
+        "repo": "smart5-AI",
+        "tool": "uv",
+        "cmd": ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"],
+        "description": "AI service pytest suite",
     },
 )
 
@@ -519,7 +541,7 @@ def run_all_integration_checks(
     effective_since = resolve_attribution_since(workspace_root, task_ids, override_since=since)
     results.append(check_ai_attribution(workspace_root, since=effective_since))
 
-    # 4. Phase 4 Subprocess Gates (B1..B4, F1..F4, G1)
+    # 4. Phase 4 Subprocess Gates (B1..B4, F1..F4, G1, A1..A3)
     for gate in PHASE4_GATES:
         check_id = str(gate["check_id"])
         repo_name = str(gate["repo"])

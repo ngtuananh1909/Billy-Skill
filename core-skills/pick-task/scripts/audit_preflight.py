@@ -33,6 +33,7 @@ from workspace_state import (  # noqa: E402
     REPO_BACKEND,
     REPO_DOCS,
     REPO_FRONTEND,
+    REPO_AI,
     REPO_GATEWAY,
     REPO_KB,
     REPO_SKILL,
@@ -69,6 +70,8 @@ FRONTEND_GATES = [
     ("npm run build", ["npm", "run", "build"]),
 ]
 GATEWAY_GATES = [("docker compose config", ["docker", "compose", "config", "--quiet"])]
+# smart5-AI uses the same uv/ruff/pytest gates as the backend (SPEC-E00-ADDENDUM-AI-SERVICE §11).
+AI_GATES = BACKEND_GATES
 
 # Test modules that cover each skill. The shared core modules always run. The full suite runs
 # afterwards, but it contains tests that read live data outside the repository, so its failures warn.
@@ -77,13 +80,14 @@ SKILL_MODULES = {
     "audit-task": [
         "test_audit_task_v2", "test_audit_preflight", "test_classify_change", "test_pg_test_run",
         "test_workspace_state", "test_v4", "test_audit_engine_changes", "test_report_compaction",
-        "test_ledger_merge_guard",
+        "test_ledger_merge_guard", "test_ai_repo_registration",
     ],
     "pick-task": [
         "test_pick_task_review", "test_status_and_branch_flow", "test_audit_preflight", "test_classify_change",
         "test_workspace_state", "test_task_reviewer", "test_context_pack", "test_ledger_merge_guard",
+        "test_ai_repo_registration",
     ],
-    "audit-epic": ["test_audit_epic", "test_audit_engine_changes"],
+    "audit-epic": ["test_audit_epic", "test_audit_engine_changes", "test_ai_repo_registration"],
     "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard"],
     "jira-sync": ["test_jira_sync"],
 }
@@ -117,12 +121,13 @@ _EVIDENCE_LABELS = {
     "backend": REPO_BACKEND,
     "frontend": REPO_FRONTEND,
     "gateway": REPO_GATEWAY,
+    "ai": REPO_AI,
     "docs": REPO_DOCS,
     "kb": REPO_KB,
     "skill": REPO_SKILL,
     "skills": REPO_SKILL,
 }
-_EVIDENCE_RE = re.compile(r"\b(backend|frontend|gateway|docs|kb|skills?)=([0-9a-f]{7,40})\b", re.IGNORECASE)
+_EVIDENCE_RE = re.compile(r"\b(backend|frontend|gateway|ai|docs|kb|skills?)=([0-9a-f]{7,40})\b", re.IGNORECASE)
 
 
 @dataclass
@@ -307,17 +312,22 @@ def check_environment(workspace: Path, repo_names: list[str], runner: Runner, wh
     if not which("git"):
         missing.append("git")
 
-    if REPO_BACKEND in repo_names:
-        if not which("uv"):
-            missing.append("uv")
-        else:
+    uv_repos = [repo for repo in (REPO_BACKEND, REPO_AI) if repo in repo_names]
+    if uv_repos and not which("uv"):
+        missing.append("uv")
+    elif uv_repos:
+        for repo in uv_repos:
+            if not (workspace / repo).is_dir():
+                missing.append(f"{repo} repository directory (clone it next to smart5-docs)")
+                continue
             code, _out, err = runner(
                 ["uv", "run", "--no-sync", "python", "-c", "import fastapi, sqlalchemy"],
-                workspace / REPO_BACKEND,
+                workspace / repo,
                 180,
             )
             if code != 0:
-                missing.append(f"backend environment cannot import fastapi and sqlalchemy ({_last_line(err) or 'exit ' + str(code)})")
+                label = "backend" if repo == REPO_BACKEND else repo
+                missing.append(f"{label} environment cannot import fastapi and sqlalchemy ({_last_line(err) or 'exit ' + str(code)})")
     if REPO_FRONTEND in repo_names:
         for tool in ("node", "npm"):
             if not which(tool):
@@ -707,6 +717,8 @@ def _gates_for(repo: str, changes: list[Change]) -> tuple[list[tuple[str, list[s
         return FRONTEND_GATES, []
     if repo == REPO_GATEWAY:
         return GATEWAY_GATES, []
+    if repo == REPO_AI:
+        return AI_GATES, []
     if repo == REPO_SKILL:
         targeted = ("targeted tests", ["python3", "-m", "unittest", *_skill_test_modules(changes)])
         full = ("full suite", ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "tests"])

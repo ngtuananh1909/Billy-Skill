@@ -281,7 +281,8 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                 if finding:
                     findings.append(finding)
 
-            if repo_name == "smart5-backend" and rel_file.endswith(".py"):
+            # The AI service follows the backend Python rules (SPEC-E00-ADDENDUM-AI-SERVICE §3).
+            if repo_name in ("smart5-backend", "smart5-AI") and rel_file.endswith(".py"):
                 for idx, line in enumerate(lines, 1):
                     if re.search(r":\s*Any\b", line) or re.search(r"->\s*Any\b", line):
                         if "# type: ignore" not in line and "typing.Any" not in line:

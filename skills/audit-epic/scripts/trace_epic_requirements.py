@@ -246,10 +246,11 @@ def trace_requirements(
 
         # Check for matching test files directly in test directories
         if not test_cases:
-            backend_tests = workspace_root / "smart5-backend" / "tests"
-            if backend_tests.is_dir():
-                for tp in backend_tests.glob(f"*{epic_id.lower()}*.py"):
-                    test_cases.append(str(tp.relative_to(workspace_root)))
+            for repo in ("smart5-backend", "smart5-AI"):
+                repo_tests = workspace_root / repo / "tests"
+                if repo_tests.is_dir():
+                    for tp in sorted(repo_tests.glob(f"*{epic_id.lower()}*.py")):
+                        test_cases.append(str(tp.relative_to(workspace_root)))
 
         if implementing_tasks and test_cases:
             status = "VERIFIED"

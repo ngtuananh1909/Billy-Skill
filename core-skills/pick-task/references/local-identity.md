@@ -12,7 +12,7 @@ This profile defines who is claiming tasks, signing off on specification and pla
 ```
 
 This file must reside in the workspace root or repository root and **MUST NEVER BE COMMITTED TO GIT**.
-Every repository (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`) includes `.agent/*.local.yaml` in its `.gitignore`.
+Every repository (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`) includes `.agent/*.local.yaml` in its `.gitignore`.
 
 ## Schema
 

@@ -56,10 +56,20 @@ This checklist specifies the automated and structural cross-repository checks re
 
 ---
 
+## 5b. AI Service Quality Gates (`smart5-AI`)
+
+| Check | Target | Verification Method | Pass Criteria |
+| :--- | :--- | :--- | :--- |
+| **A1: Ruff Lint Check** | `smart5-AI/` | `uv run --frozen ruff check .` | Exit code 0, 0 lint errors. |
+| **A2: Ruff Format Check** | `smart5-AI/` | `uv run --frozen ruff format --check .` | Exit code 0. |
+| **A3: Test Suite** | `smart5-AI/` | `uv run --frozen pytest -q -p no:cacheprovider` | Exit code 0. A missing `smart5-AI/` directory is `NOT_RUN` when a task names it, otherwise skipped. |
+
+---
+
 ## 6. Project & Git Hygiene
 
 | Check | Target | Verification Method | Pass Criteria |
 | :--- | :--- | :--- | :--- |
-| **H1: No AI Attribution** | All 6 manifest repositories | `git log HEAD --since=<first-epic-commit-date>` across `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`, `smart5-kb`, `Smart5-Skill` (overridable via `--since`) | Zero occurrences of banned AI signatures in epic-range commits (historical pre-policy exemptions excluded). |
+| **H1: No AI Attribution** | All 7 manifest repositories | `git log HEAD --since=<first-epic-commit-date>` across `smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`, `smart5-kb`, `Smart5-Skill` (overridable via `--since`) | Zero occurrences of banned AI signatures in epic-range commits (historical pre-policy exemptions excluded). |
 | **H2: Clean Working Trees** | All affected repositories | `git status -s` | Clean working tree; no uncommitted or untracked changes. |
 | **H3: Single Source of Truth** | `smart5-docs/` | Inspect `agent-work/TASKS.md` vs `CURRENT.md` | Consistent task states; Jira is downstream mirror only. |

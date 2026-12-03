@@ -113,7 +113,7 @@ class PreflightFixture(unittest.TestCase):
         decisions += decisions_extra
         files["agent-work/DECISIONS.md"] = decisions or "# DECISIONS\n"
 
-        short = {"smart5-backend": "backend", "smart5-frontend": "frontend", "smart5-gateway": "gateway", "smart5-kb": "kb", "Smart5-Skill": "skill"}
+        short = {"smart5-backend": "backend", "smart5-frontend": "frontend", "smart5-gateway": "gateway", "smart5-AI": "ai", "smart5-kb": "kb", "Smart5-Skill": "skill"}
         evidence = ", ".join(f"{short[name]}={sha[:7]}" for name, sha in shas.items())
         for name, value in (evidence_overrides or {}).items():
             evidence = evidence.replace(f"{short[name]}={shas[name][:7]}", f"{short[name]}={value}")

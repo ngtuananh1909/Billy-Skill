@@ -262,6 +262,8 @@ def map_repo_name(repo_column: str) -> str:
         return "Smart5-Skill"
     if "smart5-kb" in col or re.search(r"\bkb\b", col):
         return "smart5-kb"
+    if re.search(r"\bai\b", col) or "smart5-ai" in col:
+        return "smart5-AI"
     if "backend" in col:
         return "smart5-backend"
     if "frontend" in col:
