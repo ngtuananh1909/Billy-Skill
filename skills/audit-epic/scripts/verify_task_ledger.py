@@ -192,20 +192,32 @@ def inspect_task_audit(
                     match = re.search(r"attempt-(\d+)", latest_attempt_dir.name)
                     attempt_num = int(match.group(1)) if match else 1
 
-                    # Commit SHA from task manifest
-                    commit_sha = ""
-                    commit_repo = ""
+                    # Commit SHAs from task manifest (all repositories with a SHA, dict or list form)
+                    repo_commits: list[dict] = []
                     repos = t_manifest.get("repositories", {})
                     if isinstance(repos, dict):
                         repo_items = list(repos.items())
+                    elif isinstance(repos, list):
+                        repo_items = [
+                            (repo.get("name", "") if isinstance(repo, dict) else "", repo)
+                            for repo in repos
+                        ]
                     else:
-                        repo_items = [(repo.get("name", "") if isinstance(repo, dict) else "", repo) for repo in repos] if isinstance(repos, list) else []
+                        repo_items = []
                     for repo_name, repo in repo_items:
                         if isinstance(repo, dict):
-                            found = repo.get("target_sha") or repo.get("target_commit_sha") or repo.get("commit_sha")
-                            if found:
-                                commit_sha, commit_repo = found, str(repo_name or "")
-                                break
+                            found = repo.get("target_sha") or repo.get("target_commit_sha") or repo.get("commit_sha") or ""
+                            base = repo.get("base_sha") or repo.get("base_commit_sha") or ""
+                            if found or base:
+                                repo_commits.append(
+                                    {
+                                        "repo": str(repo_name or ""),
+                                        "target_sha": str(found or base),
+                                        "base_sha": str(base or found),
+                                    }
+                                )
+                    commit_sha = repo_commits[0]["target_sha"] if repo_commits else ""
+                    commit_repo = repo_commits[0]["repo"] if repo_commits else ""
 
                     # The verdict the task audit recorded (verdict.json); older attempts have none, so the
                     # findings are judged with the same pre-existing rule the audit-task verdict engine uses.
@@ -217,6 +229,7 @@ def inspect_task_audit(
                         "audit_verdict": verdict,
                         "commit_sha": commit_sha,
                         "commit_repo": commit_repo,
+                        "repo_commits": repo_commits,
                         "preflight": read_recorded_preflight(latest_attempt_dir),
                         "evidence_valid": evidence_p.is_file() and report_p.is_file(),
                     }
@@ -294,6 +307,8 @@ def verify_task_ledger(
     v2_audited_count = 0
     legacy_v1_count = 0
     incomplete_count = 0
+    total_ancestry_checks = 0
+    passed_ancestry_checks = 0
 
     for tid in task_ids:
         raw_info = task_map.get(
@@ -310,21 +325,56 @@ def verify_task_ledger(
         audit_info = inspect_task_audit(audits_dir, tid, legacy_reg)
         task_status = normalize_status(raw_info.get("status", "BACKLOG"))
 
-        # The audit manifest names the repository its SHA belongs to; the ledger cell is only the fallback.
-        repo_name = audit_info.get("commit_repo") or map_repo_name(raw_info.get("repo_column", ""))
-        repo_path = workspace_root / repo_name
-
-        # If commit_sha is empty, try to parse from test_evidence in TASKS.md (e.g. "c7092a5; ...")
+        repo_commits = audit_info.get("repo_commits") or []
         commit_sha = audit_info["commit_sha"]
-        if not commit_sha and raw_info.get("test_evidence"):
-            match = re.search(r"\b([0-9a-f]{7,40})\b", raw_info["test_evidence"])
-            if match:
-                commit_sha = match.group(1)
+        ancestry_checks: list[dict] = []
 
-        # Check commit ancestry in target branch
-        in_target = False
-        if commit_sha and repo_path.is_dir():
-            in_target = is_commit_ancestor(repo_path, commit_sha)
+        if repo_commits:
+            for rc in repo_commits:
+                rname = rc.get("repo") or map_repo_name(raw_info.get("repo_column", ""))
+                sha = rc.get("target_sha", "")
+                rpath = workspace_root / rname
+                if not sha:
+                    ancestry_checks.append({"repo": rname, "commit_sha": "", "in_history": False, "reason": "missing commit SHA"})
+                elif not rpath.is_dir():
+                    ancestry_checks.append({"repo": rname, "commit_sha": sha, "in_history": False, "reason": f"repository directory '{rname}' not found"})
+                else:
+                    ok = is_commit_ancestor(rpath, sha)
+                    ancestry_checks.append(
+                        {
+                            "repo": rname,
+                            "commit_sha": sha,
+                            "in_history": ok,
+                            "reason": "" if ok else f"{sha[:8]} is not an ancestor of HEAD in {rname}",
+                        }
+                    )
+            in_target = all(c["in_history"] for c in ancestry_checks)
+        else:
+            # Fallback to test_evidence SHA in TASKS.md when no task manifest repo_commits exist
+            repo_name = audit_info.get("commit_repo") or map_repo_name(raw_info.get("repo_column", ""))
+            repo_path = workspace_root / repo_name
+            if not commit_sha and raw_info.get("test_evidence"):
+                match = re.search(r"\b([0-9a-f]{7,40})\b", raw_info["test_evidence"])
+                if match:
+                    commit_sha = match.group(1)
+            in_target = False
+            if commit_sha:
+                if repo_path.is_dir():
+                    in_target = is_commit_ancestor(repo_path, commit_sha)
+                    rsn = "" if in_target else f"{commit_sha[:8]} is not an ancestor of HEAD in {repo_name}"
+                else:
+                    rsn = f"repository directory '{repo_name}' not found"
+                ancestry_checks.append(
+                    {
+                        "repo": repo_name,
+                        "commit_sha": commit_sha,
+                        "in_history": in_target,
+                        "reason": rsn,
+                    }
+                )
+
+        total_ancestry_checks += len(ancestry_checks)
+        passed_ancestry_checks += sum(1 for c in ancestry_checks if c["in_history"])
 
         audit_status = audit_info["audit_status"]
         if audit_status == "VALID_V2":
@@ -354,6 +404,7 @@ def verify_task_ledger(
                 "audit_verdict": audit_info["audit_verdict"],
                 "commit_sha": commit_sha,
                 "commit_in_target_history": in_target,
+                "ancestry_checks": ancestry_checks,
                 "preflight": audit_info.get("preflight", ""),
                 "incomplete_reason": reason,
                 "evidence_valid": audit_info["evidence_valid"],
@@ -365,6 +416,10 @@ def verify_task_ledger(
         "epic_id": manifest.get("epic_id", ""),
         "total_tasks": len(tasks_evaluated),
         "completed_tasks": completed_count,
+        "ancestry_summary": {
+            "checks": total_ancestry_checks,
+            "in_history": passed_ancestry_checks,
+        },
         "tasks_summary": {
             "total": len(tasks_evaluated),
             "completed": completed_count,

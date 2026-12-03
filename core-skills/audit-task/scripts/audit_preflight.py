@@ -25,6 +25,7 @@ from typing import Callable, Mapping
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes, glob_match, load_rules, plan_template_for  # noqa: E402
+from ledger_merge_guard import DEFAULT_FILE as DECISIONS_FILE, LedgerGuardError, read_ledger, removed_records  # noqa: E402
 from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tests, throwaway_postgres  # noqa: E402
 from workspace_state import (  # noqa: E402
     Change,
@@ -40,6 +41,9 @@ from workspace_state import (  # noqa: E402
     find_digest_binding,
     find_task_row,
     head_sha,
+    is_generated_record,
+    is_governance_ledger,
+    merge_base,
     merge_plan_headers,
     read_plan_header,
     repos_for,
@@ -73,13 +77,14 @@ SKILL_MODULES = {
     "audit-task": [
         "test_audit_task_v2", "test_audit_preflight", "test_classify_change", "test_pg_test_run",
         "test_workspace_state", "test_v4", "test_audit_engine_changes", "test_report_compaction",
+        "test_ledger_merge_guard",
     ],
     "pick-task": [
         "test_pick_task_review", "test_status_and_branch_flow", "test_audit_preflight", "test_classify_change",
-        "test_workspace_state", "test_task_reviewer", "test_context_pack",
+        "test_workspace_state", "test_task_reviewer", "test_context_pack", "test_ledger_merge_guard",
     ],
     "audit-epic": ["test_audit_epic", "test_audit_engine_changes"],
-    "safe-git-pr": ["test_status_and_branch_flow"],
+    "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard"],
     "jira-sync": ["test_jira_sync"],
 }
 # Files outside core-skills/<skill>/ that have their own test module.
@@ -344,9 +349,10 @@ class TaskDiff:
 
 def read_task_diff(workspace: Path, header: PlanHeader, repo_names: list[str]) -> TaskDiff:
     changes, lines, warnings = collect_changes(workspace, repo_names)
-    # Task bookkeeping (plans, audits, reviews, ledgers) is not part of the change being classified.
-    changes = [c for c in changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
-    lines = {key: value for key, value in lines.items() if not (key[0] == REPO_DOCS and key[1].startswith("agent-work/"))}
+    # Generated task records (plans, audits, reviews, epic audits, evidence) are not part of the change.
+    # The governance ledgers are: their KB pins count and a ledger-only change needs a review.
+    changes = [c for c in changes if not is_generated_record(c.repo, c.path)]
+    lines = {key: value for key, value in lines.items() if not is_generated_record(*key)}
     result = classify(changes, lines) if changes and not warnings else None
     return TaskDiff(header=header, changes=changes, result=result, warnings=warnings)
 
@@ -430,7 +436,8 @@ def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResul
     non_code = load_rules()["non_code_extensions"]
     production, other = [], []
     for change in diff.changes:
-        if _declared(change, patterns):
+        # Every task updates the governance ledgers (its row, its approval records), so no plan declares them.
+        if is_governance_ledger(change.repo, change.path) or _declared(change, patterns):
             continue
         label = f"{change.repo}:{change.path}"
         is_code = not any(change.path.lower().endswith(ext) for ext in non_code)
@@ -478,8 +485,24 @@ def _pin_hits(knowledge_map: dict, changes: list[Change]) -> list[dict]:
     return hits
 
 
+def _decisions_only_appended(workspace: Path) -> bool:
+    """True when the task's DECISIONS.md change, merge base to HEAD, removes or edits no DEC-AW record."""
+    docs = workspace / REPO_DOCS
+    base = merge_base(docs, "origin/main", "main")
+    if not base:
+        return False
+    try:
+        return not removed_records(read_ledger(docs, base, DECISIONS_FILE), read_ledger(docs, "HEAD", DECISIONS_FILE))
+    except LedgerGuardError:
+        return False
+
+
 def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> CheckResult:
-    """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update."""
+    """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update.
+
+    One exception: every approval appends a record to DECISIONS.md, which several KB entries pin. When the task
+    only appended records there, those pins warn under every KB Impact and need no re-pin.
+    """
     map_path = workspace / REPO_KB / "KNOWLEDGE_MAP.json"
     if not map_path.is_file():
         return CheckResult("KB_PINS", "SKIP", "smart5-kb/KNOWLEDGE_MAP.json not found")
@@ -492,6 +515,25 @@ def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> Che
     hits = _pin_hits(knowledge_map, diff.changes)
     if not hits:
         return CheckResult("KB_PINS", "PASS", "no KB source pin points at a file this task changed")
+    on_decisions = [h for h in hits if (h["repo"], h["path"]) == (REPO_DOCS, DECISIONS_FILE)]
+    appended = on_decisions if on_decisions and _decisions_only_appended(workspace) else []
+    if not appended:
+        return _check_pinned_changes(workspace, diff, hits)
+    note = (
+        f"{len(appended)} KB pin(s) point at {REPO_DOCS}:{DECISIONS_FILE}, to which this task only appended records; "
+        f"verify each statement still holds, no re-pin needed: {_shown([h['kb_id'] for h in appended])}"
+    )
+    details = [f"{h['kb_id']} {h['repo']}:{h['path']} (append only)" for h in appended]
+    others = [h for h in hits if h not in appended]
+    if not others:
+        return CheckResult("KB_PINS", "WARN", note, details=details)
+    result = _check_pinned_changes(workspace, diff, others)
+    status = "FAIL" if result.status == "FAIL" else "WARN"
+    return CheckResult("KB_PINS", status, f"{result.message}; {note}", details=result.details + details)
+
+
+def _check_pinned_changes(workspace: Path, diff: TaskDiff, hits: list[dict]) -> CheckResult:
+    """The KB Impact rules for changed files that KB entries pin."""
     listing = _shown([f"{h['kb_id']} -> {h['repo']}:{h['path']}" for h in hits])
     impact = diff.header.kb_impact
     details = [f"{h['kb_id']} {h['repo']}:{h['path']}" for h in hits]
@@ -566,7 +608,9 @@ def check_review_present(workspace: Path, review: ReviewState, diff: TaskDiff, t
     problems = []
     by_repo: dict[str, list[str]] = {}
     for change in diff.changes:
-        by_repo.setdefault(change.repo, []).append(change.path)
+        # Governance ledgers change again after the review (the checkpoint), and older sidecars never listed them.
+        if not is_governance_ledger(change.repo, change.path):
+            by_repo.setdefault(change.repo, []).append(change.path)
     for repo, paths in sorted(by_repo.items()):
         info = reviewed.get(repo)
         if info is None:

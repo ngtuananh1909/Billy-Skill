@@ -34,6 +34,7 @@ def derive_epic_verdict(
     traceability: dict,
     integration_evidence: list[dict],
     base_findings: list[dict],
+    craftsmanship: dict | None = None,
 ) -> dict:
     findings = list(base_findings)
 
@@ -51,22 +52,40 @@ def derive_epic_verdict(
     # 2. Check task commit ancestry
     for t in ledger.get("tasks", []):
         if normalize_status(t.get("status")) in ("DONE", "READY_TO_PUBLISH"):
-            if not t.get("commit_in_target_history", False):
+            ancestry_checks = t.get("ancestry_checks")
+            if isinstance(ancestry_checks, list) and ancestry_checks:
+                for chk in ancestry_checks:
+                    if not chk.get("in_history", False):
+                        rname = chk.get("repo") or "unknown"
+                        findings.append(
+                            {
+                                "id": f"FIND-ANC-{t.get('task_id')}-{rname}",
+                                "category": "TASK_INTEGRATION",
+                                "severity": "P0",
+                                "title": f"Task commit not found in {rname} target branch history",
+                                "description": chk.get("reason") or f"Task {t.get('task_id')} target commit '{chk.get('commit_sha')}' is not an ancestor of HEAD in {rname}.",
+                                "location": f"agent-work/TASKS.md:{t.get('task_id')}",
+                                "remediation": f"Ensure branch for {t.get('task_id')} is cleanly integrated into {rname} target branch.",
+                            }
+                        )
+            elif not t.get("commit_in_target_history", False):
                 findings.append(
                     {
                         "id": f"FIND-ANC-{t.get('task_id')}",
                         "category": "TASK_INTEGRATION",
                         "severity": "P0",
-                        "title": f"Task commit not found in target branch history",
+                        "title": "Task commit not found in target branch history",
                         "description": f"Task {t.get('task_id')} target commit '{t.get('commit_sha')}' is not an ancestor of HEAD in current target branch.",
                         "location": f"agent-work/TASKS.md:{t.get('task_id')}",
                         "remediation": f"Ensure branch for {t.get('task_id')} is cleanly integrated into target branch.",
                     }
                 )
 
-    # 3. Check integration command failures
+    # 3. Check integration command failures (NOT_RUN / BLOCKED fail closed at step 7b below)
     for idx, cmd in enumerate(integration_evidence):
-        if not cmd.get("passed", False):
+        cmd_status = cmd.get("status")
+        is_fail = (cmd_status == "FAIL") if cmd_status is not None else (not cmd.get("passed", False))
+        if is_fail:
             findings.append(
                 {
                     "id": f"FIND-INT-{idx+1:03d}",
@@ -129,6 +148,29 @@ def derive_epic_verdict(
             "findings": findings,
         }
 
+    # 7b. Fail closed: 0 criteria, NOT_RUN/BLOCKED gate or scan, or missing craftsmanship input -> BLOCKED
+    block_reasons: list[str] = []
+    if traceability.get("total_criteria", 0) == 0:
+        block_reasons.append("0 acceptance criteria traced")
+    not_run_or_blocked = [
+        f"{c.get('check_id') or c.get('command')}: {c.get('status')}"
+        for c in integration_evidence
+        if c.get("status") in ("NOT_RUN", "BLOCKED")
+    ]
+    if not_run_or_blocked:
+        block_reasons.append(f"integration gate(s) not passed ({', '.join(not_run_or_blocked)})")
+    if craftsmanship is None:
+        block_reasons.append("8-axis craftsmanship input is missing")
+
+    if block_reasons:
+        return {
+            "verdict": "BLOCKED",
+            "proposed_status": "BLOCKED",
+            "rationale": f"Epic audit blocked (fail-closed): {'; '.join(block_reasons)}.",
+            "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+            "findings": findings,
+        }
+
     # 8. Check snapshot type
     snapshot_type = manifest.get("snapshot_type", "FEATURE_BRANCH")
     if snapshot_type != "INTEGRATED_MAIN":
@@ -166,6 +208,7 @@ def main():
     parser.add_argument("--traceability", required=True, help="Path to traceability.json")
     parser.add_argument("--evidence", required=True, help="Path to integration_evidence.jsonl")
     parser.add_argument("--findings", required=True, help="Path to findings.json")
+    parser.add_argument("--craftsmanship", help="Optional path to craftsmanship.json")
     parser.add_argument("--output", help="Output path for verdict.json")
 
     args = parser.parse_args()
@@ -185,12 +228,17 @@ def main():
     if Path(args.findings).is_file():
         findings = json.loads(Path(args.findings).read_text(encoding="utf-8"))
 
+    craftsmanship = None
+    if args.craftsmanship and Path(args.craftsmanship).is_file():
+        craftsmanship = json.loads(Path(args.craftsmanship).read_text(encoding="utf-8"))
+
     verdict_res = derive_epic_verdict(
         manifest=manifest,
         ledger=ledger,
         traceability=traceability,
         integration_evidence=evidence,
         base_findings=findings,
+        craftsmanship=craftsmanship,
     )
 
     output_json = json.dumps(verdict_res, indent=2)

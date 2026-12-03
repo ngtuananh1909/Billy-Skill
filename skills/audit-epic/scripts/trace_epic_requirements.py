@@ -16,68 +16,117 @@ import re
 import sys
 
 
+AC_ID_RE = re.compile(r"\b(AC-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b")
+AC_EXACT_RE = re.compile(r"^AC-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
+TASK_ID_RE = re.compile(r"\b(TASK-[A-Z0-9-]+)\b")
+BULLET_OR_BOLD_AC_RE = re.compile(
+    r"^(?:[-*]\s+\*{0,2}|\*\*)(AC-[A-Z0-9]+(?:-[A-Z0-9]+)*)(?:\s*\((.*?)\))?(?:\*\*)?(?::|\s|$)\s*(.*)$"
+)
+
+
+def _split_md_row(line: str) -> list[str]:
+    parts = line.strip().split("|")
+    if parts and parts[0] == "":
+        parts = parts[1:]
+    if parts and parts[-1] == "":
+        parts = parts[:-1]
+    return [p.strip() for p in parts]
+
+
 def parse_acceptance_criteria(spec_file: Path) -> list[dict]:
-    """Extract Acceptance Criteria from SPEC markdown."""
+    """Extract Acceptance Criteria from SPEC markdown (tables, Linked AC row, or bullet/bold lines)."""
     if not spec_file.is_file():
         return []
 
     content = spec_file.read_text(encoding="utf-8")
-    lines = content.splitlines()
+    criteria: list[dict] = []
+    by_id: dict[str, dict] = {}
 
-    criteria = []
-    # Pattern to match lines like:
-    # - **AC-E01-1 (Account Ingestion)**: Uploading a valid CSV...
-    # - AC-E00-1: GET /api/v1/...
-    # **AC-E01-01**: Description...
-    ac_regex = re.compile(
-        r"^(?:[-*]\s*)?(?:\*\*)?(AC-(?:E\d{2}-\d+|[A-Za-z0-9_-]+))(?:\s*\((.*?)\))?(?:\*\*)?:?\s*(.*)$"
-    )
+    def _upsert(ac_id: str, desc: str, prefer_replace: bool = False) -> None:
+        cleaned_desc = desc.strip()
+        if ac_id in by_id:
+            if prefer_replace and cleaned_desc:
+                by_id[ac_id]["description"] = cleaned_desc
+            return
+        entry = {"ac_id": ac_id, "description": cleaned_desc}
+        by_id[ac_id] = entry
+        criteria.append(entry)
 
-    in_ac_section = False
-
-    for line in lines:
+    for line in content.splitlines():
         stripped = line.strip()
-
-        # Check section headers
-        if stripped.lower().startswith(("# acceptance criteria", "## acceptance criteria", "### acceptance criteria")) or \
-           "acceptance criteria" in stripped.lower() and stripped.startswith("#"):
-            in_ac_section = True
+        if not stripped:
             continue
-        elif in_ac_section and stripped.startswith("#"):
-            # Exited AC section if next major section begins
-            if re.match(r"^#{1,3}\s+\d+\.", stripped) or stripped.startswith("## "):
-                in_ac_section = False
 
-        match = ac_regex.match(stripped)
+        if stripped.startswith("|"):
+            cells = _split_md_row(stripped)
+            if not cells:
+                continue
+            first_clean = cells[0].replace("*", "").replace("`", "").strip()
+            if first_clean.lower() == "linked acceptance criteria":
+                rest = " | ".join(cells[1:]).strip()
+                for ac_id in AC_ID_RE.findall(rest):
+                    _upsert(ac_id, rest)
+            elif AC_EXACT_RE.match(first_clean):
+                desc = cells[1] if len(cells) > 1 else ""
+                _upsert(first_clean, desc, prefer_replace=True)
+            continue
+
+        match = BULLET_OR_BOLD_AC_RE.match(stripped)
         if match:
             ac_id = match.group(1)
-            # Filter out non-criterion AC references (like AC-022 in prose if not a bullet)
-            if not stripped.startswith(("-", "*", "**AC-")):
-                if not in_ac_section:
-                    continue
-
             name = match.group(2) or ""
             desc = match.group(3) or ""
             full_desc = f"{name}: {desc}" if name and desc else (desc or name)
-
-            # Avoid duplicates
-            if not any(c["ac_id"] == ac_id for c in criteria):
-                criteria.append(
-                    {
-                        "ac_id": ac_id,
-                        "description": full_desc.strip(),
-                    }
-                )
-
-    # Fallback: if no ACs matched with strict pattern, search for any "AC-" in the whole file
-    if not criteria:
-        for line in lines:
-            matches = re.findall(r"\b(AC-E\d{2}-\d+)\b", line)
-            for m in matches:
-                if not any(c["ac_id"] == m for c in criteria):
-                    criteria.append({"ac_id": m, "description": line.strip()})
+            _upsert(ac_id, full_desc)
 
     return criteria
+
+
+def parse_traceability_table(traceability_file: Path) -> dict[str, list[str]]:
+    """Parse TRACEABILITY.md tables using their AC and Task header columns."""
+    tr_map: dict[str, list[str]] = {}
+    if not traceability_file.is_file():
+        return tr_map
+
+    ac_col: int | None = None
+    task_col: int | None = None
+
+    for line in traceability_file.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            ac_col = None
+            task_col = None
+            continue
+
+        cells = _split_md_row(stripped)
+        if not cells:
+            continue
+
+        # Separator row like |---|---|
+        if all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in cells if c):
+            continue
+
+        headers = [c.replace("*", "").replace("`", "").strip() for c in cells]
+        if "AC" in headers and "Task" in headers:
+            ac_col = headers.index("AC")
+            task_col = headers.index("Task")
+            continue
+
+        if ac_col is None or task_col is None:
+            continue
+        if ac_col >= len(cells) or task_col >= len(cells):
+            continue
+
+        ac_ids = AC_ID_RE.findall(cells[ac_col])
+        task_ids = TASK_ID_RE.findall(cells[task_col])
+        if ac_ids and task_ids:
+            for ac_id in ac_ids:
+                bucket = tr_map.setdefault(ac_id, [])
+                for tid in task_ids:
+                    if tid not in bucket:
+                        bucket.append(tid)
+
+    return tr_map
 
 
 def discover_task_tests(
@@ -134,65 +183,63 @@ def trace_requirements(
 ) -> dict:
     epic_id = manifest.get("epic_id", "")
     docs_dir = workspace_root / "smart5-docs"
-    spec_file = docs_dir / "specs" / f"SPEC-{epic_id}.md"
-
-    criteria = parse_acceptance_criteria(spec_file)
     task_ids = manifest.get("task_ids", [])
 
-    # Map tasks to ACs
+    spec_entries = manifest.get("spec_files") or [
+        {"spec_id": f"SPEC-{epic_id}", "path": f"smart5-docs/specs/SPEC-{epic_id}.md"}
+    ]
+
+    criteria: list[dict] = []
+    seen_ac_ids: set[str] = set()
+    sources: dict[str, int] = {}
+
+    for entry in spec_entries:
+        sid = entry.get("spec_id", "")
+        raw_path = Path(entry.get("path", ""))
+        sp = raw_path if raw_path.is_absolute() else (workspace_root / raw_path)
+        parsed = parse_acceptance_criteria(sp)
+        added_for_spec = 0
+        for c in parsed:
+            if c["ac_id"] not in seen_ac_ids:
+                seen_ac_ids.add(c["ac_id"])
+                criteria.append({**c, "spec_id": sid})
+                added_for_spec += 1
+        sources[sid] = added_for_spec
+
+    # Build map of task -> tests
+    task_test_map = {tid: discover_task_tests(workspace_root, tid) for tid in task_ids}
+
+    # Parse authoritative TRACEABILITY.md using AC and Task header columns
+    traceability_file = docs_dir / "agent-work" / "TRACEABILITY.md"
+    tr_map = parse_traceability_table(traceability_file)
+
+    # Map spec_id -> task_ids whose Spec cell names that spec
+    task_specs: dict[str, list[str]] = manifest.get("task_specs", {})
+    spec_to_tasks: dict[str, list[str]] = {}
+    for tid in task_ids:
+        for sid in task_specs.get(tid, []):
+            spec_to_tasks.setdefault(sid, []).append(tid)
+
     items = []
     verified_count = 0
     partial_count = 0
     unmapped_count = 0
 
-    # Build map of task -> tests
-    task_test_map = {}
-    for tid in task_ids:
-        task_test_map[tid] = discover_task_tests(workspace_root, tid)
-
-    spec_content = spec_file.read_text(encoding="utf-8") if spec_file.is_file() else ""
-
-    # Also parse authoritative TRACEABILITY.md if present
-    traceability_file = docs_dir / "agent-work" / "TRACEABILITY.md"
-    tr_map: dict[str, list[str]] = {}
-    if traceability_file.is_file():
-        for line in traceability_file.read_text(encoding="utf-8").splitlines():
-            if "|" in line and "AC-" in line and "TASK-" in line:
-                parts = [p.strip() for p in line.split("|")]
-                parts = [p for p in parts if p]
-                ac_match = [p for p in parts if p.startswith("AC-")]
-                task_match = [p for p in parts if p.startswith("TASK-")]
-                if ac_match and task_match:
-                    for tm in task_match:
-                        tr_map.setdefault(ac_match[0], []).append(tm)
-
     for c in criteria:
         ac_id = c["ac_id"]
-        # Find which tasks mention or implement this AC
-        implementing_tasks = []
-        if ac_id in tr_map:
-            for tm in tr_map[ac_id]:
-                if tm in task_ids and tm not in implementing_tasks:
-                    implementing_tasks.append(tm)
+        spec_id = c.get("spec_id", "")
+
+        implementing_tasks: list[str] = []
+        for tm in tr_map.get(ac_id, []):
+            if tm in task_ids and tm not in implementing_tasks:
+                implementing_tasks.append(tm)
 
         if not implementing_tasks:
-            for tid in task_ids:
-                if re.search(rf"\b{re.escape(ac_id)}\b", spec_content):
-                    # Look for co-occurrence in lines or tables
-                    for line in spec_content.splitlines():
-                        if ac_id in line and tid in line and tid not in implementing_tasks:
-                            implementing_tasks.append(tid)
+            for tid in spec_to_tasks.get(spec_id, []):
+                if tid not in implementing_tasks:
+                    implementing_tasks.append(tid)
 
-        if not implementing_tasks and task_ids:
-            # Check if AC number loosely correlates to task number (e.g. AC-E01-1 -> TASK-E01-001 or TASK-E01-002)
-            match_num = re.search(r"-(\d+)$", ac_id)
-            if match_num:
-                num = int(match_num.group(1))
-                candidate_task = f"TASK-{epic_id}-{num:03d}"
-                if candidate_task in task_ids:
-                    implementing_tasks.append(candidate_task)
-
-        # Collect code and test files
+        # Collect test files from implementing tasks
         test_cases = []
         for tid in implementing_tasks:
             test_cases.extend(task_test_map.get(tid, []))
@@ -204,7 +251,6 @@ def trace_requirements(
                 for tp in backend_tests.glob(f"*{epic_id.lower()}*.py"):
                     test_cases.append(str(tp.relative_to(workspace_root)))
 
-        # Determine status
         if implementing_tasks and test_cases:
             status = "VERIFIED"
             verified_count += 1
@@ -218,6 +264,7 @@ def trace_requirements(
         items.append(
             {
                 "ac_id": ac_id,
+                "spec_id": spec_id,
                 "description": c["description"],
                 "implementing_tasks": implementing_tasks,
                 "test_cases": sorted(list(set(test_cases))),
@@ -228,6 +275,7 @@ def trace_requirements(
     return {
         "schema_version": 2,
         "epic_id": epic_id,
+        "sources": sources,
         "total_criteria": len(items),
         "verified_criteria": verified_count,
         "partial_criteria": partial_count,

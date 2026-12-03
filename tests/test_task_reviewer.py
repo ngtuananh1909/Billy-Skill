@@ -788,5 +788,113 @@ class TestWriteFailureRound3(ReviewFixture):
         self.assertNotIn("Traceback", result.stderr)
 
 
+class TestGovernanceLedgers(ReviewFixture):
+    """The governance ledgers are reviewed; only generated records stay out of the review (TASK-E00-015, F02/F13)."""
+
+    BASE_DECISIONS = "# DECISIONS.md\n\n### DEC-AW-001 — Base\n- **Decision**: base.\n\n"
+    NEXT_RECORD = "### DEC-AW-002 — Next\n- **Decision**: next.\n"
+
+    def docs_repo(self, main_files: dict[str, str]) -> Path:
+        """smart5-docs with `main_files` on main and a checked-out task branch."""
+        docs = self.ws / "smart5-docs"
+        for rel, content in main_files.items():
+            write(docs, rel, content)
+        init_repo(docs)
+        git(docs, "switch", "-c", "task")
+        return docs
+
+    @staticmethod
+    def commit_docs(docs: Path, files: dict[str, str]) -> None:
+        for rel, content in files.items():
+            write(docs, rel, content)
+        git(docs, "add", "-A")
+        git(docs, "commit", "-m", "docs work")
+
+    def evaluate_repos(self, *repos: str, classification="LIGHT"):
+        return self.run_cli(
+            "--action", "evaluate", "--repos", *repos, "--plan-sha256", PLAN_SHA,
+            "--classification-json", self.classification(classification),
+        )
+
+    def test_the_predicates_split_generated_records_from_ledgers(self):
+        generated = [
+            "agent-work/audits/TASK-E00-001/attempt-001/report.md", "agent-work/reviews/TASK-E00-001/review-attempt-001.json",
+            "agent-work/plans/TASK-E00-001.md", "agent-work/epic-audits/E03/attempt-001/report.md", "agent-work/evidence/run.json",
+        ]
+        for path in generated:
+            with self.subTest(path=path):
+                self.assertTrue(ws.is_generated_record("smart5-docs", path))
+                self.assertFalse(ws.is_governance_ledger("smart5-docs", path))
+        for name in ("DECISIONS", "TASKS", "TRACEABILITY", "QUESTIONS"):
+            with self.subTest(ledger=name):
+                self.assertTrue(ws.is_governance_ledger("smart5-docs", f"agent-work/{name}.md"))
+                self.assertFalse(ws.is_generated_record("smart5-docs", f"agent-work/{name}.md"))
+        for path in ("agent-work/GOAL.md", "agent-work/uat/E03.md", "README.md"):
+            with self.subTest(ordinary=path):
+                self.assertFalse(ws.is_generated_record("smart5-docs", path))
+                self.assertFalse(ws.is_governance_ledger("smart5-docs", path))
+        self.assertFalse(ws.is_governance_ledger("smart5-backend", "agent-work/DECISIONS.md"))
+        self.assertFalse(ws.is_generated_record("smart5-backend", "agent-work/audits/x.md"))
+
+    def test_a_docs_only_decisions_change_is_reviewed(self):
+        """TASK-E03-011-F02: a change to DECISIONS.md alone exited 2 with 'no changed files'."""
+        docs = self.docs_repo({"agent-work/DECISIONS.md": self.BASE_DECISIONS})
+        self.commit_docs(docs, {"agent-work/DECISIONS.md": self.BASE_DECISIONS + self.NEXT_RECORD})
+        result = self.evaluate_repos("smart5-docs")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("APPROVED_TO_COMMIT", result.stdout)
+        info = self.sidecar()["repositories"]["smart5-docs"]
+        self.assertEqual(info["ledger_files"], ["agent-work/DECISIONS.md"])
+        self.assertEqual(info["files"], [])
+        self.assertIn("agent-work/DECISIONS.md", (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8"))
+        diff = self.run_cli("--action", "diff", "--repos", "smart5-docs")
+        self.assertEqual(diff.returncode, 0, diff.stderr)
+        self.assertIn("agent-work/DECISIONS.md", diff.stdout)
+        self.assertIn("+### DEC-AW-002", diff.stdout)
+
+    def test_ledger_files_are_not_bound_to_the_fingerprint(self):
+        """TASKS.md changes again at the checkpoint, after the review, so no fingerprint may cover a ledger."""
+        self.commit_work({"app/modules/clean.py": "x = 1\n"})
+        docs = self.docs_repo({"agent-work/DECISIONS.md": self.BASE_DECISIONS, "agent-work/TASKS.md": "| Task |\n"})
+        self.commit_docs(docs, {"agent-work/DECISIONS.md": self.BASE_DECISIONS + self.NEXT_RECORD, "agent-work/TASKS.md": "| Task | claimed |\n"})
+        result = self.evaluate_repos("smart5-backend", "smart5-docs", classification="MEDIUM")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = self.sidecar()
+        docs_info = data["repositories"]["smart5-docs"]
+        self.assertEqual(docs_info["files"], [])
+        self.assertEqual(docs_info["ledger_files"], ["agent-work/DECISIONS.md", "agent-work/TASKS.md"])
+        backend_files = data["repositories"]["smart5-backend"]["files"]
+        self.assertEqual(data["combined_fingerprint"], tr.combined_fingerprint(self.ws, {"smart5-backend": backend_files}))
+        self.commit_docs(docs, {"agent-work/TASKS.md": "| Task | IMPLEMENTED_AWAITING_AUDIT |\n"})
+        self.assertEqual(docs_info["content_fingerprint"], ws.content_fingerprint(docs, docs_info["files"], rev="HEAD"))
+        self.assertEqual(self.current_fingerprint(("smart5-backend", "smart5-docs")), data["combined_fingerprint"])
+
+    def test_only_added_ledger_lines_are_scanned(self):
+        """An old ledger line may quote anything; only the lines this task adds are the task's text."""
+        claim = "- This record was " + " ".join(("generated", "by", "Claude")) + ".\n"
+        old = self.BASE_DECISIONS + claim + "\n"
+        docs = self.docs_repo({"agent-work/DECISIONS.md": old})
+        clean_text = old + self.NEXT_RECORD
+        self.commit_docs(docs, {"agent-work/DECISIONS.md": clean_text})
+        clean = self.evaluate_repos("smart5-docs")
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertNotIn("NO_AI_ATTRIBUTION", clean.stdout)
+        flagged_text = clean_text + "\n### DEC-AW-003 — Claim\n" + claim
+        self.commit_docs(docs, {"agent-work/DECISIONS.md": flagged_text})
+        flagged = self.evaluate_repos("smart5-docs")
+        self.assertEqual(flagged.returncode, 1, flagged.stdout + flagged.stderr)
+        findings = [f for f in self.sidecar(2)["findings"] if f.get("rule") == "NO_AI_ATTRIBUTION"]
+        self.assertEqual([(f["file"], f["line"]) for f in findings], [("agent-work/DECISIONS.md", len(flagged_text.splitlines()))])
+
+    def test_generated_records_stay_excluded(self):
+        docs = self.docs_repo({})
+        self.commit_docs(docs, {f"agent-work/{folder}/sample/record.md": "record\n" for folder in ("audits", "reviews", "plans", "epic-audits", "evidence")})
+        changes, _lines, _warnings = tr.collect_review_changes(self.ws, ["smart5-docs"])
+        self.assertEqual(changes, [])
+        result = self.evaluate_repos("smart5-docs")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("no changed files", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

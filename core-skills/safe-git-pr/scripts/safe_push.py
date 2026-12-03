@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Push only current non-protected feature branch, then write an immutable push receipt.
 
-No main/master/default/base push, no force, no unstated refspec. This client-side
+No main/master/default/base push, no force, no unstated refspec, and no branch whose
+merges dropped a `### DEC-AW-*` record of agent-work/DECISIONS.md. This client-side
 script is NOT an authorization mechanism and does not replace branch rulesets.
 """
 import argparse
@@ -14,6 +15,10 @@ from pathlib import Path
 import subprocess
 import sys
 from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ledger_merge_guard import DEFAULT_FILE as LEDGER_FILE, LedgerGuardError, check_range, ledger_exists  # noqa: E402
 
 RESERVED = {'main', 'master', 'trunk', 'head', 'develop', 'development', 'production', 'prod', 'staging', 'stable'}
 DEFAULT_BLOCKED_PATTERNS = ('release', 'release/*', 'support/*', 'stable/*', 'production/*')
@@ -127,6 +132,25 @@ def validate_branch(root, branch, base, default):
         raise GuardError(f'REFUSED: {branch!r} is a protected/default/PR-base branch')
 
 
+def check_ledger(root, remote, base, base_sha):
+    """Refuse to publish a branch whose merges since the PR base dropped a DECISIONS.md record."""
+    try:
+        base_missing = bool(git(root, 'cat-file', '-e', f'{base_sha}^{{commit}}', required=False).returncode)
+        if not ledger_exists(root, 'HEAD', LEDGER_FILE):
+            if base_missing or not ledger_exists(root, base_sha, LEDGER_FILE):
+                return
+        elif base_missing:
+            raise GuardError(f'The {remote}/{base} commit {base_sha[:12]} is not in this clone, so the '
+                             f'{LEDGER_FILE} records cannot be checked; run git fetch {remote} and retry')
+        report = check_range(root, base_sha, 'HEAD', LEDGER_FILE)
+    except LedgerGuardError as e:
+        raise GuardError(f'LEDGER_CHECK_FAILED: {LEDGER_FILE} records could not be checked ({e})') from e
+    if not report.ok:
+        dropped = '; '.join(f'{f.record.dec_id} (merge {f.merge[:7]}, parent {f.parent[:7]})' for f in report.dropped)
+        raise GuardError(f'LEDGER_RECORD_DROPPED: a merge on this branch dropped {LEDGER_FILE} record(s) {dropped}; '
+                         'restore them with an append-only commit and tell Billy')
+
+
 def receipt_dir_path(value):
     return (Path(value).expanduser() if value else
             Path.home() / '.local/state/portable-agent-skills/safe-git-pr').resolve()
@@ -173,7 +197,8 @@ def main(argv=None):
         urlhash = remote_info(root, a.remote)
         default = remote_default(root, a.remote)
         validate_branch(root, branch, a.base, default)
-        remote_head_sha(root, a.remote, a.base)
+        base_sha = remote_head_sha(root, a.remote, a.base)
+        check_ledger(root, a.remote, a.base, base_sha)
         refspec = f'HEAD:refs/heads/{branch}'
         print(f'REPO={root}\nSOURCE={branch}\nSHA={sha}\nREMOTE={a.remote}'
               f'\nREMOTE_DEFAULT={default}\nPR_BASE={a.base}\nREFSPEC={refspec}'

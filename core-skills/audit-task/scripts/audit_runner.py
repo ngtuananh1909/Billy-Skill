@@ -23,6 +23,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from audit_preflight import format_report, run_preflight
+from capture_command_evidence import redact_sensitive_data
 from derive_verdict import derive_verdict
 from render_audit_report import render_report
 from resolve_task_scope import resolve_scope
@@ -53,6 +54,17 @@ def get_next_attempt_target(audits_dir: Path, task_id: str) -> tuple[int, Path]:
     attempt_dir = task_dir / f"attempt-{next_num:03d}"
     attempt_dir.mkdir(parents=True, exist_ok=True)
     return next_num, attempt_dir
+
+
+def redact_record(value: object) -> object:
+    """The value with every string masked by capture_command_evidence's patterns (DSN passwords, tokens, keys)."""
+    if isinstance(value, str):
+        return redact_sensitive_data(value)[0]
+    if isinstance(value, list):
+        return [redact_record(item) for item in value]
+    if isinstance(value, dict):
+        return {key: redact_record(item) for key, item in value.items()}
+    return value
 
 
 def main():
@@ -124,6 +136,9 @@ def main():
     evidence_records, evidence_load_errors = (
         read_evidence_file(args.evidence_file) if args.evidence_file and args.evidence_file.is_file() else ([], [])
     )
+    # A record written by hand or by an older capture script may still hold a secret; mask every string
+    # before validation, evidence.jsonl and report.md see it.
+    evidence_records = [redact_record(record) for record in evidence_records]
 
     # 3. Load findings
     findings = []

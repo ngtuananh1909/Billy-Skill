@@ -26,6 +26,7 @@ from workspace_state import (  # noqa: E402
     Change,
     REPO_DOCS,
     find_task_row,
+    is_generated_record,
     normalize_status,
     read_plan_header,
     repos_for,
@@ -169,11 +170,12 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     # Classification and domain applicability come from the real task diff, never from the plan alone.
-    # Task bookkeeping under smart5-docs/agent-work (plans, audits, reviews, ledgers) is not the change.
+    # Generated task records under smart5-docs/agent-work (plans, audits, reviews, epic audits, evidence) are
+    # not the change; the governance ledgers are (the same filter as task_reviewer.py and audit_preflight.py).
     header = read_plan_header(plan_path.read_text(encoding="utf-8") if plan_path.is_file() else "")
     diff_changes, diff_lines, diff_warnings = collect_changes(workspace_root, list(repos_manifest))
-    diff_changes = [c for c in diff_changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
-    diff_lines = {k: v for k, v in diff_lines.items() if not (k[0] == REPO_DOCS and k[1].startswith("agent-work/"))}
+    diff_changes = [c for c in diff_changes if not is_generated_record(c.repo, c.path)]
+    diff_lines = {k: v for k, v in diff_lines.items() if not is_generated_record(*k)}
     cone = dependency_cone(workspace_root, diff_changes)
     related = [_change_from_label(label) for label in cone["consumers"]]
     applicability = domain_applicability(diff_changes, diff_lines, related=related)
