@@ -541,7 +541,7 @@ def run_all_integration_checks(
     effective_since = resolve_attribution_since(workspace_root, task_ids, override_since=since)
     results.append(check_ai_attribution(workspace_root, since=effective_since))
 
-    # 4. Phase 4 Subprocess Gates (B1..B4, F1..F4, G1)
+    # 4. Phase 4 Subprocess Gates (B1..B4, F1..F4, G1, A1..A3)
     for gate in PHASE4_GATES:
         check_id = str(gate["check_id"])
         repo_name = str(gate["repo"])

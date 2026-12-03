@@ -202,7 +202,7 @@ Before creating the local commit, perform an independent developer-grade code re
    git commit -m "[<TASK-ID>] feat(<scope>): <concise description>"
    ```
 4. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
-5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md` when it exists).
+5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `ai=<sha>` (smart5-AI), `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md` when it exists).
 6. Update the local-only `HANDOFF.md` (it is gitignored, so it is not committed), then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report and sidecar).
 7. **Audit preflight**: run it now, so an audit is never spent on a precondition a script can check:
    ```bash

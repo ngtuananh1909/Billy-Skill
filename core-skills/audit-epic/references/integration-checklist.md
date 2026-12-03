@@ -56,6 +56,16 @@ This checklist specifies the automated and structural cross-repository checks re
 
 ---
 
+## 5b. AI Service Quality Gates (`smart5-AI`)
+
+| Check | Target | Verification Method | Pass Criteria |
+| :--- | :--- | :--- | :--- |
+| **A1: Ruff Lint Check** | `smart5-AI/` | `uv run --frozen ruff check .` | Exit code 0, 0 lint errors. |
+| **A2: Ruff Format Check** | `smart5-AI/` | `uv run --frozen ruff format --check .` | Exit code 0. |
+| **A3: Test Suite** | `smart5-AI/` | `uv run --frozen pytest -q -p no:cacheprovider` | Exit code 0. A missing `smart5-AI/` directory is `NOT_RUN` when a task names it, otherwise skipped. |
+
+---
+
 ## 6. Project & Git Hygiene
 
 | Check | Target | Verification Method | Pass Criteria |

@@ -317,6 +317,9 @@ def check_environment(workspace: Path, repo_names: list[str], runner: Runner, wh
         missing.append("uv")
     elif uv_repos:
         for repo in uv_repos:
+            if not (workspace / repo).is_dir():
+                missing.append(f"{repo} repository directory (clone it next to smart5-docs)")
+                continue
             code, _out, err = runner(
                 ["uv", "run", "--no-sync", "python", "-c", "import fastapi, sqlalchemy"],
                 workspace / repo,

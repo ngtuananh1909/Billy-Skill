@@ -84,7 +84,7 @@ flowchart TD
    - Validates gateway network isolation (`gateway_net` vs `internal_net`), port exposures, and `compose.yaml` syntax (`G1`, `G2`).
    - Validates Alembic database migration linearity and downgrade reversibility (`D2`).
    - Scans for banned AI attribution strings across all 7 manifest repositories since the epic's earliest task commit date (`H1`, overridable via `--since`).
-   - Runs real subprocess quality gates sequentially (`B1..B4` including `pg_test_run.py`, `F1..F4`, `G1`), failing closed (`BLOCKED`) when any gate is `NOT_RUN` or `BLOCKED` (including `--skip-gates`).
+   - Runs real subprocess quality gates sequentially (`B1..B4` including `pg_test_run.py`, `F1..F4`, `G1`, `A1..A3` for `smart5-AI`), failing closed (`BLOCKED`) when any gate is `NOT_RUN` or `BLOCKED` (including `--skip-gates`).
 5. **Phase 5 — 8-Axis Developer Craftsmanship Gate**:
    - Reads the structured `--craftsmanship <json>` input and `--findings <json>` input; fails closed (`BLOCKED`) if craftsmanship input is missing or invalid, rendering `UNKNOWN` when absent.
    - Axis 1: Cross-Task Architectural Layering

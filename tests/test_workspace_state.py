@@ -153,6 +153,10 @@ class TestRepoAndSpecCells(unittest.TestCase):
             "KB (smart5-kb)": ["smart5-kb"],
             "Tooling (Smart5-Skill)": ["Smart5-Skill"],
             "Tooling (Smart5-Skill) + Docs + KB": ["smart5-docs", "smart5-kb", "Smart5-Skill"],
+            "AI": ["smart5-AI"],
+            "Gateway + Backend": ["smart5-backend", "smart5-gateway"],
+            "Primary repo + KB": ["smart5-docs", "smart5-kb"],
+            "Email": ["smart5-docs"],
             "": ["smart5-docs"],
             "Something unknown": ["smart5-docs"],
         }

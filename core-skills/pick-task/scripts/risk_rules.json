@@ -341,6 +341,15 @@
         "CHANGELOG.md"
       ],
       "reason": "Skill repository documentation"
+    },
+    {
+      "id": "LIGHT-AI-DOCS",
+      "repo": "smart5-AI",
+      "patterns": [
+        "README.md",
+        "docs/**/*.md"
+      ],
+      "reason": "AI service plain documentation (AGENTS.md is excluded on purpose: it carries agent rules)"
     }
   ],
   "code_extensions": [

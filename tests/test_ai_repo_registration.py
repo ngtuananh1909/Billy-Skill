@@ -84,6 +84,11 @@ class TestRiskRules(unittest.TestCase):
     def test_ai_feature_module_is_not_critical(self):
         self.assertEqual(self.classify("app/modules/ocr/service.py"), "MEDIUM")
 
+    def test_ai_readme_is_light_but_agent_rules_are_not(self):
+        self.assertEqual(self.classify("README.md"), "LIGHT")
+        self.assertEqual(self.classify("docs/runbook.md"), "LIGHT")
+        self.assertNotEqual(self.classify("AGENTS.md"), "LIGHT")
+
     def test_contract_patterns_name_the_vendored_contract(self):
         self.assertIn("contracts/**", cc._CONTRACT_PATTERNS[AI])
         self.assertIn("contracts/**", cc._CONTRACT_PATTERNS["smart5-backend"])
@@ -168,6 +173,72 @@ class TestReviewer(unittest.TestCase):
             rules = {f["rule"] for f in tr.scan_craftsmanship_violations(root, {AI: ["app/api/x.py"]})}
         self.assertIn("STRICT_TYPING_NO_ANY", rules)
         self.assertIn("BACKEND_LAYERING", rules)
+
+
+class TestMissingAiClone(unittest.TestCase):
+    """Review Focus 2: a workspace cloned before TASK-E00-021 has no ../smart5-AI."""
+
+    HEADER = (
+        "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch "
+        "| Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+    )
+
+    def test_claim_of_an_ai_task_without_the_clone_is_refused_and_the_ledger_is_untouched(self):
+        import tempfile
+
+        import sync_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tasks = root / "smart5-docs" / "agent-work" / "TASKS.md"
+            tasks.parent.mkdir(parents=True)
+            tasks.write_text(
+                self.HEADER + "| TASK-E08-003 | AI | Models | None | SPEC-E08 | B | 📥 BACKLOG | DuyTan | DuyTan | Billy "
+                "| — | — | — | 2026-12-03 | Mô tả |\n",
+                encoding="utf-8",
+            )
+            before = tasks.read_text(encoding="utf-8")
+            result = sync_main.setup_task_branch(root, "TASK-E08-003", "duytan")
+            self.assertEqual(result["status"], "NO_TARGET_REPOSITORY", result)
+            self.assertIn(AI, result["message"])
+            self.assertEqual(tasks.read_text(encoding="utf-8"), before)
+
+    def epic_records(self, named: bool) -> list[dict]:
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = {"task_ids": ["TASK-E08-003"]}
+            if named:
+                attempt = root / "smart5-docs" / "agent-work" / "audits" / "TASK-E08-003" / "attempt-001"
+                attempt.mkdir(parents=True)
+                (attempt / "manifest.json").write_text(
+                    json.dumps({"repositories": {AI: {"base_sha": "a" * 40, "target_sha": "b" * 40}}}),
+                    encoding="utf-8",
+                )
+            records = ric.run_all_integration_checks(root, manifest, which=lambda _name: None)
+        return [r for r in records if r.get("check_id") in ("A1", "A2", "A3")]
+
+    def test_epic_gates_for_a_missing_named_ai_clone_are_not_run(self):
+        records = self.epic_records(named=True)
+        self.assertEqual([r["check_id"] for r in records], ["A1", "A2", "A3"])
+        self.assertEqual({r["status"] for r in records}, {"NOT_RUN"})
+
+    def test_epic_gates_for_an_unnamed_missing_ai_clone_are_omitted(self):
+        self.assertEqual(self.epic_records(named=False), [])
+
+
+class TestPreflightMissingClone(tap.PreflightFixture):
+    def test_missing_ai_directory_is_named_in_the_environment_message(self):
+        self.build(repo_cell="AI", branch_work={AI: {"app/x.py": "x = 1\n"}})
+        import shutil
+
+        shutil.rmtree(self.ws / AI)
+        report = self.run_preflight()
+        self.assertEqual(self.status_of(report, "ENVIRONMENT"), "FAIL")
+        self.assertIn("smart5-AI repository directory", self.message_of(report, "ENVIRONMENT"))
 
 
 if __name__ == "__main__":

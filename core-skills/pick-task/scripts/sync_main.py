@@ -351,6 +351,12 @@ def setup_task_branch(
             }
         claimable.append((r_name, repo_dir))
 
+    if target_repos and not claimable:
+        return {
+            "status": "NO_TARGET_REPOSITORY",
+            "message": f"None of {target_repos} is cloned in {workspace_root}; clone it before claiming {task_id}.",
+        }
+
     switched_repos = []
     for r_name, repo_dir in claimable:
         # Check if new branch already exists locally
