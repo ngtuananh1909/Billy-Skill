@@ -43,6 +43,7 @@ CORE_SKILLS=(
   "project-init"
   "project-orchestrator"
   "project-skill-creator"
+  "auto-task"
 )
 
 TOTAL_CHECKS=0

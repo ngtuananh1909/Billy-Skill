@@ -51,6 +51,16 @@ class TestSharedScriptParity(unittest.TestCase):
                 self.assertTrue(path.is_file(), f"missing copy: {path}")
                 self.assertEqual(path.read_bytes(), canonical.read_bytes(), f"{path} differs from {canonical}")
 
+    def test_workspace_state_is_identical_in_auto_task(self):
+        """scan_tasks.py imports workspace_state from its own folder, so auto-task ships a parity-checked copy."""
+        canonical = REPO_ROOT / TREES[0] / CANONICAL[0] / CANONICAL[1] / "workspace_state.py"
+        self.assertTrue(canonical.is_file(), f"canonical copy missing: {canonical}")
+        for tree in TREES:
+            path = REPO_ROOT / tree / "auto-task" / "scripts" / "workspace_state.py"
+            with self.subTest(copy=str(path.relative_to(REPO_ROOT))):
+                self.assertTrue(path.is_file(), f"missing copy: {path}")
+                self.assertEqual(path.read_bytes(), canonical.read_bytes(), f"{path} differs from {canonical}")
+
     def test_the_parity_list_covers_every_same_named_script_in_both_skills(self):
         """A script present in both skills' scripts folders must be listed above or differ on purpose."""
         audit_dir = REPO_ROOT / "core-skills" / "audit-task" / "scripts"

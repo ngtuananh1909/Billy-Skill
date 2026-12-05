@@ -90,6 +90,7 @@ SKILL_MODULES = {
     "audit-epic": ["test_audit_epic", "test_audit_engine_changes", "test_ai_repo_registration"],
     "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard"],
     "jira-sync": ["test_jira_sync"],
+    "auto-task": ["test_auto_task"],
 }
 # Files outside core-skills/<skill>/ that have their own test module.
 SKILL_PATH_MODULES = [
