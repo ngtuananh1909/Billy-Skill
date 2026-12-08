@@ -181,13 +181,15 @@ REPO_GATEWAY = "smart5-gateway"
 REPO_DOCS = "smart5-docs"
 REPO_KB = "smart5-kb"
 REPO_SKILL = "Smart5-Skill"
+# Internal AI service repository (DEC-AW-068); ledger Repo value `AI`.
+REPO_AI = "smart5-AI"
 
 
 def repos_for(repo_cell: str | None) -> list[str]:
     """Map a ledger Repo cell to repository directory names. Every keyword counts, not the first."""
     low = (repo_cell or "").lower()
     if re.search(r"\ball\b", low):
-        return [REPO_BACKEND, REPO_FRONTEND, REPO_GATEWAY, REPO_DOCS]
+        return [REPO_BACKEND, REPO_FRONTEND, REPO_GATEWAY, REPO_AI, REPO_DOCS]
     found: list[str] = []
     if "backend" in low:
         found.append(REPO_BACKEND)
@@ -195,6 +197,9 @@ def repos_for(repo_cell: str | None) -> list[str]:
         found.append(REPO_FRONTEND)
     if "gateway" in low:
         found.append(REPO_GATEWAY)
+    # Word match only: "ai" also occurs inside words such as "email" or "detail".
+    if re.search(r"\bai\b", low):
+        found.append(REPO_AI)
     if "docs" in low or "primary repo" in low:
         found.append(REPO_DOCS)
     if re.search(r"\bkb\b", low) or "smart5-kb" in low:
@@ -206,6 +211,23 @@ def repos_for(repo_cell: str | None) -> list[str]:
 
 _NO_SPEC_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na"}
 _SPEC_ID_RE = re.compile(r"SPEC-E\d{2}(?:-[A-Z0-9]+)*")
+
+
+# Task records under smart5-docs/agent-work. Generated records (plans, audits, reviews, evidence) are written
+# around a task and are never its reviewed content. The governance ledgers are content: a task that changes
+# them is reviewed and its KB pins are checked (TASK-E00-015). Every other agent-work file is an ordinary file.
+GENERATED_RECORD_DIRS = ("audits", "reviews", "plans", "epic-audits", "evidence")
+GOVERNANCE_LEDGERS = ("DECISIONS.md", "TASKS.md", "TRACEABILITY.md", "QUESTIONS.md")
+
+
+def is_generated_record(repo: str, path: str) -> bool:
+    """True for smart5-docs agent-work/{audits,reviews,plans,epic-audits,evidence}/ files."""
+    return repo == REPO_DOCS and any(path.startswith(f"agent-work/{folder}/") for folder in GENERATED_RECORD_DIRS)
+
+
+def is_governance_ledger(repo: str, path: str) -> bool:
+    """True for smart5-docs agent-work/{DECISIONS,TASKS,TRACEABILITY,QUESTIONS}.md."""
+    return repo == REPO_DOCS and path in {f"agent-work/{name}" for name in GOVERNANCE_LEDGERS}
 
 
 def spec_ids(spec_cell: str | None) -> list[str]:

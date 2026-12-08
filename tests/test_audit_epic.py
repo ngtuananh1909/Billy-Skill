@@ -22,8 +22,10 @@ Covers:
 """
 
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -46,10 +48,47 @@ from run_integration_checks import (
     check_alembic_reversibility,
     check_gateway_isolation,
     redact_sensitive_data,
+    run_all_integration_checks,
 )
 from trace_epic_requirements import parse_acceptance_criteria, trace_requirements
 from validate_epic_evidence import validate_attempt_directory
 from verify_task_ledger import inspect_task_audit, verify_task_ledger
+
+
+def _make_git_repo(repo_dir: Path, files: dict[str, str], message: str = "init", commit_date: str | None = None) -> str:
+    if not (repo_dir / ".git").exists():
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "-C", str(repo_dir), "init", "-b", "main"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "test@example.com"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "Test User"], check=True, capture_output=True)
+    for rel, content in files.items():
+        target = repo_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_dir), "add", "."], check=True, capture_output=True)
+    env = os.environ.copy()
+    if commit_date:
+        env["GIT_AUTHOR_DATE"] = commit_date
+        env["GIT_COMMITTER_DATE"] = commit_date
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-m", message], check=True, capture_output=True, env=env)
+    res = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    return res.stdout.strip()
+
+
+def _make_craftsmanship(epic_id: str = "E01", overrides: dict | None = None) -> dict:
+    axes = {
+        "layering": {"status": "PASS", "notes": "Layering verified.", "finding_ids": []},
+        "contracts": {"status": "PASS", "notes": "Contracts verified.", "finding_ids": []},
+        "naming": {"status": "PASS", "notes": "Naming verified.", "finding_ids": []},
+        "error_handling": {"status": "PASS", "notes": "Error handling verified.", "finding_ids": []},
+        "type_safety": {"status": "PASS", "notes": "Type safety verified.", "finding_ids": []},
+        "test_quality": {"status": "PASS", "notes": "Test quality verified.", "finding_ids": []},
+        "docs_sync": {"status": "PASS", "notes": "Docs sync verified.", "finding_ids": []},
+        "security": {"status": "PASS", "notes": "Security verified.", "finding_ids": []},
+    }
+    if overrides:
+        axes.update(overrides)
+    return {"schema_version": 1, "epic_id": epic_id, "axes": axes}
 
 
 class TestEpicScopeResolution(unittest.TestCase):
@@ -107,6 +146,55 @@ class TestEpicScopeResolution(unittest.TestCase):
             tasks_e02 = parse_epic_tasks(tasks_file, "E02")
             self.assertEqual(len(tasks_e02), 1)
             self.assertEqual(tasks_e02[0]["task_id"], "TASK-E02-001")
+
+    def test_missing_spec_named_by_a_task_row_is_invalid_epic(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work").mkdir(parents=True)
+            (docs / "specs" / "SPEC-E97.md").write_text("# SPEC-E97\n", encoding="utf-8")
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Backend | Task 1 | None | SPEC-E97-ADDENDUM-MISSING | B | DONE | Billy | billy | — | main | PASS | abc1234 | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            res = resolve_epic_scope(ws, "E97")
+            self.assertIn("error", res)
+            self.assertEqual(res.get("error_type"), "INVALID_EPIC")
+
+    def test_manifest_freezes_kb_and_skill_repositories(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work").mkdir(parents=True)
+            (docs / "specs" / "SPEC-E97.md").write_text("# SPEC-E97\n", encoding="utf-8")
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Backend | Task 1 | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc1234 | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            for rname in ("smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs", "smart5-kb", "Smart5-Skill"):
+                rdir = ws / rname
+                rdir.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["git", "-C", str(rdir), "init"], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(rdir), "config", "user.email", "t@example.com"], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(rdir), "config", "user.name", "Tester"], check=True, capture_output=True)
+                (rdir / "README.md").write_text("ok\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(rdir), "add", "."], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(rdir), "commit", "-m", "init"], check=True, capture_output=True)
+
+            manifest = resolve_epic_scope(ws, "E97")
+            repo_names = {r["name"] for r in manifest["repositories"]}
+            self.assertIn("smart5-kb", repo_names)
+            self.assertIn("Smart5-Skill", repo_names)
+            self.assertEqual(len(repo_names), 6)
 
 
 class TestTaskLedgerAndTraceability(unittest.TestCase):
@@ -290,8 +378,25 @@ class TestVerdictDerivation(unittest.TestCase):
             ],
         }
         self.valid_evidence = [
-            {"command": "test-cmd", "passed": True, "exit_code": 0}
+            {"command": "test-cmd", "passed": True, "exit_code": 0, "status": "PASS"}
         ]
+        self.valid_craftsmanship = {
+            "schema_version": 1,
+            "epic_id": "E01",
+            "axes": {
+                axis: {"status": "PASS", "notes": f"{axis} verified", "finding_ids": []}
+                for axis in (
+                    "layering",
+                    "contracts",
+                    "naming",
+                    "error_handling",
+                    "type_safety",
+                    "test_quality",
+                    "docs_sync",
+                    "security",
+                )
+            },
+        }
 
     def test_clean_pass_on_main(self):
         res = derive_epic_verdict(
@@ -300,6 +405,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "PASS")
         self.assertEqual(res["proposed_status"], "EPIC_READY")
@@ -319,6 +425,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=p3_findings,
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "PASS_WITH_WARNINGS")
         self.assertEqual(res["proposed_status"], "EPIC_READY")
@@ -332,6 +439,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "PRE_INTEGRATION_PASSED")
         self.assertEqual(res["proposed_status"], "PRE_INTEGRATION_PASSED")
@@ -345,6 +453,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "BLOCKED")
 
@@ -357,6 +466,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "INCOMPLETE")
         self.assertEqual(res["proposed_status"], "EPIC_INCOMPLETE")
@@ -370,6 +480,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "INCOMPLETE")
 
@@ -382,6 +493,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=self.valid_traceability,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "EPIC_FAIL")
         # Should have generated P0 finding
@@ -397,6 +509,7 @@ class TestVerdictDerivation(unittest.TestCase):
             traceability=trace,
             integration_evidence=self.valid_evidence,
             base_findings=[],
+            craftsmanship=self.valid_craftsmanship,
         )
         self.assertEqual(res["verdict"], "EPIC_FAIL")
         p1s = [f for f in res["findings"] if f["severity"] == "P1"]
@@ -413,6 +526,18 @@ class TestArtifactRenderingAndRunner(unittest.TestCase):
             num, target = get_next_attempt_dir(epic_dir)
             self.assertEqual(num, 3)
             self.assertEqual(target.name, "attempt-003")
+
+            new_epic_dir = Path(tmpdir) / "E97"
+            num_new, target_new = get_next_attempt_dir(new_epic_dir)
+            self.assertEqual(num_new, 1)
+            self.assertEqual(target_new.name, "attempt-001")
+            self.assertFalse(new_epic_dir.exists())
+            self.assertFalse(target.exists())
+
+            fresh_dir = Path(tmpdir) / "E98"
+            num2, target2 = get_next_attempt_dir(fresh_dir)
+            self.assertEqual(num2, 1)
+            self.assertFalse(fresh_dir.exists())
 
     def test_render_report_markdown_authority_notice(self):
         manifest = {
@@ -472,6 +597,573 @@ class TestArtifactRenderingAndRunner(unittest.TestCase):
             self.assertEqual(res["epic_id"], "E01")
             self.assertEqual(res["verdict"], "INCOMPLETE")
             self.assertEqual(res["proposed_status"], "EPIC_INCOMPLETE")
+
+
+def _init_git_repo(repo_dir: Path, files: dict[str, str] | None = None, commit_date: str | None = None, message: str = "init") -> str:
+    import os
+    import subprocess
+
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    if not (repo_dir / ".git").exists():
+        subprocess.run(["git", "-C", str(repo_dir), "init"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "t@example.com"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "Tester"], check=True, capture_output=True)
+    for rel, content in (files or {"README.md": "ok\n"}).items():
+        p = repo_dir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_dir), "add", "."], check=True, capture_output=True)
+    env = dict(os.environ)
+    if commit_date:
+        env["GIT_AUTHOR_DATE"] = commit_date
+        env["GIT_COMMITTER_DATE"] = commit_date
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-m", message], check=True, capture_output=True, env=env)
+    res = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    return res.stdout.strip()
+
+
+def _valid_craftsmanship_payload(epic_id: str = "E97", finding_ids: list[str] | None = None) -> dict:
+    return {
+        "schema_version": 1,
+        "epic_id": epic_id,
+        "axes": {
+            axis: {
+                "status": "PASS",
+                "notes": f"{axis} verified",
+                "finding_ids": list(finding_ids or []),
+            }
+            for axis in (
+                "layering",
+                "contracts",
+                "naming",
+                "error_handling",
+                "type_safety",
+                "test_quality",
+                "docs_sync",
+                "security",
+            )
+        },
+    }
+
+
+class TestAcSources(unittest.TestCase):
+    def test_table_and_linked_rows_count_others_do_not(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            spec = Path(tmpdir) / "SPEC-E97.md"
+            spec.write_text(
+                "| **Linked Requirements** | `FR-AUTH-005`, `AC-040` |\n"
+                "| **Linked Acceptance Criteria** | AC-020 (dedup), AC-022 (Gate A) |\n\n"
+                "Prose mentioning AC-999 should not count.\n\n"
+                "| ID | Description | Tests |\n"
+                "|---|---|---|\n"
+                "| `FR-CYCLE-001` | Functional requirement | test_fr |\n"
+                "| `AC-E97-01` | Table row criterion | test_ac |\n",
+                encoding="utf-8",
+            )
+            acs = parse_acceptance_criteria(spec)
+            ids = [c["ac_id"] for c in acs]
+            self.assertEqual(ids, ["AC-020", "AC-022", "AC-E97-01"])
+
+    def test_three_part_ids_are_kept_whole(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            spec = Path(tmpdir) / "SPEC-E97-ADDENDUM-STAFF-AUTH.md"
+            spec.write_text(
+                "| AC | Behaviour | Test |\n"
+                "|---|---|---|\n"
+                "| `AC-E97-007-01` | Staff login | `test_staff.py` |\n"
+                "| AC-E97-007-02 | Lockout | `test_staff.py` |\n",
+                encoding="utf-8",
+            )
+            acs = parse_acceptance_criteria(spec)
+            ids = [c["ac_id"] for c in acs]
+            self.assertEqual(ids, ["AC-E97-007-01", "AC-E97-007-02"])
+
+    def test_every_spec_named_in_the_epic_rows_is_traced(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work").mkdir(parents=True)
+            (docs / "specs" / "SPEC-E97.md").write_text(
+                "| **Linked Acceptance Criteria** | AC-020 |\n", encoding="utf-8"
+            )
+            (docs / "specs" / "SPEC-E97-ADDENDUM-AUTH.md").write_text(
+                "| AC | Behaviour | Test |\n|---|---|---|\n| AC-E97-007-01 | Staff auth | test_a |\n",
+                encoding="utf-8",
+            )
+            (docs / "specs" / "SPEC-E02.md").write_text(
+                "| AC | Behaviour | Test |\n|---|---|---|\n| AC-E02-01 | Other epic | test_o |\n",
+                encoding="utf-8",
+            )
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Backend | Main | None | SPEC-E97 §data | B | DONE | Billy | billy | — | main | PASS | abc | 2026-11-20 |\n"
+                "| TASK-E97-002 | Backend | Auth | None | SPEC-E97-ADDENDUM-AUTH, SPEC-E02 | B | DONE | Billy | billy | — | main | PASS | def | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            _init_git_repo(docs)
+            manifest = resolve_epic_scope(ws, "E97")
+            self.assertIn("SPEC-E02", manifest.get("ignored_specs", []))
+            self.assertEqual(len(manifest.get("spec_files", [])), 2)
+            trace = trace_requirements(ws, manifest)
+            ids = [it["ac_id"] for it in trace["items"]]
+            self.assertEqual(ids, ["AC-020", "AC-E97-007-01"])
+
+    def test_mapping_uses_traceability_then_the_spec_cell(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001").mkdir(parents=True)
+            (docs / "agent-work" / "audits" / "TASK-E97-002" / "attempt-001").mkdir(parents=True)
+            (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001" / "manifest.json").write_text(
+                json.dumps({"schema_version": 2, "changed_files": ["tests/test_one.py"]}), encoding="utf-8"
+            )
+            (docs / "agent-work" / "audits" / "TASK-E97-002" / "attempt-001" / "manifest.json").write_text(
+                json.dumps({"schema_version": 2, "changed_files": ["tests/test_two.py"]}), encoding="utf-8"
+            )
+            (docs / "specs" / "SPEC-E97.md").write_text(
+                "| **Linked Acceptance Criteria** | AC-005, AC-020 |\n", encoding="utf-8"
+            )
+            (docs / "specs" / "SPEC-E97-ADDENDUM-AUTH.md").write_text(
+                "| AC | Behaviour |\n|---|---|\n| AC-E97-007-01 | Staff |\n", encoding="utf-8"
+            )
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Backend | Main | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc | 2026-11-20 |\n"
+                "| TASK-E97-002 | Backend | Auth | None | SPEC-E97-ADDENDUM-AUTH | B | DONE | Billy | billy | — | main | PASS | def | 2026-11-20 |\n"
+                "| TASK-E97-005 | Backend | Other | None | — | B | DONE | Billy | billy | — | main | PASS | ghi | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            (docs / "agent-work" / "TRACEABILITY.md").write_text(
+                "| Requirement | AC | Spec | Task | Test IDs |\n"
+                "|---|---|---|---|---|\n"
+                "| FR-1 | AC-020 | SPEC-E97 | TASK-E97-001 | test_one |\n",
+                encoding="utf-8",
+            )
+            _init_git_repo(docs)
+            manifest = resolve_epic_scope(ws, "E97")
+            trace = trace_requirements(ws, manifest)
+            by_id = {it["ac_id"]: it for it in trace["items"]}
+            self.assertEqual(by_id["AC-020"]["implementing_tasks"], ["TASK-E97-001"])
+            self.assertEqual(by_id["AC-E97-007-01"]["implementing_tasks"], ["TASK-E97-002"])
+            # AC-005 is in SPEC-E97, NOT matched to TASK-E97-005 by number heuristic!
+            self.assertEqual(by_id["AC-005"]["implementing_tasks"], ["TASK-E97-001"])
+
+
+class TestVerdictFailsClosed(unittest.TestCase):
+    def test_zero_criteria_is_blocked(self):
+        res = derive_epic_verdict(
+            manifest={
+                "schema_version": 2,
+                "epic_id": "E97",
+                "snapshot_type": "INTEGRATED_MAIN",
+                "repositories": [{"name": "smart5-docs", "clean": True}],
+                "task_ids": ["TASK-E97-001"],
+            },
+            ledger={
+                "schema_version": 2,
+                "tasks_summary": {"total": 1, "completed": 1, "v2_audited": 1, "legacy_v1": 0, "incomplete": 0},
+                "tasks": [{"task_id": "TASK-E97-001", "status": "DONE", "commit_in_target_history": True}],
+            },
+            traceability={"schema_version": 2, "total_criteria": 0, "verified_criteria": 0, "items": []},
+            integration_evidence=[{"check_id": "G2", "status": "PASS", "passed": True, "exit_code": 0}],
+            base_findings=[],
+            craftsmanship=_valid_craftsmanship_payload("E97"),
+        )
+        self.assertEqual(res["verdict"], "BLOCKED")
+        self.assertEqual(res["proposed_status"], "BLOCKED")
+
+
+class TestCraftsmanshipInput(unittest.TestCase):
+    def test_axes_render_from_the_input(self):
+        craft = _valid_craftsmanship_payload("E97")
+        craft["axes"]["layering"] = {
+            "status": "PASS_WITH_WARNINGS",
+            "notes": "Minor boundary warning in cycles",
+            "finding_ids": ["EPIC-E97-F07"],
+        }
+        md = render_report_markdown(
+            manifest={"epic_id": "E97", "spec_id": "SPEC-E97", "attempt": 1, "repositories": []},
+            ledger={"tasks_summary": {}, "tasks": []},
+            traceability={"items": []},
+            integration_evidence=[],
+            verdict_data={"verdict": "PASS_WITH_WARNINGS", "proposed_status": "EPIC_READY", "findings": []},
+            craftsmanship=craft,
+        )
+        self.assertIn("PASS_WITH_WARNINGS", md)
+        self.assertIn("Minor boundary warning in cycles", md)
+
+    def test_missing_input_renders_unknown_and_blocks(self):
+        md = render_report_markdown(
+            manifest={"epic_id": "E97", "spec_id": "SPEC-E97", "attempt": 1, "repositories": []},
+            ledger={"tasks_summary": {}, "tasks": []},
+            traceability={"items": []},
+            integration_evidence=[],
+            verdict_data={"verdict": "BLOCKED", "proposed_status": "BLOCKED", "findings": []},
+            craftsmanship=None,
+        )
+        self.assertEqual(md.count("| UNKNOWN |"), 8)
+
+        res = derive_epic_verdict(
+            manifest={"schema_version": 2, "epic_id": "E97", "snapshot_type": "INTEGRATED_MAIN", "repositories": []},
+            ledger={"tasks_summary": {"total": 1, "completed": 1, "incomplete": 0, "legacy_v1": 0}, "tasks": []},
+            traceability={"total_criteria": 1, "items": [{"ac_id": "AC-1", "status": "VERIFIED"}]},
+            integration_evidence=[{"check_id": "G2", "status": "PASS", "passed": True, "exit_code": 0}],
+            base_findings=[],
+            craftsmanship=None,
+        )
+        self.assertEqual(res["verdict"], "BLOCKED")
+
+    def test_invalid_inputs_block_before_any_write(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            bad_craft = Path(tmpdir) / "bad_craft.json"
+            bad_craft.write_text('{"schema_version": 1, "axes": {}}', encoding="utf-8")
+            res = run_epic_audit("E97", workspace_root=ws, craftsmanship_path=bad_craft)
+            self.assertEqual(res["verdict"], "BLOCKED")
+            self.assertFalse((ws / "smart5-docs" / "agent-work" / "epic-audits" / "E97").exists())
+
+            bad_findings = Path(tmpdir) / "bad_findings.json"
+            bad_findings.write_text(
+                json.dumps([
+                    {"id": "F1", "severity": "P3", "description": "dup 1"},
+                    {"id": "F1", "severity": "P3", "description": "dup 2"},
+                ]),
+                encoding="utf-8",
+            )
+            res2 = run_epic_audit("E97", workspace_root=ws, findings_path=bad_findings)
+            self.assertEqual(res2["verdict"], "BLOCKED")
+
+
+class TestRunnerFindingsInput(unittest.TestCase):
+    def test_findings_feed_the_verdict_and_the_bundle(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001").mkdir(parents=True)
+            (docs / "specs" / "SPEC-E97.md").write_text(
+                "| **Linked Acceptance Criteria** | AC-E97-01 |\n", encoding="utf-8"
+            )
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Docs | Doc task | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            sha = _init_git_repo(docs, commit_date="2026-11-20T10:00:00Z")
+            t_dir = docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001"
+            (t_dir / "manifest.json").write_text(
+                json.dumps({
+                    "schema_version": 2,
+                    "changed_files": ["tests/test_doc.py"],
+                    "repositories": {"smart5-docs": {"base_sha": sha, "target_sha": sha}},
+                }),
+                encoding="utf-8",
+            )
+            (t_dir / "evidence.jsonl").write_text("{}\n", encoding="utf-8")
+            (t_dir / "findings.json").write_text("[]", encoding="utf-8")
+            (t_dir / "report.md").write_text("# r\n", encoding="utf-8")
+            (t_dir / "verdict.json").write_text('{"verdict": "PASS"}', encoding="utf-8")
+            _init_git_repo(docs, commit_date="2026-11-20T10:05:00Z", message="add audit")
+
+            findings_p = Path(tmpdir) / "findings.json"
+            findings_p.write_text(
+                json.dumps([
+                    {
+                        "id": "EPIC-E97-F01",
+                        "category": "LAYERING",
+                        "severity": "P2",
+                        "description": "Layering violation",
+                        "location": "x.py:1",
+                        "remediation": "Fix it",
+                    }
+                ]),
+                encoding="utf-8",
+            )
+            craft_p = Path(tmpdir) / "craft.json"
+            craft = _valid_craftsmanship_payload("E97")
+            craft["axes"]["layering"] = {
+                "status": "FAIL",
+                "notes": "Layering failed",
+                "finding_ids": ["EPIC-E97-F01"],
+            }
+            craft_p.write_text(json.dumps(craft), encoding="utf-8")
+
+            res = run_epic_audit(
+                "E97",
+                workspace_root=ws,
+                findings_path=findings_p,
+                craftsmanship_path=craft_p,
+                skip_gates=True,
+            )
+            self.assertEqual(res["verdict"], "EPIC_FAIL")
+            bundle_findings = json.loads((Path(res["attempt_dir"]) / "findings.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle_findings[0]["id"], "EPIC-E97-F01")
+
+
+class TestPhase4Gates(unittest.TestCase):
+    def test_gates_run_in_order_with_real_exit_codes(self):
+        from run_integration_checks import run_all_integration_checks
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            (ws / "smart5-backend").mkdir()
+            (ws / "smart5-frontend").mkdir()
+            (ws / "smart5-gateway").mkdir()
+            (ws / "smart5-gateway" / "compose.yaml").write_text("services:\n  gw:\n    ports: ['8080:80']\n", encoding="utf-8")
+            skills_root = ws / "Smart5-Skill" / "core-skills"
+            pg_script = skills_root / "audit-task" / "scripts" / "pg_test_run.py"
+            pg_script.parent.mkdir(parents=True)
+            pg_script.write_text("# pg\n", encoding="utf-8")
+
+            calls = []
+
+            def fake_runner(cmd, cwd, timeout=1800):
+                calls.append((cmd, Path(cwd).name))
+                import subprocess
+                return subprocess.CompletedProcess(cmd, 0, stdout="ok postgresql://u:secretpass@db:5432/app\n", stderr="")
+
+            results = run_all_integration_checks(
+                ws,
+                {"epic_id": "E97", "repositories": []},
+                since="2026-11-20",
+                command_runner=fake_runner,
+                which=lambda _: "/usr/bin/tool",
+                skills_root=skills_root,
+            )
+            gate_ids = [r["check_id"] for r in results if r["check_id"] in ("B1", "B2", "B3", "B4", "F1", "F2", "F3", "F4", "G1")]
+            self.assertEqual(gate_ids, ["B1", "B2", "B3", "B4", "F1", "F2", "F3", "F4", "G1"])
+            self.assertTrue(all(r["status"] == "PASS" for r in results if r["check_id"] in gate_ids))
+            b1 = next(r for r in results if r["check_id"] == "B1")
+            self.assertNotIn("secretpass", b1["output_redacted"])
+
+    def test_missing_tool_pg_exit_3_and_timeout_never_pass(self):
+        from run_integration_checks import run_all_integration_checks
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            (ws / "smart5-backend").mkdir()
+            skills_root = ws / "Smart5-Skill" / "core-skills"
+            pg_script = skills_root / "audit-task" / "scripts" / "pg_test_run.py"
+            pg_script.parent.mkdir(parents=True)
+            pg_script.write_text("# pg\n", encoding="utf-8")
+
+            def fake_runner(cmd, cwd, timeout=1800):
+                if "pg_test_run.py" in " ".join(cmd):
+                    return subprocess.CompletedProcess(cmd, 3, stdout="", stderr="docker unavailable")
+                if "pytest" in " ".join(cmd):
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+            def fake_which(tool):
+                return None if tool == "uv" else "/usr/bin/python3"
+
+            results = run_all_integration_checks(
+                ws,
+                {"epic_id": "E97", "repositories": []},
+                since="2026-11-20",
+                command_runner=fake_runner,
+                which=fake_which,
+                skills_root=skills_root,
+            )
+            by_id = {r["check_id"]: r for r in results}
+            self.assertEqual(by_id["B1"]["status"], "NOT_RUN")
+            self.assertIsNone(by_id["B1"]["exit_code"])
+            self.assertEqual(by_id["B4"]["status"], "BLOCKED")
+            self.assertEqual(by_id["B4"]["exit_code"], 3)
+
+            # Now with uv present, B3 times out -> BLOCKED
+            results2 = run_all_integration_checks(
+                ws,
+                {"epic_id": "E97", "repositories": []},
+                since="2026-11-20",
+                command_runner=fake_runner,
+                which=lambda _: "/usr/bin/tool",
+                skills_root=skills_root,
+            )
+            by_id2 = {r["check_id"]: r for r in results2}
+            self.assertEqual(by_id2["B3"]["status"], "BLOCKED")
+
+    def test_skip_gates_blocks_the_verdict(self):
+        from run_integration_checks import run_all_integration_checks
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            (ws / "smart5-backend").mkdir()
+            results = run_all_integration_checks(
+                ws,
+                {"epic_id": "E97", "repositories": []},
+                since="2026-11-20",
+                skip_gates=True,
+            )
+            b1 = next(r for r in results if r["check_id"] == "B1")
+            self.assertEqual(b1["status"], "NOT_RUN")
+            verdict = derive_epic_verdict(
+                manifest={"schema_version": 2, "epic_id": "E97", "snapshot_type": "INTEGRATED_MAIN", "repositories": []},
+                ledger={"tasks_summary": {"total": 1, "completed": 1, "incomplete": 0, "legacy_v1": 0}, "tasks": []},
+                traceability={"total_criteria": 1, "items": [{"ac_id": "AC-1", "status": "VERIFIED"}]},
+                integration_evidence=results,
+                base_findings=[],
+                craftsmanship=_valid_craftsmanship_payload("E97"),
+            )
+            self.assertEqual(verdict["verdict"], "BLOCKED")
+
+
+class TestAttributionRange(unittest.TestCase):
+    def test_scan_covers_the_epic_range_not_20_commits(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            repo = ws / "smart5-backend"
+            # Commit before range with banned attribution (should NOT be flagged when since=2026-11-19)
+            _init_git_repo(repo, {"f.txt": "0\n"}, commit_date="2026-11-10T10:00:00Z", message="Generated " + "by AI old")
+            # Commit inside range with banned attribution, followed by 25 clean commits
+            _init_git_repo(repo, {"f.txt": "1\n"}, commit_date="2026-11-19T10:00:00Z", message="Co-authored" + "-by: Claude")
+            for i in range(25):
+                _init_git_repo(repo, {"f.txt": f"{i+2}\n"}, commit_date="2026-11-20T10:00:00Z", message=f"clean {i}")
+
+            res = check_ai_attribution(ws, since="2026-11-19")
+            self.assertFalse(res["passed"])
+            self.assertEqual(res["status"], "FAIL")
+
+            # Now if since is after the bad commit, it should pass
+            res_after = check_ai_attribution(ws, since="2026-11-20")
+            self.assertTrue(res_after["passed"])
+            self.assertEqual(res_after["status"], "PASS")
+
+    def test_since_is_the_first_epic_commit_date(self):
+        from run_integration_checks import resolve_attribution_since
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            repo = ws / "smart5-backend"
+            base = _init_git_repo(repo, {"a.txt": "0\n"}, commit_date="2026-11-15T08:00:00Z", message="base")
+            _init_git_repo(repo, {"a.txt": "1\n"}, commit_date="2026-11-19T08:00:00Z", message="first")
+            sha2 = _init_git_repo(repo, {"a.txt": "2\n"}, commit_date="2026-11-21T08:00:00Z", message="second")
+            t_dir = ws / "smart5-docs" / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001"
+            t_dir.mkdir(parents=True)
+            (t_dir / "manifest.json").write_text(
+                json.dumps({"schema_version": 2, "repositories": {"smart5-backend": {"base_sha": base, "target_sha": sha2}}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(resolve_attribution_since(ws, ["TASK-E97-001"]), "2026-11-19")
+            self.assertEqual(resolve_attribution_since(ws, ["TASK-E97-001"], override_since="2026-11-20"), "2026-11-20")
+            self.assertIsNone(resolve_attribution_since(ws, []))
+            res_none = check_ai_attribution(ws, since=None)
+            self.assertEqual(res_none["status"], "NOT_RUN")
+
+
+class TestAncestryEveryRepository(unittest.TestCase):
+    def test_every_manifest_repository_is_checked(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            be_sha = _init_git_repo(ws / "smart5-backend", {"a.py": "1\n"})
+            docs = ws / "smart5-docs"
+            docs_sha = _init_git_repo(docs, {"README.md": "1\n"})
+            (docs / "agent-work").mkdir(parents=True, exist_ok=True)
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Backend | Task | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            t_dir = docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001"
+            t_dir.mkdir(parents=True)
+            (t_dir / "manifest.json").write_text(
+                json.dumps({
+                    "schema_version": 2,
+                    "repositories": [
+                        {"name": "smart5-backend", "base_sha": be_sha, "target_sha": be_sha},
+                        {"name": "smart5-frontend", "target_sha": "deadbeef" * 5},
+                        {"name": "smart5-docs", "target_sha": docs_sha},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            (t_dir / "evidence.jsonl").write_text("{}\n", encoding="utf-8")
+            (t_dir / "findings.json").write_text("[]", encoding="utf-8")
+            (t_dir / "report.md").write_text("# r\n", encoding="utf-8")
+            (t_dir / "verdict.json").write_text('{"verdict": "PASS"}', encoding="utf-8")
+
+            ledger = verify_task_ledger(ws, {"epic_id": "E97", "task_ids": ["TASK-E97-001"]})
+            self.assertEqual(ledger["ancestry_summary"]["checks"], 3)
+            self.assertEqual(ledger["ancestry_summary"]["in_history"], 2)
+            task_entry = ledger["tasks"][0]
+            self.assertFalse(task_entry["commit_in_target_history"])
+            self.assertEqual(len(task_entry["ancestry_checks"]), 3)
+
+
+class TestDryRunWritesNothing(unittest.TestCase):
+    def test_dry_run_on_a_new_epic_creates_nothing(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work").mkdir(parents=True)
+            (docs / "specs" / "SPEC-E97.md").write_text("| **Linked Acceptance Criteria** | AC-E97-01 |\n", encoding="utf-8")
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Docs | Task | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            _init_git_repo(docs)
+            run_epic_audit("E97", workspace_root=ws, dry_run=True)
+            self.assertFalse((docs / "agent-work" / "epic-audits" / "E97").exists())
+
+
+class TestRunnerEndToEnd(unittest.TestCase):
+    def test_fixture_epic_reports_counts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws = Path(tmpdir)
+            docs = ws / "smart5-docs"
+            (docs / "specs").mkdir(parents=True)
+            (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001").mkdir(parents=True)
+            (docs / "specs" / "SPEC-E97.md").write_text(
+                "| **Linked Acceptance Criteria** | AC-E97-01 |\n", encoding="utf-8"
+            )
+            (docs / "agent-work" / "TASKS.md").write_text(
+                "## E97 — Test\n\n"
+                "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| TASK-E97-001 | Docs | Task | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc | 2026-11-20 |\n",
+                encoding="utf-8",
+            )
+            sha = _init_git_repo(docs, commit_date="2026-11-20T10:00:00Z")
+            t_dir = docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001"
+            (t_dir / "manifest.json").write_text(
+                json.dumps({
+                    "schema_version": 2,
+                    "changed_files": ["tests/test_e97.py"],
+                    "repositories": {"smart5-docs": {"base_sha": sha, "target_sha": sha}},
+                }),
+                encoding="utf-8",
+            )
+            (t_dir / "evidence.jsonl").write_text("{}\n", encoding="utf-8")
+            (t_dir / "findings.json").write_text("[]", encoding="utf-8")
+            (t_dir / "report.md").write_text("# r\n", encoding="utf-8")
+            (t_dir / "verdict.json").write_text('{"verdict": "PASS"}', encoding="utf-8")
+            _init_git_repo(docs, commit_date="2026-11-20T10:05:00Z", message="add audit")
+
+            craft_p = Path(tmpdir) / "craft.json"
+            craft_p.write_text(json.dumps(_valid_craftsmanship_payload("E97")), encoding="utf-8")
+
+            res = run_epic_audit("E97", workspace_root=ws, craftsmanship_path=craft_p, dry_run=True)
+            self.assertIn("ancestry_summary", res)
+            self.assertIn("integration_summary", res)
+            self.assertIn("attribution_since", res)
+            self.assertIn("sources", res["traceability_summary"])
+            self.assertEqual(res["traceability_summary"]["total"], 1)
+            self.assertEqual(res["ancestry_summary"]["checks"], 1)
+            self.assertEqual(res["ancestry_summary"]["in_history"], 1)
 
 
 if __name__ == "__main__":

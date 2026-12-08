@@ -31,7 +31,7 @@ pick-task <TASK-ID>
 3. Write `.agent/member.local.yaml` with `member_id`, `display_name`, and `role`. Never commit this file. Refer to `references/local-identity.md`.
 
 ### Step 2: Preflight Verification & Task Eligibility
-1. Verify clean Git status across all repositories (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`).
+1. Verify clean Git status across all repositories (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`).
    - If any repository has unstaged changes, untracked files, conflicts, or ongoing Git operations, STOP immediately. Do NOT auto-stash or auto-reset.
 2. Validate task existence and status using the validator helper:
    ```bash
@@ -202,7 +202,7 @@ Before creating the local commit, perform an independent developer-grade code re
    git commit -m "[<TASK-ID>] feat(<scope>): <concise description>"
    ```
 4. Update task status in `TASKS.md` to `IMPLEMENTED_AWAITING_AUDIT`.
-5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md` when it exists).
+5. Record the implementation commit SHA of every code repository in the `Test evidence` cell as `backend=<sha>`, `frontend=<sha>`, `gateway=<sha>`, `ai=<sha>` (smart5-AI), `kb=<sha>`, `skill=<sha>` (and in `CURRENT.md` when it exists).
 6. Update the local-only `HANDOFF.md` (it is gitignored, so it is not committed), then commit the `smart5-docs` checkpoint (`TASKS.md`, the review report and sidecar).
 7. **Audit preflight**: run it now, so an audit is never spent on a precondition a script can check:
    ```bash

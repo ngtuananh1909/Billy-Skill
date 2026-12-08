@@ -39,7 +39,8 @@ $CoreSkills = @(
     "jira-sync",
     "project-init",
     "project-orchestrator",
-    "project-skill-creator"
+    "project-skill-creator",
+    "auto-task"
 )
 
 $TotalChecks = 0

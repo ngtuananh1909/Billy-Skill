@@ -257,7 +257,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.assertEqual(map_repo_column_to_dirs("Primary repo"), ["smart5-docs"])
         self.assertEqual(
             sorted(map_repo_column_to_dirs("All")),
-            ["smart5-backend", "smart5-docs", "smart5-frontend", "smart5-gateway"],
+            ["smart5-AI", "smart5-backend", "smart5-docs", "smart5-frontend", "smart5-gateway"],
         )
 
     def test_setup_task_branch_switches_every_repository_of_a_combined_cell(self):

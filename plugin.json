@@ -25,6 +25,7 @@
     "core-skills/code-review",
     "core-skills/project-init",
     "core-skills/project-orchestrator",
-    "core-skills/project-skill-creator"
+    "core-skills/project-skill-creator",
+    "core-skills/auto-task"
   ]
 }

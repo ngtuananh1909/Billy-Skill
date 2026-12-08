@@ -18,6 +18,7 @@ Python 3.10+, standard library only.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import datetime
 import hashlib
 import json
@@ -44,6 +45,8 @@ from workspace_state import (  # noqa: E402
     content_fingerprint,
     find_task_row,
     head_sha,
+    is_generated_record,
+    is_governance_ledger,
     is_preexisting,
     merge_base,
     merge_plan_headers,
@@ -123,24 +126,33 @@ def find_workspace_root(start_dir: Path | None = None) -> Path:
 def collect_review_changes(workspace_root: Path, repos: list[str]) -> tuple[list[Change], dict, list[str]]:
     """Committed plus uncommitted changes of every named repository, with changed lines and warnings.
 
-    Task records under smart5-docs/agent-work (plans, audits, reviews, ledgers) are bookkeeping that
-    legitimately changes after the review, so they are not part of the reviewed content.
+    Generated task records under smart5-docs/agent-work (plans, audits, reviews, epic audits, evidence) are
+    written around the review, so they are not reviewed. The governance ledgers (DECISIONS, TASKS, TRACEABILITY,
+    QUESTIONS) are reviewed, but no fingerprint covers them: see files_by_repo and ledger_files_by_repo.
     """
     changes, lines, warnings = collect_changes(workspace_root, repos, include_worktree=True)
-
-    def bookkeeping(repo: str, path: str) -> bool:
-        return repo == REPO_DOCS and path.startswith("agent-work/")
-
-    changes = [c for c in changes if not bookkeeping(c.repo, c.path)]
-    lines = {key: value for key, value in lines.items() if not bookkeeping(*key)}
+    changes = [c for c in changes if not is_generated_record(c.repo, c.path)]
+    lines = {key: value for key, value in lines.items() if not is_generated_record(*key)}
     return changes, lines, warnings
 
 
-def files_by_repo(changes: list[Change]) -> dict[str, list[str]]:
+def _paths_by_repo(changes: list[Change], keep: Callable[[Change], bool]) -> dict[str, list[str]]:
     files: dict[str, list[str]] = {}
     for change in changes:
-        files.setdefault(change.repo, []).append(change.path)
+        if keep(change):
+            files.setdefault(change.repo, []).append(change.path)
     return {repo: sorted(set(paths)) for repo, paths in files.items()}
+
+
+def files_by_repo(changes: list[Change]) -> dict[str, list[str]]:
+    """The changed files the review fingerprints bind. Governance ledgers are left out: TASKS.md changes again
+    at the checkpoint, after the review. A repository whose only changes are ledgers is absent."""
+    return _paths_by_repo(changes, lambda change: not is_governance_ledger(change.repo, change.path))
+
+
+def ledger_files_by_repo(changes: list[Change]) -> dict[str, list[str]]:
+    """The changed governance ledgers: listed and reviewed, never fingerprinted."""
+    return _paths_by_repo(changes, lambda change: is_governance_ledger(change.repo, change.path))
 
 
 def _git_text(repo: Path, *args: str) -> str:
@@ -166,18 +178,20 @@ def _untracked_diff(repo: Path, wanted: set[str]) -> list[str]:
 
 
 def get_affected_files_and_diff(workspace_root: Path, repos: list[str]) -> tuple[dict[str, list[str]], str]:
-    """(files per repository, unified diff text). Committed, staged, unstaged and untracked work are all included."""
+    """(fingerprinted files per repository, unified diff text). Committed, staged, unstaged and untracked work are
+    all included, and so is the diff of every changed governance ledger."""
     changes, _lines, _warnings = collect_review_changes(workspace_root, repos)
     files = files_by_repo(changes)
+    ledgers = ledger_files_by_repo(changes)
     sections = []
-    for repo_name in files:
+    for repo_name in dict.fromkeys([*files, *ledgers]):
         repo = workspace_root / repo_name
         base = merge_base(repo, "origin/main", "main")
         chunks = []
         if base:
             chunks.append(_git_text(repo, "diff", base, "HEAD"))
         chunks.append(_git_text(repo, "diff", "HEAD"))
-        chunks.extend(_untracked_diff(repo, set(files[repo_name])))
+        chunks.extend(_untracked_diff(repo, {*files.get(repo_name, []), *ledgers.get(repo_name, [])}))
         sections.append(f"=== {repo_name} ===\n" + "\n".join(chunk for chunk in chunks if chunk.strip()))
     return files, "\n\n".join(sections)
 
@@ -189,6 +203,63 @@ def combined_fingerprint(workspace_root: Path, files: dict[str, list[str]]) -> s
 
 
 # Scripted craftsmanship checks -----------------------------------------------------------
+
+
+def _attribution_finding(finding_id: str, repo_name: str, rel_file: str, number: int, line: str) -> dict | None:
+    """A NO_AI_ATTRIBUTION finding for one line, or None. A document line that quotes the rule is not attribution."""
+    hits = [m for pattern in AI_ATTRIBUTION_PATTERNS for m in pattern.finditer(line)]
+    is_document = rel_file.lower().endswith(DOCUMENT_EXTENSIONS)
+    if not hits or (is_document and all(is_quoted_prohibition(line, m) for m in hits)):
+        return None
+    return {
+        "id": finding_id,
+        "domain": "Maintainability & Hygiene",
+        "severity": "P1",
+        "repo": repo_name,
+        "file": rel_file,
+        "line": number,
+        "rule": "NO_AI_ATTRIBUTION",
+        "description": "Forbidden AI attribution or signature found in source code or comment.",
+        "status": "OPEN",
+    }
+
+
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def ledger_added_lines(repo: Path, path: str) -> list[tuple[int, str]]:
+    """(line number, text) of every line added to a ledger since the merge base, uncommitted work included."""
+    current = repo / path
+    if not current.is_file():
+        return []
+    base = merge_base(repo, "origin/main", "main")
+    at_base = bool(base) and subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-e", f"{base}:{path}"], capture_output=True, check=False
+    ).returncode == 0
+    if not at_base:
+        return list(enumerate(current.read_text(encoding="utf-8", errors="replace").splitlines(), 1))
+    added: list[tuple[int, str]] = []
+    number, in_hunk = 0, False
+    for line in _git_text(repo, "diff", "-U0", "--no-color", "--no-renames", base, "--", path).split("\n"):
+        hunk = _HUNK_RE.match(line)
+        if hunk:
+            number, in_hunk = int(hunk.group(1)), True
+        elif in_hunk and line.startswith("+"):
+            added.append((number, line[1:]))
+            number += 1
+    return added
+
+
+def scan_ledger_additions(workspace_root: Path, ledger_files: dict[str, list[str]], start: int = 0) -> list[dict]:
+    """The attribution check on the lines a task added to a governance ledger; older lines belong to other tasks."""
+    findings: list[dict] = []
+    for repo_name, paths in ledger_files.items():
+        for rel_file in paths:
+            for number, line in ledger_added_lines(workspace_root / repo_name, rel_file):
+                finding = _attribution_finding(f"CRAFT-AI-{start + len(findings) + 1:03d}", repo_name, rel_file, number, line)
+                if finding:
+                    findings.append(finding)
+    return findings
 
 
 def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str, list[str]]) -> list[dict]:
@@ -205,23 +276,13 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                 continue
             lines = content.splitlines()
 
-            is_document = rel_file.lower().endswith(DOCUMENT_EXTENSIONS)
             for idx, line in enumerate(lines, 1):
-                hits = [m for pattern in AI_ATTRIBUTION_PATTERNS for m in pattern.finditer(line)]
-                if hits and not (is_document and all(is_quoted_prohibition(line, m) for m in hits)):
-                    findings.append({
-                        "id": f"CRAFT-AI-{len(findings) + 1:03d}",
-                        "domain": "Maintainability & Hygiene",
-                        "severity": "P1",
-                        "repo": repo_name,
-                        "file": rel_file,
-                        "line": idx,
-                        "rule": "NO_AI_ATTRIBUTION",
-                        "description": "Forbidden AI attribution or signature found in source code or comment.",
-                        "status": "OPEN",
-                    })
+                finding = _attribution_finding(f"CRAFT-AI-{len(findings) + 1:03d}", repo_name, rel_file, idx, line)
+                if finding:
+                    findings.append(finding)
 
-            if repo_name == "smart5-backend" and rel_file.endswith(".py"):
+            # The AI service follows the backend Python rules (SPEC-E00-ADDENDUM-AI-SERVICE §3).
+            if repo_name in ("smart5-backend", "smart5-AI") and rel_file.endswith(".py"):
                 for idx, line in enumerate(lines, 1):
                     if re.search(r":\s*Any\b", line) or re.search(r"->\s*Any\b", line):
                         if "# type: ignore" not in line and "typing.Any" not in line:
@@ -464,7 +525,7 @@ def render_report(ctx: dict, number: int) -> str:
         f"| **Classification** | `{ctx['classification']}` (declared `{ctx['declared']}`, computed `{ctx['computed']}`), audit depth `{ctx['audit_depth']}` |",
         f"| **Plan SHA-256** | `{(ctx['plan_sha256'] or 'not recorded')[:12]}` |",
         f"| **Content fingerprint** | `{ctx['fingerprint'][:12]}` |",
-        f"| **Affected Repositories** | `{', '.join(ctx['files']) or REPO_DOCS}` |",
+        f"| **Affected Repositories** | `{', '.join(ctx['repositories']) or REPO_DOCS}` |",
         f"| **Pre-Commit Verdict** | **`{verdict}`** |",
         f"| **Commit Permission** | **{'PERMITTED' if clean else 'BLOCKED (Must resolve P0-P2 findings)'}** |",
         "",
@@ -492,6 +553,7 @@ def render_report(ctx: dict, number: int) -> str:
     for repo, info in ctx["repositories"].items():
         lines.append(f"### `{repo}` (head `{info['head'][:8]}`, merge base `{(info['merge_base'] or 'none')[:8]}`)")
         lines.extend(f"- `{path}`" for path in info["files"])
+        lines.extend(f"- `{path}` (governance ledger: reviewed, added lines scanned, not fingerprinted)" for path in info.get("ledger_files", []))
         lines.append("")
     lines.extend([
         "---",
@@ -661,12 +723,15 @@ def main() -> int:
 
     changes, lines, warnings = collect_review_changes(workspace_root, repos)
     files = files_by_repo(changes)
+    ledgers = ledger_files_by_repo(changes)
 
     if args.action == "diff":
         _files, combined_diff = get_affected_files_and_diff(workspace_root, repos)
         print(f"=== Task-Scoped Diff for {args.task_id} ===")
         for repo, paths in files.items():
             print(f"Repo {repo}: {len(paths)} files changed: {paths}")
+        for repo, paths in ledgers.items():
+            print(f"Repo {repo}: {len(paths)} governance ledger file(s) changed (reviewed, not fingerprinted): {paths}")
         print(f"Content fingerprint: {combined_fingerprint(workspace_root, files)}")
         for warning in warnings:
             print(f"WARNING: {warning}")
@@ -674,6 +739,7 @@ def main() -> int:
         return 0
 
     auto_findings = scan_craftsmanship_violations(workspace_root, files)
+    auto_findings += scan_ledger_additions(workspace_root, ledgers, start=len(auto_findings))
 
     if args.action == "preflight":
         print(f"Craftsmanship scan found {len(auto_findings)} issue(s):")
@@ -712,12 +778,14 @@ def main() -> int:
     all_findings = auto_findings + extra + (semantic["findings"] if semantic else [])
     verdict, _clean = determine_verdict(all_findings)
     repositories = {}
-    for repo, paths in files.items():
+    for repo in dict.fromkeys([*files, *ledgers]):
         repo_path = workspace_root / repo
+        paths = files.get(repo, [])
         repositories[repo] = {
             "head": head_sha(repo_path),
             "merge_base": merge_base(repo_path, "origin/main", "main"),
             "files": paths,
+            "ledger_files": ledgers.get(repo, []),
             "content_fingerprint": content_fingerprint(repo_path, paths, rev=None),
         }
     docs = workspace_root / REPO_DOCS

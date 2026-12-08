@@ -25,6 +25,7 @@ from typing import Callable, Mapping
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes, glob_match, load_rules, plan_template_for  # noqa: E402
+from ledger_merge_guard import DEFAULT_FILE as DECISIONS_FILE, LedgerGuardError, read_ledger, removed_records  # noqa: E402
 from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tests, throwaway_postgres  # noqa: E402
 from workspace_state import (  # noqa: E402
     Change,
@@ -32,6 +33,7 @@ from workspace_state import (  # noqa: E402
     REPO_BACKEND,
     REPO_DOCS,
     REPO_FRONTEND,
+    REPO_AI,
     REPO_GATEWAY,
     REPO_KB,
     REPO_SKILL,
@@ -40,6 +42,9 @@ from workspace_state import (  # noqa: E402
     find_digest_binding,
     find_task_row,
     head_sha,
+    is_generated_record,
+    is_governance_ledger,
+    merge_base,
     merge_plan_headers,
     read_plan_header,
     repos_for,
@@ -65,6 +70,8 @@ FRONTEND_GATES = [
     ("npm run build", ["npm", "run", "build"]),
 ]
 GATEWAY_GATES = [("docker compose config", ["docker", "compose", "config", "--quiet"])]
+# smart5-AI uses the same uv/ruff/pytest gates as the backend (SPEC-E00-ADDENDUM-AI-SERVICE §11).
+AI_GATES = BACKEND_GATES
 
 # Test modules that cover each skill. The shared core modules always run. The full suite runs
 # afterwards, but it contains tests that read live data outside the repository, so its failures warn.
@@ -73,14 +80,17 @@ SKILL_MODULES = {
     "audit-task": [
         "test_audit_task_v2", "test_audit_preflight", "test_classify_change", "test_pg_test_run",
         "test_workspace_state", "test_v4", "test_audit_engine_changes", "test_report_compaction",
+        "test_ledger_merge_guard", "test_ai_repo_registration",
     ],
     "pick-task": [
         "test_pick_task_review", "test_status_and_branch_flow", "test_audit_preflight", "test_classify_change",
-        "test_workspace_state", "test_task_reviewer", "test_context_pack",
+        "test_workspace_state", "test_task_reviewer", "test_context_pack", "test_ledger_merge_guard",
+        "test_ai_repo_registration",
     ],
-    "audit-epic": ["test_audit_epic", "test_audit_engine_changes"],
-    "safe-git-pr": ["test_status_and_branch_flow"],
+    "audit-epic": ["test_audit_epic", "test_audit_engine_changes", "test_ai_repo_registration"],
+    "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard"],
     "jira-sync": ["test_jira_sync"],
+    "auto-task": ["test_auto_task"],
 }
 # Files outside core-skills/<skill>/ that have their own test module.
 SKILL_PATH_MODULES = [
@@ -112,12 +122,13 @@ _EVIDENCE_LABELS = {
     "backend": REPO_BACKEND,
     "frontend": REPO_FRONTEND,
     "gateway": REPO_GATEWAY,
+    "ai": REPO_AI,
     "docs": REPO_DOCS,
     "kb": REPO_KB,
     "skill": REPO_SKILL,
     "skills": REPO_SKILL,
 }
-_EVIDENCE_RE = re.compile(r"\b(backend|frontend|gateway|docs|kb|skills?)=([0-9a-f]{7,40})\b", re.IGNORECASE)
+_EVIDENCE_RE = re.compile(r"\b(backend|frontend|gateway|ai|docs|kb|skills?)=([0-9a-f]{7,40})\b", re.IGNORECASE)
 
 
 @dataclass
@@ -302,17 +313,22 @@ def check_environment(workspace: Path, repo_names: list[str], runner: Runner, wh
     if not which("git"):
         missing.append("git")
 
-    if REPO_BACKEND in repo_names:
-        if not which("uv"):
-            missing.append("uv")
-        else:
+    uv_repos = [repo for repo in (REPO_BACKEND, REPO_AI) if repo in repo_names]
+    if uv_repos and not which("uv"):
+        missing.append("uv")
+    elif uv_repos:
+        for repo in uv_repos:
+            if not (workspace / repo).is_dir():
+                missing.append(f"{repo} repository directory (clone it next to smart5-docs)")
+                continue
             code, _out, err = runner(
                 ["uv", "run", "--no-sync", "python", "-c", "import fastapi, sqlalchemy"],
-                workspace / REPO_BACKEND,
+                workspace / repo,
                 180,
             )
             if code != 0:
-                missing.append(f"backend environment cannot import fastapi and sqlalchemy ({_last_line(err) or 'exit ' + str(code)})")
+                label = "backend" if repo == REPO_BACKEND else repo
+                missing.append(f"{label} environment cannot import fastapi and sqlalchemy ({_last_line(err) or 'exit ' + str(code)})")
     if REPO_FRONTEND in repo_names:
         for tool in ("node", "npm"):
             if not which(tool):
@@ -344,9 +360,10 @@ class TaskDiff:
 
 def read_task_diff(workspace: Path, header: PlanHeader, repo_names: list[str]) -> TaskDiff:
     changes, lines, warnings = collect_changes(workspace, repo_names)
-    # Task bookkeeping (plans, audits, reviews, ledgers) is not part of the change being classified.
-    changes = [c for c in changes if not (c.repo == REPO_DOCS and c.path.startswith("agent-work/"))]
-    lines = {key: value for key, value in lines.items() if not (key[0] == REPO_DOCS and key[1].startswith("agent-work/"))}
+    # Generated task records (plans, audits, reviews, epic audits, evidence) are not part of the change.
+    # The governance ledgers are: their KB pins count and a ledger-only change needs a review.
+    changes = [c for c in changes if not is_generated_record(c.repo, c.path)]
+    lines = {key: value for key, value in lines.items() if not is_generated_record(*key)}
     result = classify(changes, lines) if changes and not warnings else None
     return TaskDiff(header=header, changes=changes, result=result, warnings=warnings)
 
@@ -430,7 +447,8 @@ def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResul
     non_code = load_rules()["non_code_extensions"]
     production, other = [], []
     for change in diff.changes:
-        if _declared(change, patterns):
+        # Every task updates the governance ledgers (its row, its approval records), so no plan declares them.
+        if is_governance_ledger(change.repo, change.path) or _declared(change, patterns):
             continue
         label = f"{change.repo}:{change.path}"
         is_code = not any(change.path.lower().endswith(ext) for ext in non_code)
@@ -478,8 +496,24 @@ def _pin_hits(knowledge_map: dict, changes: list[Change]) -> list[dict]:
     return hits
 
 
+def _decisions_only_appended(workspace: Path) -> bool:
+    """True when the task's DECISIONS.md change, merge base to HEAD, removes or edits no DEC-AW record."""
+    docs = workspace / REPO_DOCS
+    base = merge_base(docs, "origin/main", "main")
+    if not base:
+        return False
+    try:
+        return not removed_records(read_ledger(docs, base, DECISIONS_FILE), read_ledger(docs, "HEAD", DECISIONS_FILE))
+    except LedgerGuardError:
+        return False
+
+
 def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> CheckResult:
-    """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update."""
+    """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update.
+
+    One exception: every approval appends a record to DECISIONS.md, which several KB entries pin. When the task
+    only appended records there, those pins warn under every KB Impact and need no re-pin.
+    """
     map_path = workspace / REPO_KB / "KNOWLEDGE_MAP.json"
     if not map_path.is_file():
         return CheckResult("KB_PINS", "SKIP", "smart5-kb/KNOWLEDGE_MAP.json not found")
@@ -492,6 +526,25 @@ def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> Che
     hits = _pin_hits(knowledge_map, diff.changes)
     if not hits:
         return CheckResult("KB_PINS", "PASS", "no KB source pin points at a file this task changed")
+    on_decisions = [h for h in hits if (h["repo"], h["path"]) == (REPO_DOCS, DECISIONS_FILE)]
+    appended = on_decisions if on_decisions and _decisions_only_appended(workspace) else []
+    if not appended:
+        return _check_pinned_changes(workspace, diff, hits)
+    note = (
+        f"{len(appended)} KB pin(s) point at {REPO_DOCS}:{DECISIONS_FILE}, to which this task only appended records; "
+        f"verify each statement still holds, no re-pin needed: {_shown([h['kb_id'] for h in appended])}"
+    )
+    details = [f"{h['kb_id']} {h['repo']}:{h['path']} (append only)" for h in appended]
+    others = [h for h in hits if h not in appended]
+    if not others:
+        return CheckResult("KB_PINS", "WARN", note, details=details)
+    result = _check_pinned_changes(workspace, diff, others)
+    status = "FAIL" if result.status == "FAIL" else "WARN"
+    return CheckResult("KB_PINS", status, f"{result.message}; {note}", details=result.details + details)
+
+
+def _check_pinned_changes(workspace: Path, diff: TaskDiff, hits: list[dict]) -> CheckResult:
+    """The KB Impact rules for changed files that KB entries pin."""
     listing = _shown([f"{h['kb_id']} -> {h['repo']}:{h['path']}" for h in hits])
     impact = diff.header.kb_impact
     details = [f"{h['kb_id']} {h['repo']}:{h['path']}" for h in hits]
@@ -566,7 +619,9 @@ def check_review_present(workspace: Path, review: ReviewState, diff: TaskDiff, t
     problems = []
     by_repo: dict[str, list[str]] = {}
     for change in diff.changes:
-        by_repo.setdefault(change.repo, []).append(change.path)
+        # Governance ledgers change again after the review (the checkpoint), and older sidecars never listed them.
+        if not is_governance_ledger(change.repo, change.path):
+            by_repo.setdefault(change.repo, []).append(change.path)
     for repo, paths in sorted(by_repo.items()):
         info = reviewed.get(repo)
         if info is None:
@@ -663,6 +718,8 @@ def _gates_for(repo: str, changes: list[Change]) -> tuple[list[tuple[str, list[s
         return FRONTEND_GATES, []
     if repo == REPO_GATEWAY:
         return GATEWAY_GATES, []
+    if repo == REPO_AI:
+        return AI_GATES, []
     if repo == REPO_SKILL:
         targeted = ("targeted tests", ["python3", "-m", "unittest", *_skill_test_modules(changes)])
         full = ("full suite", ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "tests"])

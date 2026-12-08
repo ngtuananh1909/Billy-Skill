@@ -12,12 +12,25 @@ from pathlib import Path
 import sys
 
 
+AXIS_ROWS = (
+    ("layering", "**1. Architectural Layering**", "FastAPI Router/Service/Repo & React Page/Feature isolation"),
+    ("contracts", "**2. Contract Synchronization**", "Pydantic DTO $\\leftrightarrow$ TypeScript interfaces & Traefik routes"),
+    ("naming", "**3. Naming & Readability**", "Ubiquitous language, zero cryptic variables"),
+    ("error_handling", "**4. Error Handling & States**", "Standard error envelopes & Frontend 5 UI states"),
+    ("type_safety", "**5. Type Safety & Validation**", "Strict types, ConfigDict extra=forbid, zero `any`"),
+    ("test_quality", "**6. Test Oracle Quality**", "Real assertions, edge-case & failure path coverage"),
+    ("docs_sync", "**7. Spec & KB Sync**", "SPEC AC alignment, smart5-kb sync, no docs drift"),
+    ("security", "**8. Security & Privacy**", "Auth guards, zero secrets, zero AI attribution"),
+)
+
+
 def render_report_markdown(
     manifest: dict,
     ledger: dict,
     traceability: dict,
     integration_evidence: list[dict],
     verdict_data: dict,
+    craftsmanship: dict | None = None,
 ) -> str:
     epic_id = manifest.get("epic_id", "")
     spec_id = manifest.get("spec_id", f"SPEC-{epic_id}")
@@ -80,6 +93,12 @@ def render_report_markdown(
         lines.append(f"| `{r_name}` | `{r_path}` | `{r_branch}` | `{r_sha}` | {r_clean} |")
 
     tasks_sum = ledger.get("tasks_summary", {})
+    anc_sum = ledger.get("ancestry_summary", {})
+    anc_line = (
+        f"- **Ancestry Checks**: {anc_sum.get('in_history', 0)}/{anc_sum.get('checks', 0)} in target history"
+        if anc_sum
+        else ""
+    )
     lines.extend(
         [
             "",
@@ -92,6 +111,7 @@ def render_report_markdown(
             f"- **v2 Audited Tasks**: {tasks_sum.get('v2_audited', 0)}",
             f"- **Legacy v1 Tasks**: {tasks_sum.get('legacy_v1', 0)}",
             f"- **Incomplete / Unaudited**: {tasks_sum.get('incomplete', 0)}",
+            *([anc_line] if anc_line else []),
             "",
             "| Task ID | Title | Assignee | Task Status | Audit Status | Target SHA | In Target History |",
             "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
@@ -143,10 +163,19 @@ def render_report_markdown(
     for cmd in integration_evidence:
         c_name = cmd.get("description", cmd.get("command", ""))
         c_cwd = cmd.get("cwd", "")
-        c_code = cmd.get("exit_code", 0)
+        c_code = cmd.get("exit_code")
+        c_code_str = "N/A" if c_code is None else str(c_code)
         c_dur = cmd.get("duration_ms", 0)
-        c_st = "✅ PASS" if cmd.get("passed") else "❌ FAIL"
-        lines.append(f"| `{c_name}` | `{c_cwd}` | `{c_code}` | {c_dur}ms | {c_st} |")
+        raw_status = cmd.get("status")
+        if raw_status == "PASS" or (raw_status is None and cmd.get("passed")):
+            c_st = "✅ PASS"
+        elif raw_status == "NOT_RUN":
+            c_st = "⏭️ NOT_RUN"
+        elif raw_status == "BLOCKED":
+            c_st = "⛔ BLOCKED"
+        else:
+            c_st = "❌ FAIL"
+        lines.append(f"| `{c_name}` | `{c_cwd}` | `{c_code_str}` | {c_dur}ms | {c_st} |")
 
     lines.extend(
         [
@@ -157,14 +186,25 @@ def render_report_markdown(
             "",
             "| Axis | Focus | Status | Key Evidence / Observations |",
             "| :--- | :--- | :--- | :--- |",
-            "| **1. Architectural Layering** | FastAPI Router/Service/Repo & React Page/Feature isolation | PASS | Layer boundaries intact across tasks. |",
-            "| **2. Contract Synchronization** | Pydantic DTO $\\leftrightarrow$ TypeScript interfaces & Traefik routes | PASS | Contracts synchronized without drift. |",
-            "| **3. Naming & Readability** | Ubiquitous language, zero cryptic variables | PASS | Standard domain terms used consistently. |",
-            "| **4. Error Handling & States** | Standard error envelopes & Frontend 5 UI states | PASS | Error envelope and fallback states verified. |",
-            "| **5. Type Safety & Validation** | Strict types, ConfigDict extra=forbid, zero `any` | PASS | Full static type coverage enforced. |",
-            "| **6. Test Oracle Quality** | Real assertions, edge-case & failure path coverage | PASS | Meaningful behavioral test oracles verified. |",
-            "| **7. Spec & KB Sync** | SPEC AC alignment, smart5-kb sync, no docs drift | PASS | Spec criteria mapped to implementation. |",
-            "| **8. Security & Privacy** | Auth guards, zero secrets, zero AI attribution | PASS | Authentication boundaries and zero-secrets verified. |",
+        ]
+    )
+
+    axes_data = craftsmanship.get("axes", {}) if isinstance(craftsmanship, dict) else {}
+    for key, label, focus in AXIS_ROWS:
+        axis_entry = axes_data.get(key) if isinstance(axes_data, dict) else None
+        if isinstance(axis_entry, dict) and craftsmanship is not None:
+            ax_status = axis_entry.get("status", "UNKNOWN")
+            ax_notes = axis_entry.get("notes", "")
+            fids = axis_entry.get("finding_ids") or []
+            if fids:
+                ax_notes = f"{ax_notes} ({', '.join(fids)})"
+        else:
+            ax_status = "UNKNOWN"
+            ax_notes = "Craftsmanship input not provided."
+        lines.append(f"| {label} | {focus} | {ax_status} | {ax_notes} |")
+
+    lines.extend(
+        [
             "",
             "---",
             "",
@@ -270,12 +310,16 @@ def main():
     if verdict_p.is_file():
         verdict_data = json.loads(verdict_p.read_text(encoding="utf-8"))
 
+    craft_p = attempt_dir / "craftsmanship.json"
+    craftsmanship = json.loads(craft_p.read_text(encoding="utf-8")) if craft_p.is_file() else None
+
     report_md = render_report_markdown(
         manifest=manifest,
         ledger=ledger,
         traceability=traceability,
         integration_evidence=evidence,
         verdict_data=verdict_data,
+        craftsmanship=craftsmanship,
     )
 
     out_p = Path(args.output).resolve() if args.output else (attempt_dir / "report.md")

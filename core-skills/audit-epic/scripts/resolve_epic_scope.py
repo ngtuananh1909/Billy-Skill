@@ -127,6 +127,44 @@ def inspect_git_repo(repo_path: Path) -> dict:
     }
 
 
+STANDARD_REPOS = (
+    "smart5-backend",
+    "smart5-frontend",
+    "smart5-gateway",
+    "smart5-AI",
+    "smart5-docs",
+    "smart5-kb",
+    "Smart5-Skill",
+)
+SPEC_ID_RE = re.compile(r"\b(SPEC-E\d{2}(?:-[A-Z0-9-]+)?)\b")
+
+
+def _extract_task_specs(tasks: list[dict], epic_id: str) -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """Extract epic-owned SPEC ids, ignored other-epic SPEC ids, and per-task SPEC mapping."""
+    base_spec = f"SPEC-{epic_id}"
+    epic_spec_ids: list[str] = [base_spec]
+    ignored_specs: list[str] = []
+    task_specs: dict[str, list[str]] = {}
+
+    for task in tasks:
+        tid = task["task_id"]
+        spec_cell = task.get("spec", "")
+        matched = SPEC_ID_RE.findall(spec_cell)
+        owned: list[str] = []
+        for sid in matched:
+            if sid == base_spec or sid.startswith(f"{base_spec}-"):
+                if sid not in epic_spec_ids:
+                    epic_spec_ids.append(sid)
+                if sid not in owned:
+                    owned.append(sid)
+            else:
+                if sid not in ignored_specs:
+                    ignored_specs.append(sid)
+        task_specs[tid] = owned
+
+    return epic_spec_ids, ignored_specs, task_specs
+
+
 def resolve_epic_scope(
     workspace_root: Path,
     epic_id_raw: str,
@@ -157,17 +195,31 @@ def resolve_epic_scope(
             "error_type": "INVALID_EPIC",
         }
 
-    # Inspect primary repositories
-    standard_repos = [
-        "smart5-backend",
-        "smart5-frontend",
-        "smart5-gateway",
-        "smart5-docs",
-    ]
+    epic_spec_ids, ignored_specs, task_specs = _extract_task_specs(tasks, epic_id)
+    spec_files: list[dict[str, str]] = []
+    for sid in epic_spec_ids:
+        sp = docs_repo / "specs" / f"{sid}.md"
+        if not sp.is_file():
+            return {
+                "error": f"SPEC file named in TASKS.md not found: {sp}",
+                "error_type": "INVALID_EPIC",
+            }
+        try:
+            rel_path = str(sp.relative_to(workspace_root))
+        except ValueError:
+            rel_path = str(sp)
+        spec_files.append(
+            {
+                "spec_id": sid,
+                "path": rel_path,
+                "sha256": compute_sha256(sp),
+            }
+        )
+
     repo_infos = []
     all_on_main = True
 
-    for rname in standard_repos:
+    for rname in STANDARD_REPOS:
         rpath = workspace_root / rname
         if rpath.is_dir():
             info = inspect_git_repo(rpath)
@@ -192,6 +244,9 @@ def resolve_epic_scope(
         "epic_id": epic_id,
         "spec_id": f"SPEC-{epic_id}",
         "spec_sha256": spec_sha,
+        "spec_files": spec_files,
+        "ignored_specs": ignored_specs,
+        "task_specs": task_specs,
         "title": f"Epic {epic_id}",
         "attempt": attempt,
         "auditor": {

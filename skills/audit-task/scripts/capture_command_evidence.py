@@ -2,8 +2,8 @@
 """Capture automated command verification evidence.
 
 Executes a quality gate or test command in the target repository, captures
-real exit codes and stdout hash, redacts sensitive secrets/tokens, and appends
-a structured evidence record to evidence.jsonl.
+real exit codes and stdout hash, redacts sensitive secrets/tokens (in the output and in
+the recorded command), and appends a structured evidence record to evidence.jsonl.
 """
 
 import argparse
@@ -18,6 +18,11 @@ import sys
 
 SENSITIVE_PATTERNS = [
     (re.compile(r"(Bearer\s+)[A-Za-z0-9\-_\.=]+", re.IGNORECASE), r"\1[REDACTED_TOKEN]"),
+    # A URL credential such as postgresql://user:password@host (as pg_test_run.redact_url). A raw '@' inside the
+    # password leaves its tail visible; a percent-encoded one (%40) does not.
+    (re.compile(r"(://[^:/\s@]+:)[^@\s]+@"), r"\1***@"),
+    # An environment assignment such as PGPASSWORD=... or POSTGRES_PASSWORD=..., quoted or not.
+    (re.compile(r"\b([A-Z_]*PASSWORD=)\S+"), r"\1***"),
     (re.compile(r"(password\s*[:=]\s*)['\"][^'\"]+['\"]", re.IGNORECASE), r"\1'[REDACTED]'"),
     (re.compile(r"(otp_code\s*[:=]\s*)['\"]?\d{4,8}['\"]?", re.IGNORECASE), r"\1'[REDACTED_OTP]'"),
     (re.compile(r"(secret_key\s*[:=]\s*)['\"][^'\"]+['\"]", re.IGNORECASE), r"\1'[REDACTED_SECRET]'"),
@@ -101,7 +106,9 @@ def capture_command(
         raw_output = f"Command execution error: {exc}"
 
     finished_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    clean_output, redacted_count = redact_sensitive_data(raw_output)
+    clean_output, output_redactions = redact_sensitive_data(raw_output)
+    clean_command, command_redactions = redact_sensitive_data(command)
+    redacted_count = output_redactions + command_redactions
 
     stdout_hasher = hashlib.sha256()
     stdout_hasher.update(clean_output.encode("utf-8"))
@@ -115,7 +122,7 @@ def capture_command(
         "repository": repository_name,
         "commit_sha": commit_sha,
         "working_directory": str(repo_path.resolve()),
-        "command": command,
+        "command": clean_command,
         "started_at": started_at,
         "finished_at": finished_at,
         "exit_code": exit_code,

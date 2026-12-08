@@ -40,6 +40,7 @@ Smart5 adopts a strict **Docs-First Architecture**:
 | `project-init` | Project context mapping | Analyzes workspace topology and creates persistent non-destructive context. |
 | `project-orchestrator`| End-to-end goal runner | Coordinates multi-task workflows delegating to `pick-task` and `audit-task` without skipping gates. |
 | `project-skill-creator`| Propose project skills | Discovers repetitive workflows and proposes project-specific skills after approval. |
+| `auto-task`           | Member-scoped task loop | Scans `.agent/member.local.yaml` tasks with DONE dependencies and orchestrates `pick-task` -> `audit-task` -> `safe-git-pr` (supports `--auto`, `--dry-run`, `--epic`). |
 
 ---
 

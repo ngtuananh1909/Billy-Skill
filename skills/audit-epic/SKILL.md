@@ -21,8 +21,8 @@ The command `/audit-epic <EPIC-ID>` executes an independent, cross-repository, e
 ```
 
 ### What Invocation Authorizes:
-- Performing read-only static analysis and inspection across all repositories in the workspace (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-docs`).
-- Executing safe, non-destructive integration quality gates (Compose config validation, migration reversibility checks, secret and AI attribution scans).
+- Performing read-only static analysis and inspection across all repositories in the workspace (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`, `smart5-kb`, `Smart5-Skill`).
+- Executing safe, non-destructive integration quality gates (Compose config validation, migration reversibility checks, secret and AI attribution scans, backend/frontend lint, typecheck, build, and test suites).
 - Writing immutable audit attempt bundles to `smart5-docs/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
 - Proposing next status (`EPIC_READY`, `EPIC_FAIL`, `EPIC_INCOMPLETE`, `PRE_INTEGRATION_PASSED`).
 
@@ -81,10 +81,12 @@ flowchart TD
    - Maps each SPEC Acceptance Criterion $\leftrightarrow$ Implementing Tasks $\leftrightarrow$ Code $\leftrightarrow$ Automated Tests.
    - Unmapped criteria generate P1 findings.
 4. **Phase 4 — Cross-Repository Integration Checks**:
-   - Validates gateway network isolation (`gateway_net` vs `internal_net`), port exposures, and compose syntax.
-   - Validates Alembic database migration linearity and downgrade reversibility.
-   - Scans for banned AI attribution strings in commit logs and code comments.
+   - Validates gateway network isolation (`gateway_net` vs `internal_net`), port exposures, and `compose.yaml` syntax (`G1`, `G2`).
+   - Validates Alembic database migration linearity and downgrade reversibility (`D2`).
+   - Scans for banned AI attribution strings across all 7 manifest repositories since the epic's earliest task commit date (`H1`, overridable via `--since`).
+   - Runs real subprocess quality gates sequentially (`B1..B4` including `pg_test_run.py`, `F1..F4`, `G1`, `A1..A3` for `smart5-AI`), failing closed (`BLOCKED`) when any gate is `NOT_RUN` or `BLOCKED` (including `--skip-gates`).
 5. **Phase 5 — 8-Axis Developer Craftsmanship Gate**:
+   - Reads the structured `--craftsmanship <json>` input and `--findings <json>` input; fails closed (`BLOCKED`) if craftsmanship input is missing or invalid, rendering `UNKNOWN` when absent.
    - Axis 1: Cross-Task Architectural Layering
    - Axis 2: API / DTO & Gateway Contract Synchronization
    - Axis 3: Naming, Clarity & Domain Consistency
@@ -114,7 +116,7 @@ flowchart TD
 | **`PRE_INTEGRATION_PASSED`** | 100% tasks verified on feature branches; zero blocking findings. | `PRE_INTEGRATION_PASSED` |
 | **`INCOMPLETE`** | One or more tasks in epic are unfinished, unassigned, or legacy-v1 without retro-audit. | `EPIC_INCOMPLETE` |
 | **`EPIC_FAIL`** | One or more P0, P1, or P2 findings discovered across tasks or integration boundaries (a task's own pre-existing findings do not count). | `EPIC_FAIL` |
-| **`BLOCKED`** | Dirty working tree in any repository, or missing required environment. | `BLOCKED` |
+| **`BLOCKED`** | Dirty working tree in any repository, 0 traced acceptance criteria, any Phase 4 gate/scan `NOT_RUN` or `BLOCKED` (including `--skip-gates`), or missing/invalid `--craftsmanship` or `--findings` input. | `BLOCKED` |
 | **`INVALID_EPIC`** | Epic ID not found in `TASKS.md` or governing SPEC file missing. | `INVALID_EPIC` |
 | **`STALE`** | Working tree or commit SHA modified during/after audit run. | `STALE` |
 
@@ -123,14 +125,17 @@ flowchart TD
 ## Standard CLI Usage
 
 ```bash
-# Run Epic audit for Epic E01
-python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace .
+# Run Epic audit for Epic E01 with craftsmanship and findings inputs
+python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --craftsmanship craftsmanship.json --findings findings.json
 
-# Dry-run audit without writing report files
+# Dry-run audit without writing report files (still runs Phase 4 gates unless --skip-gates is passed)
 python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --dry-run
 
 # Output structured JSON result
 python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --json
+
+# Skip Phase 4 subprocess gates (records NOT_RUN and yields BLOCKED)
+python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --skip-gates --since 2026-11-19
 ```
 
 ---

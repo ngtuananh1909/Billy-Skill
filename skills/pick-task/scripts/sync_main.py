@@ -5,7 +5,8 @@ Enforces:
 1. Verifying clean worktree before syncing.
 2. Fetching latest remote `main` from origin.
 3. Fast-forward pulling / updating local `main` so planning and coding always
-   build on the latest codebase.
+   build on the latest codebase, unless a merge in the incoming range dropped a
+   `### DEC-AW-*` record of agent-work/DECISIONS.md (ledger_merge_guard.py).
 4. Auto-creating / checking out the task branch according to team convention:
    <member>-<YYYYMMDD>-<task_id> (or branching from existing task branch if present).
 5. Updating smart5-docs/agent-work/TASKS.md and CURRENT.md automatically.
@@ -24,6 +25,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from ledger_merge_guard import DEFAULT_FILE as LEDGER_FILE, LedgerGuardError, check_range, ledger_exists  # noqa: E402
 from workspace_state import find_task_row, repos_for  # noqa: E402
 
 # Attempt importing status_helper from common or adjacent directory
@@ -89,6 +91,37 @@ def resolve_member_id(workspace_root: Path, member_override: str | None = None) 
             return match.group(1).strip().lower()
 
     return "billy"
+
+
+# Statuses that stop the run before any task branch is set up.
+SYNC_ERRORS = (
+    "FETCH_FAILED", "DIVERGED", "DIRTY_WORKTREE", "PULL_FAILED", "REF_UPDATE_FAILED",
+    "LEDGER_RECORD_DROPPED", "LEDGER_CHECK_FAILED",
+)
+
+
+def check_incoming_ledger(repo_dir: Path, local_sha: str, remote_sha: str, remote: str, branch: str) -> dict | None:
+    """Refuse a remote main whose new merges dropped a DECISIONS.md record; None when there is nothing to report."""
+    try:
+        if not ledger_exists(repo_dir, local_sha, LEDGER_FILE) and not ledger_exists(repo_dir, remote_sha, LEDGER_FILE):
+            return None
+        report = check_range(repo_dir, local_sha, remote_sha, LEDGER_FILE)
+    except LedgerGuardError as error:
+        return {
+            "status": "LEDGER_CHECK_FAILED",
+            "message": f"Cannot check the {LEDGER_FILE} records of {remote}/{branch} ({error}); local {branch} was not moved.",
+        }
+    if report.ok:
+        return None
+    dropped = [f"{f.record.dec_id} '{f.record.title}' (merge {f.merge[:7]}, parent {f.parent[:7]})" for f in report.dropped]
+    return {
+        "status": "LEDGER_RECORD_DROPPED",
+        "records": [{"dec_id": f.record.dec_id, "title": f.record.title, "merge": f.merge, "parent": f.parent} for f in report.dropped],
+        "message": (
+            f"{remote}/{branch} has merge(s) that dropped {len(dropped)} record(s) of {LEDGER_FILE}: {'; '.join(dropped)}. "
+            f"Restore them on {branch} with an append-only commit and tell Billy; local {branch} was not moved."
+        ),
+    }
 
 
 def sync_repository_main(
@@ -176,6 +209,16 @@ def sync_repository_main(
             "local_sha": local_main_sha,
             "remote_sha": remote_main_sha,
             "message": f"Local {branch} has diverged from {remote}/{branch}. Manual reconciliation required.",
+        }
+
+    ledger_problem = check_incoming_ledger(repo_dir, local_main_sha, remote_main_sha, remote, branch)
+    if ledger_problem:
+        return {
+            "repo": repo_name,
+            "current_branch": current_branch,
+            "local_sha": local_main_sha,
+            "remote_sha": remote_main_sha,
+            **ledger_problem,
         }
 
     if check_only:
@@ -308,6 +351,12 @@ def setup_task_branch(
             }
         claimable.append((r_name, repo_dir))
 
+    if target_repos and not claimable:
+        return {
+            "status": "NO_TARGET_REPOSITORY",
+            "message": f"None of {target_repos} is cloned in {workspace_root}; clone it before claiming {task_id}.",
+        }
+
     switched_repos = []
     for r_name, repo_dir in claimable:
         # Check if new branch already exists locally
@@ -431,6 +480,7 @@ def main() -> int:
             "smart5-backend",
             "smart5-frontend",
             "smart5-gateway",
+            "smart5-AI",
             "smart5-docs",
             "smart5-kb",
             "Smart5-Skill",
@@ -451,13 +501,13 @@ def main() -> int:
         msg = res.get("message")
         print(f"[{status:12}] {r}: {msg}")
 
-        if status in ("FETCH_FAILED", "DIVERGED", "DIRTY_WORKTREE", "PULL_FAILED", "REF_UPDATE_FAILED"):
+        if status in SYNC_ERRORS:
             has_error = True
 
     print("\nSummary: " + json.dumps({
         "total": len(results),
         "synced_or_ok": sum(1 for r in results if r.get("status") in ("UP_TO_DATE", "PULLED", "REF_UPDATED", "NO_REMOTE")),
-        "errors": sum(1 for r in results if r.get("status") in ("FETCH_FAILED", "DIVERGED", "DIRTY_WORKTREE", "PULL_FAILED", "REF_UPDATE_FAILED")),
+        "errors": sum(1 for r in results if r.get("status") in SYNC_ERRORS),
     }))
 
     if has_error:
