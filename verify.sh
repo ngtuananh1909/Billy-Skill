@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Smart5 Agent Skills Verification Script (Linux / macOS / Git Bash / WSL)
-# Verifies installation health, SKILL.md integrity, and absence of broken links.
+# Verifies installation health, SKILL.md integrity, rule sync, and multi-agent readiness.
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 USER_HOME="${HOME}"
 if [[ -n "${USERPROFILE:-}" && "${OSTYPE:-}" == "msys" ]]; then
@@ -32,30 +34,62 @@ else
   )
 fi
 
-CORE_SKILLS=(
-  "pick-task"
-  "audit-task"
-  "safe-git-pr"
-  "code-audit"
-  "code-review"
-  "find-skill"
-  "jira-sync"
-  "project-init"
-  "project-orchestrator"
-  "project-skill-creator"
-  "auto-task"
-)
+CORE_SKILLS=()
+MANIFEST_PATH="$SCRIPT_DIR/MANIFEST.json"
+if [[ -f "$MANIFEST_PATH" ]]; then
+  while IFS= read -r sname; do
+    if [[ -n "$sname" ]]; then
+      CORE_SKILLS+=("$sname")
+    fi
+  done < <(python3 -c "import json; data=json.load(open('$MANIFEST_PATH')); [print(s['name']) for s in data.get('skills', []) if s.get('name')]" 2>/dev/null || true)
+fi
+
+if [[ ${#CORE_SKILLS[@]} -eq 0 ]]; then
+  CORE_SKILLS=(
+    "pick-task"
+    "audit-task"
+    "audit-epic"
+    "safe-git-pr"
+    "code-audit"
+    "code-review"
+    "find-skill"
+    "jira-sync"
+    "project-init"
+    "project-orchestrator"
+    "project-skill-creator"
+    "auto-task"
+    "ba-forge"
+  )
+fi
 
 TOTAL_CHECKS=0
 PASSED_CHECKS=0
 FAILED_CHECKS=0
+SKIPPED_DESTS=0
 
 for dest in "${DESTINATIONS[@]}"; do
   echo ""
   echo "Verifying destination: $dest"
   if [[ ! -d "$dest" ]]; then
-    echo "  [WARN] Directory does not exist: $dest"
+    echo "  [SKIP] Directory does not exist: $dest (agent not installed or skipped)"
+    SKIPPED_DESTS=$((SKIPPED_DESTS + 1))
     continue
+  fi
+
+  # Detect read-only sandbox mount containing no core skills from this package
+  if [[ ! -w "$dest" ]]; then
+    any_present=0
+    for skill in "${CORE_SKILLS[@]}"; do
+      if [[ -d "$dest/$skill" ]]; then
+        any_present=1
+        break
+      fi
+    done
+    if [[ $any_present -eq 0 ]]; then
+      echo "  [WARN] Destination is read-only in this environment and contains no package skills: $dest (verify directly on host shell)"
+      SKIPPED_DESTS=$((SKIPPED_DESTS + 1))
+      continue
+    fi
   fi
 
   for skill in "${CORE_SKILLS[@]}"; do
@@ -82,7 +116,7 @@ for dest in "${DESTINATIONS[@]}"; do
     fi
 
     # Verify frontmatter name match
-    if ! grep -q "name: $skill" "$s_md"; then
+    if ! grep -Eq "^name:[[:space:]]*$skill([[:space:]]|$)" "$s_md"; then
       echo "  [FAIL] SKILL.md name mismatch in: $skill"
       FAILED_CHECKS=$((FAILED_CHECKS + 1))
       continue
@@ -93,11 +127,37 @@ for dest in "${DESTINATIONS[@]}"; do
   done
 done
 
+# Informational check for global Antigravity swarm rule sync
+REPO_RULE="$SCRIPT_DIR/config/rules/swarm-model-routing.md"
+INSTALLED_RULE="$USER_HOME/.gemini/config/rules/swarm-model-routing.md"
+if [[ -f "$REPO_RULE" && -f "$INSTALLED_RULE" ]]; then
+  echo ""
+  if diff -q "$REPO_RULE" "$INSTALLED_RULE" >/dev/null 2>&1; then
+    echo "Global rule sync: [PASS] swarm-model-routing.md matches repo"
+  else
+    echo "Global rule sync: [WARN] $INSTALLED_RULE differs from $REPO_RULE (re-run ./install.sh or ./update.sh)"
+  fi
+fi
+
+# Informational CLI presence check
+echo ""
+echo "Detected Agent CLIs on PATH:"
+for cli in gemini cursor claude codex; do
+  if command -v "$cli" >/dev/null 2>&1; then
+    echo "  - $cli: $(command -v "$cli")"
+  else
+    echo "  - $cli: not installed"
+  fi
+done
+
 echo ""
 echo "=========================================================="
-echo "Verification Summary: $PASSED_CHECKS/$TOTAL_CHECKS checks passed."
+echo "Verification Summary: $PASSED_CHECKS/$TOTAL_CHECKS checks passed ($SKIPPED_DESTS destinations skipped/read-only)."
 if [[ $FAILED_CHECKS -gt 0 ]]; then
   echo "Status: FAILED ($FAILED_CHECKS failures)"
+  exit 1
+elif [[ $TOTAL_CHECKS -eq 0 ]]; then
+  echo "Status: FAILED (0 skill checks ran)"
   exit 1
 else
   echo "Status: ALL CHECKS PASSED"

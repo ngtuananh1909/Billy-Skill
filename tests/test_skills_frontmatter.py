@@ -34,6 +34,7 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
             "project-orchestrator",
             "project-skill-creator",
             "auto-task",
+            "ba-forge",
         ]
         for exp in expected_skills:
             self.assertIn(exp, skill_names)
@@ -74,6 +75,7 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
             "project-orchestrator",
             "project-skill-creator",
             "auto-task",
+            "ba-forge",
         ]
         for skill_name in non_jira_skills:
             s_dir = self.skills_dir / skill_name

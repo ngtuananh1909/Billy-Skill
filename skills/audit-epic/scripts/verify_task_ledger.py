@@ -16,6 +16,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workspace_state import config_repos_for, load_project_config  # noqa: E402
+
 # Attempt importing status_helper from common
 try:
     _common_path = Path(__file__).resolve().parents[2] / "common"
@@ -256,7 +259,13 @@ def inspect_task_audit(
     }
 
 
-def map_repo_name(repo_column: str) -> str:
+def map_repo_name(repo_column: str, workspace_root: Path | None = None) -> str:
+    if workspace_root is not None:
+        cfg = load_project_config(workspace_root)
+        if cfg.source in ("team_yaml", "on_disk_ba"):
+            mapped = config_repos_for(repo_column, cfg)
+            if mapped:
+                return mapped[0]
     col = repo_column.strip().lower()
     if "smart5-skill" in col or "tooling" in col:
         return "Smart5-Skill"
@@ -296,7 +305,8 @@ def verify_task_ledger(
     workspace_root: Path,
     manifest: dict,
 ) -> dict:
-    docs_dir = workspace_root / "smart5-docs"
+    cfg = load_project_config(workspace_root)
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
     tasks_file = docs_dir / "agent-work" / "TASKS.md"
     audits_dir = docs_dir / "agent-work" / "audits"
     legacy_reg = audits_dir / "LEGACY_AUDITS_REGISTRY.md"
@@ -333,9 +343,9 @@ def verify_task_ledger(
 
         if repo_commits:
             for rc in repo_commits:
-                rname = rc.get("repo") or map_repo_name(raw_info.get("repo_column", ""))
+                rname = rc.get("repo") or map_repo_name(raw_info.get("repo_column", ""), workspace_root=workspace_root)
                 sha = rc.get("target_sha", "")
-                rpath = workspace_root / rname
+                rpath = workspace_root if rname in ("", ".") else (workspace_root / rname)
                 if not sha:
                     ancestry_checks.append({"repo": rname, "commit_sha": "", "in_history": False, "reason": "missing commit SHA"})
                 elif not rpath.is_dir():
@@ -353,8 +363,8 @@ def verify_task_ledger(
             in_target = all(c["in_history"] for c in ancestry_checks)
         else:
             # Fallback to test_evidence SHA in TASKS.md when no task manifest repo_commits exist
-            repo_name = audit_info.get("commit_repo") or map_repo_name(raw_info.get("repo_column", ""))
-            repo_path = workspace_root / repo_name
+            repo_name = audit_info.get("commit_repo") or map_repo_name(raw_info.get("repo_column", ""), workspace_root=workspace_root)
+            repo_path = workspace_root if repo_name in ("", ".") else (workspace_root / repo_name)
             if not commit_sha and raw_info.get("test_evidence"):
                 match = re.search(r"\b([0-9a-f]{7,40})\b", raw_info["test_evidence"])
                 if match:

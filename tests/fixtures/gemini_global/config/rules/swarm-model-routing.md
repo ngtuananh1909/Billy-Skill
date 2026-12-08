@@ -8,9 +8,10 @@ description: "Global role-based model routing for native Antigravity /swarm"
 ## Role-Based Routing
 
 - **Coordinator**: Current main conversation model.
-- **Lead Reviewer / Brainstorm / Planning**: Gemini 4 Argon.
-- **Coding / Implementation**: Gemini 4 Hydrogen.
-- **Independent Audit / Verification**: Claude Sonnet (`FULL_VERIFICATION`) or main model fallback (`DEGRADED_VERIFICATION`).
+- **Lead Reviewer / Brainstorm / Planning / Heavy Logic**: Gemini 4 Neon Medium.
+- **Default Coding / Implementation**: Gemini 4 Hydrogen Medium.
+- **Advanced Coding / High-Risk**: Gemini 4 Hydrogen High.
+- **Independent Audit / Verification**: Claude Sonnet (`FULL_VERIFICATION`), fallback to Gemini 4 Neon Medium (`FALLBACK_USED=Neon-Medium`), or main model fallback (`DEGRADED_VERIFICATION`).
 
 ## Approval & Safety Invariants
 

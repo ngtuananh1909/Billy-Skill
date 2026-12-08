@@ -32,6 +32,7 @@ if (Test-Path $StateFile) {
 $CoreSkills = @(
     "pick-task",
     "audit-task",
+    "audit-epic",
     "safe-git-pr",
     "code-audit",
     "code-review",
@@ -40,7 +41,8 @@ $CoreSkills = @(
     "project-init",
     "project-orchestrator",
     "project-skill-creator",
-    "auto-task"
+    "auto-task",
+    "ba-forge"
 )
 
 $TotalChecks = 0

@@ -30,22 +30,17 @@ compatibility: "Requires git, Python 3 and a configured remote; GitHub CLI gh fo
 - The mandatory pause is an agent instruction; no local script can cryptographically prove the user approved in chat. For enforcement independent of AI, enable GitHub Rulesets on `main` and limit token permissions.
 - Do not publish secrets or unrelated files; no automatic `git add .` / `git add -A`, installation, deployment, DB migrations or destructive Git operations.
 
-### Team Publishing Policy (Smart5 Role Governance)
-- Member identity is resolved from uncommitted `.agent/member.local.yaml`.
-- **DuyTan (AI Engineer) and TanPhat (Frontend)**: Must publish via task branch and pull request only (`branch_and_pr_only: true`). Direct push to `main` is prohibited. Every pull request requires review and approval from Billy (Tech Lead).
-- **Billy (Tech Lead)**: May merge approved pull requests. Direct push to `main` is permitted ONLY under all of these strict conditions:
-  1. A new explicit command from Billy authorizing direct main push.
-  2. The exact commit SHA has a valid `PASS` or `PASS_WITH_LIMITED_COVERAGE` audit report from `audit-task`.
-  3. Full CI on that task-branch SHA is verified green.
-  4. Local `main` is clean, conflict-free, and synchronized with remote main.
-  *Fallback*: If the hosting platform does not execute CI prior to main merge, Billy must use the pull request workflow.
+### Team Publishing Policy (Role Governance)
+- Member identity and project context are resolved from `.agent/team.yaml` and uncommitted `.agent/member.local.yaml` (if missing, scan workspace and ask the user to record them rather than assuming defaults).
+- **Standard Team Members**: Publish via task branch and pull request (`branch_and_pr_only: true`). Direct push to `main` is prohibited. Pull requests require peer/Tech Lead review and approval.
+- **Tech Lead**: May merge approved pull requests. Direct push to `main` is permitted ONLY if project rules explicitly allow it and the exact commit SHA has a valid `PASS` audit report plus green CI on a clean, synced `main`. Otherwise always use the pull request workflow.
 
 ## Phase 1 — inspect, commit, push, **STOP**
 
 1. Select **exactly one** Git repository; verify `git rev-parse --show-toplevel`. Read its `AGENTS.md`/`GEMINI.md` and applicable `knowledge-base`, ADRs, branch/commit conventions. Read `references/knowledge-base.md` if available.
 2. Inspect `git status --porcelain=v1`, `git branch --show-current`, `git remote -v`, HEAD, upstream, `git diff`, `git diff --cached`, and untracked files; check for ongoing operations/conflicts. Decide source/base from positional arguments. Verify remote base exists. Don't stage/commit any unrelated or suspect files. Existing staged changes must be disclosed.
 3. If current branch is protected, use `git switch -c feat/<meaningful-slug>` or `fix/<slug>` BEFORE committing; explicitly report new branch. If source differs from current, follow argument safety above. Check source is not base/default.
-3.5. **Task Status Transition to DONE**: Before creating the publish commit, transition the active task in `smart5-docs/agent-work/TASKS.md` and `CURRENT.md` to `✅ DONE` using:
+3.5. **Task Status Transition to DONE**: Before creating the publish commit, transition the active task in `<docs_root>/agent-work/TASKS.md` and `CURRENT.md` to `✅ DONE` using:
    ```bash
    python3 <skill-root>/scripts/mark_task_done.py --repo <exact-git-root>
    ```

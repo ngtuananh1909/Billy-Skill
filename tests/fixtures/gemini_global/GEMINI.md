@@ -9,6 +9,6 @@ Minimal hermetic fixture for personal context markers.
 | Role | Preferred Model | Fallback |
 |---|---|---|
 | **Coordinator** | Current main model | Current main model |
-| **Lead Reviewer / Planning** | Gemini 4 Argon | Current main model |
-| **Coding / Implementation** | Gemini 4 Hydrogen | Current main model |
-| **Independent Audit / Verification** | Claude Sonnet (`FULL_VERIFICATION`) | Current main model (`DEGRADED_VERIFICATION`) |
+| **Lead Reviewer / Planning / Heavy Logic** | Gemini 4 Neon Medium | Current main model |
+| **Coding / Implementation** | Gemini 4 Hydrogen Medium / High | Current main model |
+| **Independent Audit / Verification** | Claude Sonnet (`FULL_VERIFICATION`) | Gemini 4 Neon Medium (`FALLBACK_USED=Neon-Medium`) / Main model (`DEGRADED_VERIFICATION`) |

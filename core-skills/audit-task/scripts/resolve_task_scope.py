@@ -25,8 +25,10 @@ from classify_change import (  # noqa: E402
 from workspace_state import (  # noqa: E402
     Change,
     REPO_DOCS,
+    config_repos_for,
     find_task_row,
     is_generated_record,
+    load_project_config,
     normalize_status,
     read_plan_header,
     repos_for,
@@ -78,7 +80,16 @@ def _change_from_label(label: str) -> Change:
 
 def resolve_scope(workspace_root: Path, task_id: str) -> dict:
     ineligibility_reasons = []
-    docs_root = workspace_root / "smart5-docs"
+    cfg = load_project_config(workspace_root)
+    if cfg.source == "missing":
+        return {
+            "task_id": task_id,
+            "eligible": False,
+            "ineligibility_reasons": ["No .agent/team.yaml or task ledger found. Scan workspace, ask user, and create .agent/team.yaml."],
+            "repositories": {},
+            "changed_files": [],
+        }
+    docs_root = cfg.docs_path(workspace_root)
     tasks_file = docs_root / "agent-work" / "TASKS.md"
     task_info = parse_tasks_ledger(tasks_file, task_id)
 
@@ -109,15 +120,15 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
         ineligibility_reasons.append(f"Implementation plan missing: agent-work/plans/{task_id}.md")
 
     # Determine affected repositories; the docs repository always carries the plan and audit records.
-    target_repo_names = repos_for(task_info.get("repo_column", ""))
-    if REPO_DOCS not in target_repo_names:
-        target_repo_names.append(REPO_DOCS)
+    target_repo_names = config_repos_for(task_info.get("repo_column", ""), cfg)
+    if cfg.docs_repo and cfg.docs_repo not in target_repo_names:
+        target_repo_names.append(cfg.docs_repo)
 
     repos_manifest = {}
     all_changed_files = []
 
     for r_name in target_repo_names:
-        r_path = workspace_root / r_name
+        r_path = cfg.repo_dir(workspace_root, r_name)
         if not r_path.is_dir() or not (r_path / ".git").is_dir():
             ineligibility_reasons.append(f"Repository {r_name} not found or not a git repo at {r_path}")
             continue
@@ -198,7 +209,7 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
         "task_id": task_id,
         "spec_id": ", ".join(spec_ids(spec_cell)),
         "spec_sha256": spec_sha256,
-        "plan_path": str(plan_path.relative_to(workspace_root)) if plan_path and plan_path.is_file() else f"smart5-docs/agent-work/plans/{task_id}.md",
+        "plan_path": str(plan_path.relative_to(workspace_root)) if plan_path and plan_path.is_file() else f"{cfg.docs_root}/agent-work/plans/{task_id}.md",
         "plan_sha256": plan_sha256,
         "audit_started_at": now_utc,
         "is_eligible": len(ineligibility_reasons) == 0,

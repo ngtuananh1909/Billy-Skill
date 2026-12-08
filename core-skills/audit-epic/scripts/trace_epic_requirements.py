@@ -15,6 +15,9 @@ from pathlib import Path
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workspace_state import load_project_config  # noqa: E402
+
 
 AC_ID_RE = re.compile(r"\b(AC-[A-Z0-9]+(?:-[A-Z0-9]+)*)\b")
 AC_EXACT_RE = re.compile(r"^AC-[A-Z0-9]+(?:-[A-Z0-9]+)*$")
@@ -135,7 +138,9 @@ def discover_task_tests(
 ) -> list[str]:
     """Find test files associated with a task from audit directory or codebase."""
     tests = []
-    audits_dir = workspace_root / "smart5-docs" / "agent-work" / "audits" / task_id
+    cfg = load_project_config(workspace_root)
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
+    audits_dir = docs_dir / "agent-work" / "audits" / task_id
 
     # Check attempt manifests and evidence
     if audits_dir.is_dir():
@@ -182,11 +187,13 @@ def trace_requirements(
     ledger: dict | None = None,
 ) -> dict:
     epic_id = manifest.get("epic_id", "")
-    docs_dir = workspace_root / "smart5-docs"
+    cfg = load_project_config(workspace_root)
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
+    docs_rel = cfg.docs_root if cfg.source != "missing" and cfg.docs_root else "smart5-docs"
     task_ids = manifest.get("task_ids", [])
 
     spec_entries = manifest.get("spec_files") or [
-        {"spec_id": f"SPEC-{epic_id}", "path": f"smart5-docs/specs/SPEC-{epic_id}.md"}
+        {"spec_id": f"SPEC-{epic_id}", "path": f"{docs_rel}/specs/SPEC-{epic_id}.md"}
     ]
 
     criteria: list[dict] = []
@@ -246,8 +253,12 @@ def trace_requirements(
 
         # Check for matching test files directly in test directories
         if not test_cases:
-            for repo in ("smart5-backend", "smart5-AI"):
-                repo_tests = workspace_root / repo / "tests"
+            candidate_repos = [
+                r.path for r in cfg.repositories if r.role not in ("docs", "kb")
+            ] if cfg.source in ("team_yaml", "on_disk_ba") else ["smart5-backend", "smart5-AI"]
+            for repo in candidate_repos:
+                repo_base = workspace_root if repo in ("", ".") else (workspace_root / repo)
+                repo_tests = repo_base / "tests"
                 if repo_tests.is_dir():
                     for tp in sorted(repo_tests.glob(f"*{epic_id.lower()}*.py")):
                         test_cases.append(str(tp.relative_to(workspace_root)))

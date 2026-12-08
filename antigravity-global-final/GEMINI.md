@@ -53,6 +53,6 @@ Do NOT ask for confirmation before reading these specific low-sensitivity files.
 
 - Check the active rule sources and model picker/roster before claiming that model routing worked. The route file specifies *preferences*, not guaranteed model availability or enforced quota.
 - For a no-write smoke test, request separate read-only assignments and confirm actual roster model names and worker posts. For an approved isolated test, inspect diffs and test logs. A simulated quota failure proves only policy handling, not real fallback availability.
-- Every substantial task report includes: Coordinator model, approved scope, work units/actual workers, decisions to use or skip Argon, files and snapshot, executed tests, audit depth/actual auditor/verdict, fallback/quota observations, blockers, and next authorized action.
+- Every substantial task report includes: Coordinator model, approved scope, work units/actual workers, decisions to use or skip Neon Medium, files and snapshot, executed tests, audit depth/actual auditor/verdict, fallback/quota observations, blockers, and next authorized action.
 
 **Optimize total quota and rework per accepted task, not the number of spawned agents or apparent per-call cost.**

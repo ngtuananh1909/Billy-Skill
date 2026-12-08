@@ -193,7 +193,21 @@ fi
 # Perform actual installation
 mkdir -p "$STATE_DIR"
 
+can_write_dest() {
+  local d="$1"
+  local probe="$d"
+  while [[ ! -e "$probe" && "$probe" != "/" ]]; do
+    probe="$(dirname "$probe")"
+  done
+  [[ -w "$probe" ]]
+}
+
+INSTALLED_DESTS=()
 for dest in "${DEDUPED_DESTS[@]}"; do
+  if ! can_write_dest "$dest"; then
+    echo "[WARN] Skipping read-only/unwritable destination: $dest"
+    continue
+  fi
   mkdir -p "$dest"
   echo "Installing into: $dest"
   for sdir in "${SKILL_DIRS[@]}"; do
@@ -208,32 +222,42 @@ for dest in "${DEDUPED_DESTS[@]}"; do
 
     cp -r "$sdir" "$target"
   done
+  INSTALLED_DESTS+=("$dest")
 done
+
+if [[ ${#INSTALLED_DESTS[@]} -eq 0 ]]; then
+  echo "Error: No writable destinations were available for installation." >&2
+  exit 1
+fi
 
 # Install global agent rules if present
 if [[ -d "$SCRIPT_DIR/config/rules" && "$SCOPE" != "project" ]]; then
   GLOBAL_RULES_DEST="$USER_HOME/.gemini/config/rules"
-  mkdir -p "$GLOBAL_RULES_DEST"
-  for rfile in "$SCRIPT_DIR/config/rules"/*; do
-    if [[ -f "$rfile" ]]; then
-      rname="$(basename "$rfile")"
-      target_rule="$GLOBAL_RULES_DEST/$rname"
-      if [[ -f "$target_rule" ]]; then
-        if ! diff -q "$rfile" "$target_rule" >/dev/null 2>&1; then
-          mkdir -p "$BACKUP_DIR/rules"
-          cp -p "$target_rule" "$BACKUP_DIR/rules/$rname" 2>/dev/null || true
+  if can_write_dest "$GLOBAL_RULES_DEST"; then
+    mkdir -p "$GLOBAL_RULES_DEST"
+    for rfile in "$SCRIPT_DIR/config/rules"/*; do
+      if [[ -f "$rfile" ]]; then
+        rname="$(basename "$rfile")"
+        target_rule="$GLOBAL_RULES_DEST/$rname"
+        if [[ -f "$target_rule" ]]; then
+          if ! diff -q "$rfile" "$target_rule" >/dev/null 2>&1; then
+            mkdir -p "$BACKUP_DIR/rules"
+            cp -p "$target_rule" "$BACKUP_DIR/rules/$rname" 2>/dev/null || true
+            cp -p "$rfile" "$target_rule"
+          fi
+        else
           cp -p "$rfile" "$target_rule"
         fi
-      else
-        cp -p "$rfile" "$target_rule"
       fi
-    fi
-  done
+    done
+  else
+    echo "[WARN] Skipping read-only global rules destination: $GLOBAL_RULES_DEST"
+  fi
 fi
 
 # Write atomic install-state.json
 DEST_JSON_ENTRIES=()
-for d in "${DEDUPED_DESTS[@]}"; do
+for d in "${INSTALLED_DESTS[@]}"; do
   DEST_JSON_ENTRIES+=("\"$d\"")
 done
 JOINED_DESTS=$(IFS=, ; echo "${DEST_JSON_ENTRIES[*]}")
@@ -255,8 +279,13 @@ EOF
 chmod +x "$SCRIPT_DIR/install.sh" 2>/dev/null || true
 
 echo ""
-echo "[OK] Successfully installed ${#SKILL_DIRS[@]} skills across ${#DEDUPED_DESTS[@]} destinations."
+echo "[OK] Successfully installed ${#SKILL_DIRS[@]} skills across ${#INSTALLED_DESTS[@]} destinations."
 echo "Install state saved to: $STATE_FILE"
 if [[ -d "$BACKUP_DIR" ]]; then
   echo "Backups created at:     $BACKUP_DIR"
+fi
+if [[ -f "$SCRIPT_DIR/antigravity-global-final/GEMINI.md" && -f "$USER_HOME/.gemini/GEMINI.md" ]]; then
+  if ! diff -q "$SCRIPT_DIR/antigravity-global-final/GEMINI.md" "$USER_HOME/.gemini/GEMINI.md" >/dev/null 2>&1; then
+    echo "Notice: antigravity-global-final/GEMINI.md differs from $USER_HOME/.gemini/GEMINI.md (run antigravity-global-final/install.sh --apply if you want to sync it)."
+  fi
 fi

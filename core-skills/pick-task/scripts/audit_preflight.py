@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tes
 from workspace_state import (  # noqa: E402
     Change,
     PlanHeader,
+    ProjectConfig,
     REPO_BACKEND,
     REPO_DOCS,
     REPO_FRONTEND,
@@ -37,6 +39,7 @@ from workspace_state import (  # noqa: E402
     REPO_GATEWAY,
     REPO_KB,
     REPO_SKILL,
+    config_repos_for,
     content_fingerprint,
     dirty_paths,
     find_digest_binding,
@@ -44,6 +47,7 @@ from workspace_state import (  # noqa: E402
     head_sha,
     is_generated_record,
     is_governance_ledger,
+    load_project_config,
     merge_base,
     merge_plan_headers,
     read_plan_header,
@@ -91,6 +95,7 @@ SKILL_MODULES = {
     "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard"],
     "jira-sync": ["test_jira_sync"],
     "auto-task": ["test_auto_task"],
+    "ba-forge": ["test_ba_forge"],
 }
 # Files outside core-skills/<skill>/ that have their own test module.
 SKILL_PATH_MODULES = [
@@ -128,7 +133,7 @@ _EVIDENCE_LABELS = {
     "skill": REPO_SKILL,
     "skills": REPO_SKILL,
 }
-_EVIDENCE_RE = re.compile(r"\b(backend|frontend|gateway|ai|docs|kb|skills?)=([0-9a-f]{7,40})\b", re.IGNORECASE)
+_EVIDENCE_RE = re.compile(r"\b([A-Za-z0-9._-]+)=([0-9a-f]{7,40})\b")
 
 
 @dataclass
@@ -190,9 +195,9 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def check_task_row(row, task_id: str, docs: Path) -> CheckResult:
+def check_task_row(row, task_id: str, docs: Path, docs_label: str = "docs") -> CheckResult:
     if not (docs / "agent-work" / "TASKS.md").is_file():
-        return CheckResult("TASK_ROW", "FAIL", "agent-work/TASKS.md not found in smart5-docs")
+        return CheckResult("TASK_ROW", "FAIL", f"agent-work/TASKS.md not found in {docs_label}")
     if row is None:
         return CheckResult("TASK_ROW", "FAIL", f"{task_id} not found in the ledger (matched on the Task cell)")
     if row.status != AWAITING_AUDIT:
@@ -254,14 +259,21 @@ def check_spec_bound(row, docs: Path, decisions: str) -> CheckResult:
     return CheckResult("SPEC_BOUND", "PASS", "SPEC digest bound: " + ", ".join(passes), details=passes)
 
 
-def check_clean_trees(workspace: Path, repo_names: list[str]) -> CheckResult:
+def check_clean_trees(
+    workspace: Path,
+    repo_names: list[str],
+    docs_repo: str = REPO_DOCS,
+    docs_subpath: str = "",
+) -> CheckResult:
     problems = []
+    prefix = f"{docs_subpath.strip('/')}/" if docs_subpath.strip("/") else ""
+    claim_globs = [f"{prefix}{pat}" for pat in CLAIM_FILES] if prefix else CLAIM_FILES
     for name in repo_names:
-        repo = workspace / name
+        repo = workspace if name in ("", ".") else (workspace / name)
         if not (repo / ".git").exists():
             problems.append(f"{name}: repository not found at {repo}")
             continue
-        dirty = dirty_paths(repo, ignore=CLAIM_FILES if name == REPO_DOCS else ())
+        dirty = dirty_paths(repo, ignore=claim_globs if name == docs_repo else ())
         if dirty:
             shown = ", ".join(dirty[:5]) + (f" (+{len(dirty) - 5} more)" if len(dirty) > 5 else "")
             problems.append(f"{name}: uncommitted changes in {shown}")
@@ -270,16 +282,30 @@ def check_clean_trees(workspace: Path, repo_names: list[str]) -> CheckResult:
     return CheckResult("CLEAN_TREES", "PASS", "clean: " + ", ".join(repo_names))
 
 
-def check_target_shas(workspace: Path, row, repo_names: list[str]) -> CheckResult:
+def check_target_shas(
+    workspace: Path,
+    row,
+    repo_names: list[str],
+    docs_repo: str = REPO_DOCS,
+    config: ProjectConfig | None = None,
+) -> CheckResult:
     recorded = {}
+    role_map: dict[str, str] = {}
+    if config is not None and config.source in ("team_yaml", "on_disk_ba"):
+        for rcfg in config.repositories:
+            role_map[rcfg.role.lower()] = rcfg.name
+            role_map[rcfg.name.lower()] = rcfg.name
     for label, sha in _EVIDENCE_RE.findall(row.test_evidence):
-        recorded.setdefault(_EVIDENCE_LABELS[label.lower()], sha.lower())
+        low = label.lower()
+        target_name = role_map.get(low) or _EVIDENCE_LABELS.get(low) or label
+        recorded.setdefault(target_name, sha.lower())
+        recorded.setdefault(low, sha.lower())
     problems, matched = [], []
     for name in repo_names:
-        repo = workspace / name
+        repo = workspace if name in ("", ".") else (workspace / name)
         head = head_sha(repo)
-        sha = recorded.get(name)
-        if name == REPO_DOCS:
+        sha = recorded.get(name) or recorded.get(name.lower())
+        if name == docs_repo:
             # Audit records are committed to docs after the checkpoint, so HEAD moves on legitimately.
             if sha and head:
                 ancestor = subprocess.run(
@@ -305,13 +331,38 @@ def check_target_shas(workspace: Path, row, repo_names: list[str]) -> CheckResul
     return CheckResult("TARGET_SHAS", "PASS", "ledger SHAs equal HEAD: " + (", ".join(matched) or "docs-only task"), details=matched)
 
 
-def check_environment(workspace: Path, repo_names: list[str], runner: Runner, which: Which) -> CheckResult:
+def check_environment(
+    workspace: Path,
+    repo_names: list[str],
+    runner: Runner,
+    which: Which,
+    config: ProjectConfig | None = None,
+) -> CheckResult:
     missing: list[str] = []
     notes: list[str] = []
     if sys.version_info < MIN_PYTHON:
         missing.append(f"python>={MIN_PYTHON[0]}.{MIN_PYTHON[1]} (running {sys.version_info.major}.{sys.version_info.minor})")
     if not which("git"):
         missing.append("git")
+
+    if config is not None and config.source in ("team_yaml", "on_disk_ba"):
+        for name in repo_names:
+            rdir = config.repo_dir(workspace, name)
+            if not rdir.is_dir():
+                missing.append(f"{name} repository directory not found at {rdir}")
+                continue
+            rcfg = config.repo_by_name(name)
+            gates = rcfg.gates if rcfg else []
+            for cmd_str in gates:
+                parts = shlex.split(cmd_str)
+                if parts and not which(parts[0]):
+                    missing.append(f"{parts[0]} (for {name} gate '{cmd_str}')")
+            if rcfg and rcfg.role == "frontend" and (rdir / "package.json").is_file() and not (rdir / "node_modules").is_dir():
+                missing.append(f"{name}/node_modules (run npm ci)")
+        if missing:
+            return CheckResult("ENVIRONMENT", "FAIL", "missing or broken: " + "; ".join(missing))
+        notes.append("git, python " + f"{sys.version_info.major}.{sys.version_info.minor}")
+        return CheckResult("ENVIRONMENT", "PASS", "tools available for " + (", ".join(repo_names) or "docs") + f" ({'; '.join(notes)})")
 
     uv_repos = [repo for repo in (REPO_BACKEND, REPO_AI) if repo in repo_names]
     if uv_repos and not which("uv"):
@@ -358,12 +409,24 @@ class TaskDiff:
     warnings: list[str] = field(default_factory=list)
 
 
-def read_task_diff(workspace: Path, header: PlanHeader, repo_names: list[str]) -> TaskDiff:
+def read_task_diff(
+    workspace: Path,
+    header: PlanHeader,
+    repo_names: list[str],
+    docs_repo: str = REPO_DOCS,
+    docs_subpath: str = "",
+) -> TaskDiff:
     changes, lines, warnings = collect_changes(workspace, repo_names)
     # Generated task records (plans, audits, reviews, epic audits, evidence) are not part of the change.
     # The governance ledgers are: their KB pins count and a ledger-only change needs a review.
-    changes = [c for c in changes if not is_generated_record(c.repo, c.path)]
-    lines = {key: value for key, value in lines.items() if not is_generated_record(*key)}
+    changes = [
+        c for c in changes if not is_generated_record(c.repo, c.path, docs_repo=docs_repo, docs_subpath=docs_subpath)
+    ]
+    lines = {
+        key: value
+        for key, value in lines.items()
+        if not is_generated_record(*key, docs_repo=docs_repo, docs_subpath=docs_subpath)
+    }
     result = classify(changes, lines) if changes and not warnings else None
     return TaskDiff(header=header, changes=changes, result=result, warnings=warnings)
 
@@ -432,7 +495,12 @@ def _shown(paths: list[str]) -> str:
     return ", ".join(paths[:_LISTED]) + (f" (+{len(paths) - _LISTED} more)" if len(paths) > _LISTED else "")
 
 
-def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResult:
+def check_plan_scope(
+    diff: TaskDiff,
+    accept_undeclared: list[str],
+    docs_repo: str = REPO_DOCS,
+    docs_subpath: str = "",
+) -> CheckResult:
     """Every changed file must be one the approved plan declared; production code outside it fails."""
     if diff.warnings:
         return CheckResult("PLAN_SCOPE", "WARN", "scope not verified: " + "; ".join(diff.warnings))
@@ -448,7 +516,7 @@ def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResul
     production, other = [], []
     for change in diff.changes:
         # Every task updates the governance ledgers (its row, its approval records), so no plan declares them.
-        if is_governance_ledger(change.repo, change.path) or _declared(change, patterns):
+        if is_governance_ledger(change.repo, change.path, docs_repo=docs_repo, docs_subpath=docs_subpath) or _declared(change, patterns):
             continue
         label = f"{change.repo}:{change.path}"
         is_code = not any(change.path.lower().endswith(ext) for ext in non_code)
@@ -474,12 +542,12 @@ def check_plan_scope(diff: TaskDiff, accept_undeclared: list[str]) -> CheckResul
     return CheckResult("PLAN_SCOPE", "PASS", f"all {len(diff.changes)} changed file(s) are declared by the plan")
 
 
-def check_kb_valid(workspace: Path, repo_names: list[str], runner: Runner) -> CheckResult:
-    if REPO_KB not in repo_names:
-        return CheckResult("KB_VALID", "SKIP", "smart5-kb is not part of the task")
-    kb = workspace / REPO_KB
+def check_kb_valid(workspace: Path, repo_names: list[str], runner: Runner, kb_repo: str = REPO_KB) -> CheckResult:
+    if not kb_repo or kb_repo not in repo_names:
+        return CheckResult("KB_VALID", "SKIP", "knowledge-base is not part of the task")
+    kb = workspace / kb_repo
     if not (kb / "scripts" / "validate_kb.py").is_file():
-        return CheckResult("KB_VALID", "SKIP", "smart5-kb/scripts/validate_kb.py not found")
+        return CheckResult("KB_VALID", "SKIP", f"{kb_repo}/scripts/validate_kb.py not found")
     code, out, err = runner(["python3", "scripts/validate_kb.py"], kb, 120)
     if code != 0:
         return CheckResult("KB_VALID", "FAIL", f"validate_kb.py failed (exit {code}): {_last_line(err) or _last_line(out)}")
@@ -508,15 +576,23 @@ def _decisions_only_appended(workspace: Path) -> bool:
         return False
 
 
-def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> CheckResult:
+def check_kb_pins(
+    workspace: Path,
+    repo_names: list[str],
+    diff: TaskDiff,
+    kb_repo: str = REPO_KB,
+    docs_repo: str = REPO_DOCS,
+) -> CheckResult:
     """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update.
 
     One exception: every approval appends a record to DECISIONS.md, which several KB entries pin. When the task
     only appended records there, those pins warn under every KB Impact and need no re-pin.
     """
-    map_path = workspace / REPO_KB / "KNOWLEDGE_MAP.json"
+    if not kb_repo:
+        return CheckResult("KB_PINS", "SKIP", "no knowledge-base configured")
+    map_path = workspace / kb_repo / "KNOWLEDGE_MAP.json"
     if not map_path.is_file():
-        return CheckResult("KB_PINS", "SKIP", "smart5-kb/KNOWLEDGE_MAP.json not found")
+        return CheckResult("KB_PINS", "SKIP", f"{kb_repo}/KNOWLEDGE_MAP.json not found")
     try:
         knowledge_map = json.loads(map_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -526,12 +602,12 @@ def check_kb_pins(workspace: Path, repo_names: list[str], diff: TaskDiff) -> Che
     hits = _pin_hits(knowledge_map, diff.changes)
     if not hits:
         return CheckResult("KB_PINS", "PASS", "no KB source pin points at a file this task changed")
-    on_decisions = [h for h in hits if (h["repo"], h["path"]) == (REPO_DOCS, DECISIONS_FILE)]
+    on_decisions = [h for h in hits if (h["repo"], h["path"]) == (docs_repo, DECISIONS_FILE)]
     appended = on_decisions if on_decisions and _decisions_only_appended(workspace) else []
     if not appended:
         return _check_pinned_changes(workspace, diff, hits)
     note = (
-        f"{len(appended)} KB pin(s) point at {REPO_DOCS}:{DECISIONS_FILE}, to which this task only appended records; "
+        f"{len(appended)} KB pin(s) point at {docs_repo}:{DECISIONS_FILE}, to which this task only appended records; "
         f"verify each statement still holds, no re-pin needed: {_shown([h['kb_id'] for h in appended])}"
     )
     details = [f"{h['kb_id']} {h['repo']}:{h['path']} (append only)" for h in appended]
@@ -710,8 +786,17 @@ def _only_known_live_data_failures(repo: str, output: str) -> list[str]:
     return failed if failed and all(name in KNOWN_LIVE_DATA_TESTS for name in failed) else []
 
 
-def _gates_for(repo: str, changes: list[Change]) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+def _gates_for(
+    repo: str,
+    changes: list[Change],
+    config: ProjectConfig | None = None,
+) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
     """(blocking gates, warn-only gates) for one repository."""
+    if config is not None and config.source in ("team_yaml", "on_disk_ba"):
+        rcfg = config.repo_by_name(repo)
+        if rcfg and rcfg.gates:
+            return [(cmd, shlex.split(cmd)) for cmd in rcfg.gates if shlex.split(cmd)], []
+        return [], []
     if repo == REPO_BACKEND:
         return BACKEND_GATES, []
     if repo == REPO_FRONTEND:
@@ -734,6 +819,7 @@ def check_gates(
     run_gates: bool,
     clean_ok: bool,
     runner: Runner,
+    config: ProjectConfig | None = None,
 ) -> CheckResult:
     """Run each repository's quality gates, one command at a time, at the committed state."""
     if not run_gates:
@@ -742,9 +828,10 @@ def check_gates(
         return CheckResult("GATES_AT_COMMIT", "SKIP", "working tree is not clean; gates only count at a committed state")
     failures, warnings, passed = [], [], []
     for repo in repo_names:
-        blocking, advisory = _gates_for(repo, changes)
+        repo_cwd = config.repo_dir(workspace, repo) if config else (workspace / repo)
+        blocking, advisory = _gates_for(repo, changes, config=config)
         for label, cmd in blocking:
-            code, out, err = runner(cmd, workspace / repo, GATE_TIMEOUT_S)
+            code, out, err = runner(cmd, repo_cwd, GATE_TIMEOUT_S)
             if code == 0:
                 passed.append(f"{repo}: {label}")
                 continue
@@ -842,13 +929,32 @@ def run_preflight(
     which = which or shutil.which
     environ = os.environ if environ is None else environ
     pg_runner = pg_runner or _default_pg_runner(environ)
-    docs = workspace / REPO_DOCS
+    config = load_project_config(workspace)
+    report = PreflightReport(task_id)
+    if config.source == "missing":
+        report.checks.append(
+            CheckResult(
+                "TASK_ROW",
+                "FAIL",
+                "No .agent/team.yaml or task ledger found — scan workspace, ask user, and create .agent/team.yaml first",
+            )
+        )
+        for check_id in (
+            "PLAN_BOUND", "SPEC_BOUND", "CLEAN_TREES", "TARGET_SHAS", "ENVIRONMENT",
+            "DIFF_READABLE", "CLASSIFICATION", "PLAN_SCOPE", "PLAN_SIZE", "KB_VALID", "KB_PINS", "REVIEW_PRESENT", "SEMANTIC_REVIEW", "GATES_AT_COMMIT", "PG_EVIDENCE",
+        ):
+            report.checks.append(CheckResult(check_id, "SKIP", "missing project config"))
+        return report
+
+    docs = config.docs_path(workspace)
+    docs_repo = config.docs_repo
+    docs_subpath = config.docs_subpath
+    kb_repo = config.kb_root
     tasks_file = docs / "agent-work" / "TASKS.md"
     row = find_task_row(tasks_file, task_id) if tasks_file.is_file() else None
     decisions = _read(docs / "agent-work" / "DECISIONS.md")
 
-    report = PreflightReport(task_id)
-    report.checks.append(check_task_row(row, task_id, docs))
+    report.checks.append(check_task_row(row, task_id, docs, docs_label=config.docs_root))
     if row is None:
         reason = "task is not in the ledger"
         for check_id in (
@@ -860,33 +966,31 @@ def run_preflight(
 
     # The main plan and every remediation plan form one scope: an approved remediation may add files.
     header = merge_plan_headers([read_plan_header(_read(plan)) for plan in _plan_files(docs, task_id)])
-    repo_names = repos_for(row.repo)
-    if REPO_DOCS not in repo_names:
-        repo_names.append(REPO_DOCS)
-    # A plan that updates the KB makes smart5-kb part of the audited snapshot, even when the
-    # ledger Repo cell does not name it (TASK-E03-008 said "All" and still changed the KB).
-    if (header.kb_impact == "UPDATE_REQUIRED" or header.kb_files) and REPO_KB not in repo_names:
-        repo_names.append(REPO_KB)
-    code_repos = [name for name in repo_names if name != REPO_DOCS]
+    repo_names = config_repos_for(row.repo, config)
+    if docs_repo and docs_repo not in repo_names:
+        repo_names.append(docs_repo)
+    if (header.kb_impact == "UPDATE_REQUIRED" or header.kb_files) and kb_repo and kb_repo not in repo_names:
+        repo_names.append(kb_repo)
+    code_repos = [name for name in repo_names if name != docs_repo] if config.topology != "monorepo" else list(repo_names)
 
     report.checks.append(check_plan_bound(task_id, docs, decisions))
     report.checks.append(check_spec_bound(row, docs, decisions))
-    clean = check_clean_trees(workspace, repo_names)
+    clean = check_clean_trees(workspace, repo_names, docs_repo=docs_repo, docs_subpath=docs_subpath)
     report.checks.append(clean)
-    report.checks.append(check_target_shas(workspace, row, repo_names))
-    report.checks.append(check_environment(workspace, code_repos, runner, which))
-    diff = read_task_diff(workspace, header, repo_names)
+    report.checks.append(check_target_shas(workspace, row, repo_names, docs_repo=docs_repo, config=config))
+    report.checks.append(check_environment(workspace, code_repos, runner, which, config=config))
+    diff = read_task_diff(workspace, header, repo_names, docs_repo=docs_repo, docs_subpath=docs_subpath)
     report.checks.append(check_diff_readable(diff))
     report.checks.append(check_classification(diff))
-    report.checks.append(check_plan_scope(diff, accept_undeclared or []))
+    report.checks.append(check_plan_scope(diff, accept_undeclared or [], docs_repo=docs_repo, docs_subpath=docs_subpath))
     report.checks.append(check_plan_size(docs, task_id, diff))
-    report.checks.append(check_kb_valid(workspace, repo_names, runner))
-    report.checks.append(check_kb_pins(workspace, repo_names, diff))
+    report.checks.append(check_kb_valid(workspace, repo_names, runner, kb_repo=kb_repo))
+    report.checks.append(check_kb_pins(workspace, repo_names, diff, kb_repo=kb_repo, docs_repo=docs_repo))
     review = load_latest_review(docs, task_id)
     report.checks.append(check_review_present(workspace, review, diff, task_id))
     report.checks.append(check_semantic_review(review, diff))
     clean_ok = clean.status == "PASS"
-    report.checks.append(check_gates(workspace, code_repos, diff.changes, run_gates, clean_ok, runner))
+    report.checks.append(check_gates(workspace, code_repos, diff.changes, run_gates, clean_ok, runner, config=config))
     report.checks.append(check_pg_evidence(workspace, repo_names, diff, run_gates, clean_ok, runner, which, environ, pg_runner))
     return report
 
@@ -918,8 +1022,13 @@ def main() -> int:
     args = parser.parse_args()
 
     workspace = args.workspace.resolve()
-    if not (workspace / REPO_DOCS).is_dir():
-        print(f"error: {REPO_DOCS} not found under {workspace}", file=sys.stderr)
+    cfg = load_project_config(workspace)
+    if cfg.source == "missing" or not cfg.docs_path(workspace).is_dir():
+        print(
+            f"error: no .agent/team.yaml or docs ledger found under {workspace}. "
+            "Scan the workspace, ask the user for project/team config, and write .agent/team.yaml.",
+            file=sys.stderr,
+        )
         return 2
 
     report = run_preflight(workspace, args.task_id, run_gates=args.run_gates, accept_undeclared=args.accept_undeclared)

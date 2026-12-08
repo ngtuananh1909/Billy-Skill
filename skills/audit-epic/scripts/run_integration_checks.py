@@ -15,10 +15,14 @@ import datetime
 import json
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workspace_state import load_project_config  # noqa: E402
 from typing import Callable
 
 
@@ -337,7 +341,9 @@ def check_alembic_reversibility(backend_path: Path) -> dict:
 
 def _iter_task_manifest_repos(workspace_root: Path, task_ids: list[str]) -> list[tuple[str, str, str]]:
     """Return (repo_name, base_sha, target_sha) tuples from latest attempt manifests."""
-    audits_dir = workspace_root / "smart5-docs" / "agent-work" / "audits"
+    cfg = load_project_config(workspace_root)
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
+    audits_dir = docs_dir / "agent-work" / "audits"
     entries: list[tuple[str, str, str]] = []
     for tid in task_ids:
         tdir = audits_dir / tid
@@ -446,10 +452,12 @@ def check_ai_attribution(workspace_root: Path, since: str | None = None) -> dict
         "b4d326126e7d218799a9338662ab7ec9edfcae52",
     }
 
+    cfg = load_project_config(workspace_root)
+    repo_list = [r.path for r in cfg.repositories] if cfg.source in ("team_yaml", "on_disk_ba") else list(MANIFEST_REPOS)
     violations = []
     since_arg = f"{since}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since) else since
-    for rname in MANIFEST_REPOS:
-        rpath = workspace_root / rname
+    for rname in repo_list:
+        rpath = workspace_root if rname in ("", ".") else (workspace_root / rname)
         if not (rpath / ".git").exists():
             continue
         res = subprocess.run(
@@ -476,7 +484,7 @@ def check_ai_attribution(workspace_root: Path, since: str | None = None) -> dict
     passed = len(violations) == 0
     duration_ms = int((time.time() - start_time) * 1000)
     out = (
-        f"Zero AI attribution violations detected across {len(MANIFEST_REPOS)} repositories since {since}."
+        f"Zero AI attribution violations detected across {len(repo_list)} repositories since {since}."
         if passed
         else "; ".join(violations)
     )
@@ -510,44 +518,73 @@ def run_all_integration_checks(
     task_ids = manifest.get("task_ids", [])
     named_repos = {rname for rname, _, _ in _iter_task_manifest_repos(workspace_root, task_ids)}
 
-    # 1. Gateway Isolation (G2). The repository's canonical file is compose.yaml;
-    # retain docker-compose.yml as a compatibility fallback for older checkouts.
-    gateway_dir = workspace_root / "smart5-gateway"
-    if gateway_dir.is_dir():
-        gw_compose = gateway_dir / "compose.yaml"
-        if not gw_compose.is_file():
-            gw_compose = gateway_dir / "docker-compose.yml"
-        results.append(check_gateway_isolation(gw_compose))
-    elif "smart5-gateway" in named_repos:
-        results.append(
-            _make_record(
-                check_id="G2",
-                command="verify_gateway_network_isolation",
-                description="Gateway compose network boundary check",
-                cwd=gateway_dir,
-                exit_code=None,
-                duration_ms=0,
-                output_redacted="smart5-gateway repository missing from workspace",
-                status="NOT_RUN",
-                reason="smart5-gateway repository missing from workspace",
+    cfg = load_project_config(workspace_root)
+    # 1. Gateway Isolation (G2) & Database Reversibility (D2)
+    if cfg.source in ("team_yaml", "on_disk_ba"):
+        for gw_repo in cfg.repos_for_role("gateway"):
+            gw_dir = cfg.repo_dir(workspace_root, gw_repo.name)
+            gw_compose = gw_dir / "compose.yaml"
+            if not gw_compose.is_file():
+                gw_compose = gw_dir / "docker-compose.yml"
+            if gw_compose.is_file():
+                results.append(check_gateway_isolation(gw_compose))
+        for be_repo in cfg.repos_for_role("backend"):
+            be_dir = cfg.repo_dir(workspace_root, be_repo.name)
+            if (be_dir / "alembic").is_dir() or (be_dir / "alembic.ini").is_file():
+                results.append(check_alembic_reversibility(be_dir))
+    else:
+        gateway_dir = workspace_root / "smart5-gateway"
+        if gateway_dir.is_dir():
+            gw_compose = gateway_dir / "compose.yaml"
+            if not gw_compose.is_file():
+                gw_compose = gateway_dir / "docker-compose.yml"
+            results.append(check_gateway_isolation(gw_compose))
+        elif "smart5-gateway" in named_repos:
+            results.append(
+                _make_record(
+                    check_id="G2",
+                    command="verify_gateway_network_isolation",
+                    description="Gateway compose network boundary check",
+                    cwd=gateway_dir,
+                    exit_code=None,
+                    duration_ms=0,
+                    output_redacted="smart5-gateway repository missing from workspace",
+                    status="NOT_RUN",
+                    reason="smart5-gateway repository missing from workspace",
+                )
             )
-        )
-
-    # 2. Database Reversibility (D2)
-    backend_p = workspace_root / "smart5-backend"
-    results.append(check_alembic_reversibility(backend_p))
+        backend_p = workspace_root / "smart5-backend"
+        results.append(check_alembic_reversibility(backend_p))
 
     # 3. AI Attribution Check (H1)
     effective_since = resolve_attribution_since(workspace_root, task_ids, override_since=since)
     results.append(check_ai_attribution(workspace_root, since=effective_since))
 
-    # 4. Phase 4 Subprocess Gates (B1..B4, F1..F4, G1, A1..A3)
-    for gate in PHASE4_GATES:
+    # 4. Phase 4 Subprocess Gates
+    if cfg.source in ("team_yaml", "on_disk_ba"):
+        dynamic_gates: list[dict[str, object]] = []
+        for idx_repo, rcfg in enumerate(cfg.repositories):
+            for idx_gate, cmd_str in enumerate(rcfg.gates, start=1):
+                parts = shlex.split(cmd_str)
+                if not parts:
+                    continue
+                dynamic_gates.append({
+                    "check_id": f"G-{idx_repo + 1}-{idx_gate}",
+                    "repo": rcfg.path,
+                    "tool": parts[0],
+                    "cmd": parts,
+                    "description": f"{rcfg.name}: {cmd_str}",
+                })
+        gates_to_run: tuple[dict[str, object], ...] = tuple(dynamic_gates)
+    else:
+        gates_to_run = PHASE4_GATES
+
+    for gate in gates_to_run:
         check_id = str(gate["check_id"])
         repo_name = str(gate["repo"])
         tool = str(gate["tool"])
         desc = str(gate["description"])
-        repo_dir = workspace_root / repo_name
+        repo_dir = workspace_root if repo_name in ("", ".") else (workspace_root / repo_name)
 
         if not repo_dir.is_dir():
             if repo_name in named_repos:

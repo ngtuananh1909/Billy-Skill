@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 # Ledger ----------------------------------------------------------------------
 
@@ -220,14 +221,400 @@ GENERATED_RECORD_DIRS = ("audits", "reviews", "plans", "epic-audits", "evidence"
 GOVERNANCE_LEDGERS = ("DECISIONS.md", "TASKS.md", "TRACEABILITY.md", "QUESTIONS.md")
 
 
-def is_generated_record(repo: str, path: str) -> bool:
-    """True for smart5-docs agent-work/{audits,reviews,plans,epic-audits,evidence}/ files."""
-    return repo == REPO_DOCS and any(path.startswith(f"agent-work/{folder}/") for folder in GENERATED_RECORD_DIRS)
+def is_generated_record(
+    repo: str,
+    path: str,
+    docs_repo: str = REPO_DOCS,
+    docs_subpath: str = "",
+) -> bool:
+    """True for <docs_root>/agent-work/{audits,reviews,plans,epic-audits,evidence}/ files."""
+    if repo != docs_repo:
+        return False
+    prefix = f"{docs_subpath.strip('/')}/" if docs_subpath.strip("/") else ""
+    return any(path.startswith(f"{prefix}agent-work/{folder}/") for folder in GENERATED_RECORD_DIRS)
 
 
-def is_governance_ledger(repo: str, path: str) -> bool:
-    """True for smart5-docs agent-work/{DECISIONS,TASKS,TRACEABILITY,QUESTIONS}.md."""
-    return repo == REPO_DOCS and path in {f"agent-work/{name}" for name in GOVERNANCE_LEDGERS}
+def is_governance_ledger(
+    repo: str,
+    path: str,
+    docs_repo: str = REPO_DOCS,
+    docs_subpath: str = "",
+) -> bool:
+    """True for <docs_root>/agent-work/{DECISIONS,TASKS,TRACEABILITY,QUESTIONS}.md."""
+    if repo != docs_repo:
+        return False
+    prefix = f"{docs_subpath.strip('/')}/" if docs_subpath.strip("/") else ""
+    return path in {f"{prefix}agent-work/{name}" for name in GOVERNANCE_LEDGERS}
+
+
+# Dynamic Project Configuration (.agent/team.yaml + Workspace Scanner) -----------
+
+
+class MissingProjectConfigError(Exception):
+    """Raised when neither .agent/team.yaml nor an on-disk ledger exists."""
+
+
+@dataclass
+class RepoConfig:
+    name: str
+    path: str
+    role: str = "app"
+    gates: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ProjectConfig:
+    project_name: str
+    project_slug: str
+    docs_root: str
+    docs_repo: str
+    docs_subpath: str = ""
+    kb_root: str = ""
+    topology: str = "multi-repo"
+    repositories: list[RepoConfig] = field(default_factory=list)
+    members: list[dict[str, str]] = field(default_factory=list)
+    source: str = "missing"
+    notice: str = ""
+
+    def docs_path(self, workspace_root: Path) -> Path:
+        return (workspace_root / self.docs_root).resolve()
+
+    def repo_dir(self, workspace_root: Path, repo_name: str) -> Path:
+        for entry in self.repositories:
+            if entry.name == repo_name or entry.path == repo_name:
+                return workspace_root if entry.path in ("", ".") else (workspace_root / entry.path)
+        return workspace_root if repo_name == "." else (workspace_root / repo_name)
+
+    def repo_by_name(self, repo_name: str) -> RepoConfig | None:
+        for entry in self.repositories:
+            if entry.name == repo_name or entry.path == repo_name:
+                return entry
+        return None
+
+    def repos_for_role(self, role: str) -> list[RepoConfig]:
+        target = role.strip().lower()
+        return [entry for entry in self.repositories if entry.role.strip().lower() == target]
+
+
+def _unquote(value: str) -> str:
+    raw = value.strip()
+    if "#" in raw and not (raw.startswith('"') or raw.startswith("'")):
+        raw = raw.split("#", 1)[0].strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+        return raw[1:-1]
+    return raw
+
+
+def _parse_inline_list(value: str) -> list[str]:
+    raw = value.strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    return [_unquote(item) for item in raw.split(",") if _unquote(item)]
+
+
+def _parse_team_yaml_text(text: str) -> dict:
+    """Minimal stdlib-only parser for .agent/team.yaml."""
+    data: dict = {
+        "project_name": "",
+        "project_slug": "",
+        "docs_root": "",
+        "kb_root": "",
+        "topology": "",
+        "repositories": [],
+        "members": [],
+    }
+    section: str | None = None
+    current_item: dict | None = None
+    in_gates = False
+
+    for raw_line in text.splitlines():
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        stripped = raw_line.strip()
+
+        if indent == 0:
+            in_gates = False
+            current_item = None
+            key, sep, val = stripped.partition(":")
+            if not sep:
+                continue
+            key_clean = key.strip()
+            val_clean = val.strip()
+            if key_clean in ("repositories", "members") and not val_clean:
+                section = key_clean
+            else:
+                section = None
+                if key_clean in data:
+                    data[key_clean] = _unquote(val_clean)
+            continue
+
+        if section in ("repositories", "members"):
+            if stripped.startswith("- "):
+                in_gates = False
+                current_item = {}
+                data[section].append(current_item)
+                rest = stripped[2:].strip()
+                if ":" in rest:
+                    k, _sep, v = rest.partition(":")
+                    k_clean = k.strip()
+                    v_clean = v.strip()
+                    if k_clean in ("gates", "ai_agents", "owned_repos") and v_clean.startswith("["):
+                        current_item[k_clean] = _parse_inline_list(v_clean)
+                    elif k_clean == "gates" and not v_clean:
+                        current_item["gates"] = []
+                        in_gates = True
+                    else:
+                        current_item[k_clean] = _unquote(v_clean)
+                continue
+
+            if current_item is not None:
+                if in_gates and stripped.startswith("- ") is False and ":" not in stripped:
+                    continue
+                if stripped.startswith("- ") and in_gates:
+                    current_item.setdefault("gates", []).append(_unquote(stripped[2:]))
+                    continue
+                if ":" in stripped:
+                    in_gates = False
+                    k, _sep, v = stripped.partition(":")
+                    k_clean = k.strip()
+                    v_clean = v.strip()
+                    if k_clean in ("gates", "ai_agents", "owned_repos") and v_clean.startswith("["):
+                        current_item[k_clean] = _parse_inline_list(v_clean)
+                    elif k_clean == "gates" and not v_clean:
+                        current_item["gates"] = []
+                        in_gates = True
+                    else:
+                        current_item[k_clean] = _unquote(v_clean)
+    return data
+
+
+def _split_docs_repo(workspace_root: Path, docs_root: str, topology: str) -> tuple[str, str]:
+    clean = docs_root.strip("/").replace("\\", "/")
+    if not clean or clean == ".":
+        return ".", ""
+    first = clean.split("/", 1)[0]
+    rest = clean.split("/", 1)[1] if "/" in clean else ""
+    if (workspace_root / first / ".git").exists() and first != "." and topology != "monorepo":
+        return first, rest
+    if (workspace_root / ".git").exists():
+        return ".", clean
+    return first, rest
+
+
+def probe_workspace_project(workspace_root: Path) -> dict:
+    """Inspect a workspace directory to discover git repos, docs folders, and tech stacks."""
+    root = workspace_root.resolve()
+    git_repos: list[dict] = []
+
+    def detect_stack(repo_dir: Path) -> tuple[str, list[str]]:
+        gates: list[str] = []
+        role = "app"
+        if (repo_dir / "pyproject.toml").is_file() or (repo_dir / "requirements.txt").is_file():
+            role = "backend"
+            if (repo_dir / "uv.lock").is_file():
+                gates.extend(["uv run ruff check .", "uv run pytest"])
+            else:
+                gates.append("pytest")
+        if (repo_dir / "package.json").is_file():
+            role = "frontend" if role == "app" else "fullstack"
+            gates.extend(["npm run lint", "npm test"])
+        if (repo_dir / "docker-compose.yml").is_file() or (repo_dir / "compose.yml").is_file():
+            if role == "app":
+                role = "gateway"
+            gates.append("docker compose config --quiet")
+        return role, gates
+
+    if (root / ".git").exists():
+        role, gates = detect_stack(root)
+        git_repos.append({"name": root.name, "path": ".", "role": role, "gates": gates})
+    for child in sorted(root.iterdir()) if root.is_dir() else []:
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if (child / ".git").exists():
+            name_low = child.name.lower()
+            role, gates = detect_stack(child)
+            if "doc" in name_low:
+                role, gates = "docs", []
+            elif "kb" in name_low:
+                role, gates = "kb", []
+            elif "ai" in name_low:
+                role = "ai"
+            elif "front" in name_low or "web" in name_low:
+                role = "frontend"
+            elif "back" in name_low or "api" in name_low:
+                role = "backend"
+            elif "gateway" in name_low:
+                role = "gateway"
+            elif "skill" in name_low:
+                role = "tooling"
+            git_repos.append({"name": child.name, "path": child.name, "role": role, "gates": gates})
+
+    docs_candidates = [
+        rel
+        for rel in ("docs/ba", "docs", "smart5-docs")
+        if (root / rel).is_dir()
+    ]
+    team_file = root / ".agent" / "team.yaml"
+    member_file = root / ".agent" / "member.local.yaml"
+    return {
+        "workspace": str(root),
+        "has_team_yaml": team_file.is_file(),
+        "has_member_local": member_file.is_file(),
+        "topology_hint": "monorepo" if len(git_repos) == 1 and git_repos[0]["path"] == "." else "multi-repo",
+        "git_repos": git_repos,
+        "docs_candidates": docs_candidates,
+        "missing_config": not team_file.is_file(),
+    }
+
+
+def load_project_config(workspace_root: Path) -> ProjectConfig:
+    """Load project configuration from .agent/team.yaml, or on-disk project layout if present."""
+    root = workspace_root.resolve()
+    team_file = root / ".agent" / "team.yaml"
+    if team_file.is_file():
+        parsed = _parse_team_yaml_text(team_file.read_text(encoding="utf-8"))
+        project_name = parsed.get("project_name") or root.name
+        project_slug = parsed.get("project_slug") or re.sub(r"[^a-z0-9-]+", "-", project_name.lower()).strip("-") or "project"
+        topology = parsed.get("topology") or ("monorepo" if (root / ".git").exists() else "multi-repo")
+        docs_root = parsed.get("docs_root") or ("docs/ba" if (root / "docs" / "ba").is_dir() else "docs")
+        docs_repo, docs_subpath = _split_docs_repo(root, docs_root, topology)
+        kb_root = parsed.get("kb_root") or ""
+        repos: list[RepoConfig] = []
+        for item in parsed.get("repositories", []):
+            name = str(item.get("name") or "").strip()
+            path = str(item.get("path") or name).strip()
+            if not name and not path:
+                continue
+            repos.append(
+                RepoConfig(
+                    name=name or path,
+                    path=path or name,
+                    role=str(item.get("role") or "app").strip().lower(),
+                    gates=[str(g) for g in (item.get("gates") or [])],
+                )
+            )
+        if not repos and docs_repo:
+            repos.append(RepoConfig(name=docs_repo, path=docs_repo, role="docs"))
+        return ProjectConfig(
+            project_name=project_name,
+            project_slug=project_slug,
+            docs_root=docs_root,
+            docs_repo=docs_repo,
+            docs_subpath=docs_subpath,
+            kb_root=kb_root,
+            topology=topology,
+            repositories=repos,
+            members=parsed.get("members", []),
+            source="team_yaml",
+        )
+
+    # On-disk BA ledger created without .agent/team.yaml
+    for rel in ("docs/ba", "docs"):
+        if (root / rel / "agent-work" / "TASKS.md").is_file():
+            probe = probe_workspace_project(root)
+            topology = probe["topology_hint"]
+            docs_repo, docs_subpath = _split_docs_repo(root, rel, topology)
+            repos = [RepoConfig(**r) for r in probe["git_repos"]]
+            return ProjectConfig(
+                project_name=root.name,
+                project_slug=re.sub(r"[^a-z0-9-]+", "-", root.name.lower()).strip("-") or "project",
+                docs_root=rel,
+                docs_repo=docs_repo,
+                docs_subpath=docs_subpath,
+                kb_root="",
+                topology=topology,
+                repositories=repos,
+                source="on_disk_ba",
+                notice="Missing .agent/team.yaml — scan workspace, ask user, and write .agent/team.yaml.",
+            )
+
+    # On-disk Smart5 workspace (only when smart5-docs directory physically exists on disk)
+    if (root / "smart5-docs").is_dir():
+        repos = [
+            RepoConfig(name=REPO_BACKEND, path=REPO_BACKEND, role="backend", gates=["uv run ruff check .", "uv run pytest"]),
+            RepoConfig(name=REPO_FRONTEND, path=REPO_FRONTEND, role="frontend", gates=["npm run lint", "npm run typecheck", "npm test"]),
+            RepoConfig(name=REPO_GATEWAY, path=REPO_GATEWAY, role="gateway", gates=["docker compose config --quiet"]),
+            RepoConfig(name=REPO_AI, path=REPO_AI, role="ai", gates=["uv run ruff check .", "uv run pytest"]),
+            RepoConfig(name=REPO_DOCS, path=REPO_DOCS, role="docs"),
+            RepoConfig(name=REPO_KB, path=REPO_KB, role="kb"),
+            RepoConfig(name=REPO_SKILL, path=REPO_SKILL, role="tooling", gates=["python3 -m unittest discover -s tests -q"]),
+        ]
+        return ProjectConfig(
+            project_name="Smart5",
+            project_slug="smart5",
+            docs_root=REPO_DOCS,
+            docs_repo=REPO_DOCS,
+            docs_subpath="",
+            kb_root=REPO_KB if (root / REPO_KB).is_dir() else "",
+            topology="multi-repo",
+            repositories=repos,
+            source="on_disk_smart5",
+            notice="Missing .agent/team.yaml — scan workspace, ask user, and write .agent/team.yaml.",
+        )
+
+    return ProjectConfig(
+        project_name="",
+        project_slug="",
+        docs_root="",
+        docs_repo="",
+        topology="unknown",
+        source="missing",
+        notice="No .agent/team.yaml or task ledger found. Scan workspace, ask user, and write .agent/team.yaml.",
+    )
+
+
+def find_workspace_root(start_dir: Path | None = None) -> Path:
+    """Locate workspace root by .agent/team.yaml, docs/ba ledger, or on-disk smart5-docs."""
+    current = (start_dir or Path.cwd()).resolve()
+    for candidate in [current, *current.parents]:
+        if (candidate / ".agent" / "team.yaml").is_file():
+            return candidate
+    for candidate in [current, *current.parents]:
+        if (candidate / "docs" / "ba" / "agent-work" / "TASKS.md").is_file():
+            return candidate
+    for candidate in [current, *current.parents]:
+        if (candidate / "smart5-docs").is_dir():
+            return candidate
+    return current
+
+
+def config_repos_for(repo_cell: str | None, config: ProjectConfig | None = None) -> list[str]:
+    """Map a ledger Repo cell using ProjectConfig when present, else legacy Smart5 mapping."""
+    if config is None or config.source in ("missing", "on_disk_smart5"):
+        return repos_for(repo_cell)
+
+    low = (repo_cell or "").strip().lower()
+    if not low or low in {"—", "–", "-", "none", "n/a"}:
+        return [config.docs_repo] if config.docs_repo else []
+
+    if re.search(r"\ball\b", low):
+        non_kb = [r.name for r in config.repositories if r.role != "kb"]
+        return list(dict.fromkeys(non_kb or [config.docs_repo]))
+
+    matched: list[str] = []
+    tokens = [t.strip() for t in re.split(r"[,;/+&]+", low) if t.strip()]
+    for repo in config.repositories:
+        r_name = repo.name.lower()
+        r_path = repo.path.lower()
+        r_role = repo.role.lower()
+        if r_name in low or (r_path not in ("", ".") and r_path in low):
+            matched.append(repo.name)
+            continue
+        if r_role == "ai" and re.search(r"\bai\b", low):
+            matched.append(repo.name)
+        elif r_role == "kb" and re.search(r"\bkb\b", low):
+            matched.append(repo.name)
+        elif r_role in ("backend", "frontend", "gateway", "docs", "mobile", "app") and (
+            r_role in tokens or re.search(rf"\b{re.escape(r_role)}\b", low)
+        ):
+            matched.append(repo.name)
+        elif r_role == "tooling" and ("tooling" in low or "skill" in low):
+            matched.append(repo.name)
+
+    if not matched and config.topology == "monorepo" and config.repositories:
+        matched = [config.repositories[0].name]
+    return list(dict.fromkeys(matched or ([config.docs_repo] if config.docs_repo else [])))
 
 
 def spec_ids(spec_cell: str | None) -> list[str]:
@@ -614,3 +1001,48 @@ def is_preexisting(finding: dict) -> bool:
     if scope == PRE_EXISTING_SCOPE:
         return True
     return finding.get("is_preexisting") is True
+
+
+def _main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Inspect workspace project config (.agent/team.yaml) or probe repos.")
+    parser.add_argument("--workspace", type=Path, default=None, help="Workspace root directory")
+    parser.add_argument("--scan", action="store_true", help="Probe workspace git repos, docs, and missing config")
+    parser.add_argument("--config", action="store_true", help="Print resolved ProjectConfig as JSON")
+    args = parser.parse_args()
+
+    ws_root = (args.workspace or find_workspace_root()).resolve()
+    if args.scan:
+        print(json.dumps(probe_workspace_project(ws_root), indent=2))
+        return 0
+    if args.config:
+        cfg = load_project_config(ws_root)
+        print(
+            json.dumps(
+                {
+                    "project_name": cfg.project_name,
+                    "project_slug": cfg.project_slug,
+                    "docs_root": cfg.docs_root,
+                    "docs_repo": cfg.docs_repo,
+                    "docs_subpath": cfg.docs_subpath,
+                    "kb_root": cfg.kb_root,
+                    "topology": cfg.topology,
+                    "source": cfg.source,
+                    "notice": cfg.notice,
+                    "repositories": [
+                        {"name": r.name, "path": r.path, "role": r.role, "gates": r.gates}
+                        for r in cfg.repositories
+                    ],
+                    "members": cfg.members,
+                },
+                indent=2,
+            )
+        )
+        return 0 if cfg.source != "missing" else 2
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())

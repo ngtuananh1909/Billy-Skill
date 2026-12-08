@@ -17,6 +17,9 @@ from pathlib import Path
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workspace_state import load_project_config  # noqa: E402
+
 # Import modular helper functions
 from resolve_epic_scope import resolve_epic_scope, normalize_epic_id, validate_epic_id
 from verify_task_ledger import verify_task_ledger
@@ -171,7 +174,15 @@ def run_epic_audit(
             "epic_id": epic_id,
         }
 
-    docs_dir = workspace_root / "smart5-docs"
+    cfg = load_project_config(workspace_root)
+    if cfg.source == "missing":
+        return {
+            "verdict": "BLOCKED",
+            "proposed_status": "MISSING_TEAM_CONFIG",
+            "rationale": "No .agent/team.yaml or task ledger found. Scan workspace, ask user, and create .agent/team.yaml.",
+            "epic_id": epic_id,
+        }
+    docs_dir = cfg.docs_path(workspace_root)
     epic_audits_dir = docs_dir / "agent-work" / "epic-audits" / epic_id
 
     attempt_num, attempt_dir = get_next_attempt_dir(epic_audits_dir)

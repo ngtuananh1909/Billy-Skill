@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workspace_state import TaskRow, parse_task_rows  # noqa: E402
+from workspace_state import TaskRow, find_workspace_root, load_project_config, parse_task_rows  # noqa: E402
 
 _PLACEHOLDER_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na", "tbd"}
 _NO_DEPS_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na"}
@@ -46,12 +46,12 @@ MID_FLIGHT_PRIORITY: dict[str, tuple[int, str]] = {
 }
 
 
-def find_workspace_root(start_dir: Path | None = None) -> Path:
-    current = (start_dir or Path.cwd()).resolve()
-    for candidate in [current, *current.parents]:
-        if (candidate / "smart5-docs").is_dir() and (candidate / "Smart5-Skill").is_dir():
-            return candidate
-    return current
+def resolve_docs_root(workspace_root: Path) -> Path:
+    """Resolve documentation root via .agent/team.yaml or on-disk project layout."""
+    cfg = load_project_config(workspace_root)
+    if cfg.source != "missing" and cfg.docs_root:
+        return cfg.docs_path(workspace_root)
+    return workspace_root / "docs" / "ba"
 
 
 def resolve_member_id(workspace_root: Path, member_override: str | None = None) -> tuple[str | None, dict]:
@@ -315,6 +315,14 @@ def scan_workspace(
     epic_filter: str | None = None,
 ) -> dict:
     """Scan TASKS.md and return prioritized actionable, needs_check, and blocked tasks."""
+    cfg = load_project_config(workspace_root)
+    if cfg.source == "missing":
+        return {
+            "ok": False,
+            "error_code": "MISSING_TEAM_CONFIG",
+            "message": "No .agent/team.yaml or task ledger found. Scan the workspace, ask the user for project/team config, and write .agent/team.yaml.",
+        }
+
     resolved_member, identity_meta = resolve_member_id(workspace_root, member_id)
     if not resolved_member:
         return {
@@ -323,7 +331,7 @@ def scan_workspace(
             "message": identity_meta.get("message", "Missing local identity."),
         }
 
-    docs_root = workspace_root / "smart5-docs"
+    docs_root = cfg.docs_path(workspace_root)
     tasks_file = docs_root / "agent-work" / "TASKS.md"
     if not tasks_file.is_file():
         return {

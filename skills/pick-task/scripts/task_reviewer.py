@@ -42,12 +42,15 @@ from workspace_state import (  # noqa: E402
     REPO_DOCS,
     REPO_KB,
     Change,
+    config_repos_for,
     content_fingerprint,
     find_task_row,
+    find_workspace_root as _ws_find_workspace_root,
     head_sha,
     is_generated_record,
     is_governance_ledger,
     is_preexisting,
+    load_project_config,
     merge_base,
     merge_plan_headers,
     read_plan_header,
@@ -91,33 +94,36 @@ class ReviewInputError(Exception):
 
 def repos_from_ledger(workspace_root: Path, task_id: str) -> list[str]:
     """The repositories a task touches, read from its ledger row (plus the docs repository and the KB when the plan updates it)."""
-    docs = workspace_root / REPO_DOCS
+    cfg = load_project_config(workspace_root)
+    if cfg.source == "missing":
+        raise ReviewInputError(
+            "No .agent/team.yaml or task ledger found. Scan workspace, ask user, and create .agent/team.yaml first."
+        )
+    docs = cfg.docs_path(workspace_root)
     tasks_file = docs / "agent-work" / "TASKS.md"
     row = find_task_row(tasks_file, task_id) if tasks_file.is_file() else None
     if row is None:
-        raise ReviewInputError(f"{task_id} is not in {REPO_DOCS}/agent-work/TASKS.md, so its repositories are unknown; pass --repos explicitly")
-    repos = repos_for(row.repo)
+        raise ReviewInputError(f"{task_id} is not in {cfg.docs_root}/agent-work/TASKS.md, so its repositories are unknown; pass --repos explicitly")
+    repos = config_repos_for(row.repo, cfg)
     header = plan_header(workspace_root, task_id)
-    if (header.kb_impact == "UPDATE_REQUIRED" or header.kb_files) and REPO_KB not in repos:
-        repos.append(REPO_KB)
-    if REPO_DOCS not in repos:
-        repos.append(REPO_DOCS)
+    if (header.kb_impact == "UPDATE_REQUIRED" or header.kb_files) and cfg.kb_root and cfg.kb_root not in repos:
+        repos.append(cfg.kb_root)
+    if cfg.docs_repo and cfg.docs_repo not in repos:
+        repos.append(cfg.docs_repo)
     return repos
 
 
 def plan_header(workspace_root: Path, task_id: str):
     """One header for the main plan and every remediation plan of the task."""
-    plans = workspace_root / REPO_DOCS / "agent-work" / "plans"
+    cfg = load_project_config(workspace_root)
+    docs = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / REPO_DOCS)
+    plans = docs / "agent-work" / "plans"
     files = [plans / f"{task_id}.md", *sorted(plans.glob(f"{task_id}-remediation-*.md"))]
     return merge_plan_headers([read_plan_header(path.read_text(encoding="utf-8")) for path in files if path.is_file()])
 
 
 def find_workspace_root(start_dir: Path | None = None) -> Path:
-    current = (start_dir or Path.cwd()).resolve()
-    for p in [current, *current.parents]:
-        if (p / "smart5-docs").is_dir() and (p / "Smart5-Skill").is_dir():
-            return p
-    return current
+    return _ws_find_workspace_root(start_dir)
 
 
 # Change collection --------------------------------------------------------------------
@@ -126,13 +132,16 @@ def find_workspace_root(start_dir: Path | None = None) -> Path:
 def collect_review_changes(workspace_root: Path, repos: list[str]) -> tuple[list[Change], dict, list[str]]:
     """Committed plus uncommitted changes of every named repository, with changed lines and warnings.
 
-    Generated task records under smart5-docs/agent-work (plans, audits, reviews, epic audits, evidence) are
+    Generated task records under <docs_root>/agent-work (plans, audits, reviews, epic audits, evidence) are
     written around the review, so they are not reviewed. The governance ledgers (DECISIONS, TASKS, TRACEABILITY,
     QUESTIONS) are reviewed, but no fingerprint covers them: see files_by_repo and ledger_files_by_repo.
     """
+    cfg = load_project_config(workspace_root)
+    docs_repo = cfg.docs_repo if cfg.source != "missing" else REPO_DOCS
+    docs_subpath = cfg.docs_subpath if cfg.source != "missing" else ""
     changes, lines, warnings = collect_changes(workspace_root, repos, include_worktree=True)
-    changes = [c for c in changes if not is_generated_record(c.repo, c.path)]
-    lines = {key: value for key, value in lines.items() if not is_generated_record(*key)}
+    changes = [c for c in changes if not is_generated_record(c.repo, c.path, docs_repo=docs_repo, docs_subpath=docs_subpath)]
+    lines = {key: value for key, value in lines.items() if not is_generated_record(*key, docs_repo=docs_repo, docs_subpath=docs_subpath)}
     return changes, lines, warnings
 
 
@@ -264,8 +273,16 @@ def scan_ledger_additions(workspace_root: Path, ledger_files: dict[str, list[str
 
 def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str, list[str]]) -> list[dict]:
     findings: list[dict] = []
+    cfg = load_project_config(workspace_root)
+    backend_repos = {r.name for r in cfg.repos_for_role("backend") + cfg.repos_for_role("ai") + cfg.repos_for_role("fullstack")}
+    frontend_repos = {r.name for r in cfg.repos_for_role("frontend") + cfg.repos_for_role("fullstack")}
+    if cfg.source in ("missing", "on_disk_smart5"):
+        backend_repos |= {"smart5-backend", "smart5-AI"}
+        frontend_repos |= {"smart5-frontend"}
     for repo_name, files in affected_files.items():
-        repo_dir = workspace_root / repo_name
+        repo_dir = workspace_root if repo_name in ("", ".") else (workspace_root / repo_name)
+        is_python_repo = repo_name in backend_repos or (cfg.topology == "monorepo" and repo_name == ".")
+        is_frontend_repo = repo_name in frontend_repos or (cfg.topology == "monorepo" and repo_name == ".")
         for rel_file in files:
             file_path = repo_dir / rel_file
             if not file_path.is_file():
@@ -281,8 +298,7 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                 if finding:
                     findings.append(finding)
 
-            # The AI service follows the backend Python rules (SPEC-E00-ADDENDUM-AI-SERVICE §3).
-            if repo_name in ("smart5-backend", "smart5-AI") and rel_file.endswith(".py"):
+            if is_python_repo and rel_file.endswith(".py"):
                 for idx, line in enumerate(lines, 1):
                     if re.search(r":\s*Any\b", line) or re.search(r"->\s*Any\b", line):
                         if "# type: ignore" not in line and "typing.Any" not in line:
@@ -322,7 +338,7 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
                             "status": "OPEN",
                         })
 
-            if repo_name == "smart5-frontend" and rel_file.endswith((".ts", ".tsx")):
+            if is_frontend_repo and rel_file.endswith((".ts", ".tsx")):
                 for idx, line in enumerate(lines, 1):
                     if re.search(r":\s*any\b", line) or re.search(r"<any>", line):
                         if "/* eslint-disable" not in line:
@@ -788,7 +804,8 @@ def main() -> int:
             "ledger_files": ledgers.get(repo, []),
             "content_fingerprint": content_fingerprint(repo_path, paths, rev=None),
         }
-    docs = workspace_root / REPO_DOCS
+    cfg = load_project_config(workspace_root)
+    docs = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / REPO_DOCS)
     plan_sha = args.plan_sha256 or sha256_file(docs / "agent-work" / "plans" / f"{args.task_id}.md")
     ctx = {
         "task_id": args.task_id,

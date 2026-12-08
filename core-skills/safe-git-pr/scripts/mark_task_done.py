@@ -32,15 +32,37 @@ except ImportError:
 def find_workspace_root(start_dir: Path | None = None) -> Path:
     current = (start_dir or Path.cwd()).resolve()
     for p in [current, *current.parents]:
-        if (p / "smart5-docs").is_dir() and (p / "Smart5-Skill").is_dir():
+        if (p / ".agent" / "team.yaml").is_file():
+            return p
+    for p in [current, *current.parents]:
+        if (p / "docs" / "ba" / "agent-work" / "TASKS.md").is_file():
+            return p
+    for p in [current, *current.parents]:
+        if (p / "smart5-docs").is_dir():
             return p
     return current
 
 
+def resolve_docs_root(workspace_root: Path) -> Path | None:
+    team_file = workspace_root / ".agent" / "team.yaml"
+    if team_file.is_file():
+        match = re.search(r"^docs_root:\s*['\"]?([^\n'\"]+)['\"]?", team_file.read_text(encoding="utf-8"), re.MULTILINE)
+        if match:
+            candidate = workspace_root / match.group(1).strip()
+            if candidate.is_dir():
+                return candidate
+    for rel in ("docs/ba", "docs", "smart5-docs"):
+        candidate = workspace_root / rel
+        if (candidate / "agent-work" / "TASKS.md").is_file() or (rel == "smart5-docs" and candidate.is_dir()):
+            return candidate
+    return None
+
+
 def resolve_active_task_id(workspace_root: Path, repo_path: Path | None = None) -> str | None:
     # 1. From CURRENT.md
-    current_file = workspace_root / "smart5-docs" / "agent-work" / "CURRENT.md"
-    if current_file.is_file():
+    docs_root = resolve_docs_root(workspace_root)
+    current_file = (docs_root / "agent-work" / "CURRENT.md") if docs_root else None
+    if current_file and current_file.is_file():
         content = current_file.read_text(encoding="utf-8")
         match = re.search(r"^task:\s*(TASK-[A-Z0-9]+-\d+)", content, re.MULTILINE | re.IGNORECASE)
         if match:
@@ -64,8 +86,14 @@ def resolve_active_task_id(workspace_root: Path, repo_path: Path | None = None) 
 
 
 def mark_task_done(workspace_root: Path, task_id: str) -> dict:
-    tasks_file = workspace_root / "smart5-docs" / "agent-work" / "TASKS.md"
-    current_file = workspace_root / "smart5-docs" / "agent-work" / "CURRENT.md"
+    docs_root = resolve_docs_root(workspace_root)
+    if docs_root is None:
+        return {
+            "status": "ERROR",
+            "message": f"No .agent/team.yaml or docs ledger found under {workspace_root}. Scan workspace, ask user, and create .agent/team.yaml.",
+        }
+    tasks_file = docs_root / "agent-work" / "TASKS.md"
+    current_file = docs_root / "agent-work" / "CURRENT.md"
 
     if not tasks_file.is_file():
         return {"status": "ERROR", "message": f"TASKS.md not found at {tasks_file}"}
