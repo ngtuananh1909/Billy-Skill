@@ -19,6 +19,10 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workspace_state import load_project_config  # noqa: E402
+
 
 def compute_sha256(file_path: Path) -> str:
     if not file_path.is_file():
@@ -178,7 +182,13 @@ def resolve_epic_scope(
             "error_type": "INVALID_EPIC",
         }
 
-    docs_repo = workspace_root / "smart5-docs"
+    cfg = load_project_config(workspace_root)
+    if cfg.source == "missing":
+        return {
+            "error": "No .agent/team.yaml or task ledger found. Scan workspace, ask user, and create .agent/team.yaml.",
+            "error_type": "MISSING_TEAM_CONFIG",
+        }
+    docs_repo = cfg.docs_path(workspace_root)
     spec_file = docs_repo / "specs" / f"SPEC-{epic_id}.md"
     tasks_file = docs_repo / "agent-work" / "TASKS.md"
 
@@ -219,15 +229,18 @@ def resolve_epic_scope(
     repo_infos = []
     all_on_main = True
 
-    for rname in STANDARD_REPOS:
-        rpath = workspace_root / rname
-        if rpath.is_dir():
+    repo_paths_to_check = [r.path for r in cfg.repositories] or list(STANDARD_REPOS)
+    for rname in repo_paths_to_check:
+        rpath = workspace_root if rname in ("", ".") else (workspace_root / rname)
+        if rpath.is_dir() and (rpath / ".git").exists():
             info = inspect_git_repo(rpath)
-            # Use relative path if within workspace
-            try:
-                info["path"] = str(rpath.relative_to(workspace_root))
-            except ValueError:
-                info["path"] = str(rpath)
+            if rname in ("", "."):
+                info["path"] = "."
+            else:
+                try:
+                    info["path"] = str(rpath.relative_to(workspace_root))
+                except ValueError:
+                    info["path"] = str(rpath)
             repo_infos.append(info)
             if info["branch"] not in ("main", "master"):
                 all_on_main = False

@@ -1,14 +1,14 @@
 ---
 name: auto-task
 description: "Scan tasks owned by the local member (.agent/member.local.yaml) whose dependencies are DONE, and orchestrate pick-task -> independent audit-task -> safe-git-pr. Pauses between tasks by default; --auto loops after PR merge confirmation while preserving Gate A, Gate B, and 2-turn PR gates. Supports --dry-run and --epic <E??>."
-compatibility: "Requires Python 3.10+, git, and Smart5 multi-repo workspace with smart5-docs."
+compatibility: "Requires Python 3.10+, git, and a project workspace configured via .agent/team.yaml."
 ---
 
 # auto-task — Member-Scoped Task Loop Orchestrator
 
 **Portability:** Resolve `<skill-root>` as the absolute directory containing this `SKILL.md`, and run bundled scripts by absolute path.
 
-`/auto-task` scans `smart5-docs/agent-work/TASKS.md` for the member configured in `.agent/member.local.yaml`, filters out tasks with unmet dependencies or active blockers, and drives each chosen task through `pick-task` $\rightarrow$ independent `audit-task` $\rightarrow$ `safe-git-pr`.
+`/auto-task` scans `<docs_root>/agent-work/TASKS.md` (resolved via `.agent/team.yaml`) for the member configured in `.agent/member.local.yaml`, filters out tasks with unmet dependencies or active blockers, and drives each chosen task through `pick-task` $\rightarrow$ independent `audit-task` $\rightarrow$ `safe-git-pr`.
 
 ## Invocation Contract
 
@@ -30,13 +30,20 @@ compatibility: "Requires Python 3.10+, git, and Smart5 multi-repo workspace with
 
 ## Workflow
 
-### Step 1: Parse Flags & Resolve Identity
+### Step 0: Project & Team Config Gate (No Silent Fallback)
+1. Check `<workspace-root>/.agent/team.yaml`.
+2. If `.agent/team.yaml` is missing (or `scan_tasks.py` returns `MISSING_TEAM_CONFIG`):
+   - **STOP** and NEVER silently fall back to Smart5.
+   - Run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>` to inspect repos and docs on disk.
+   - Ask the user to confirm `project_name`, `docs_root`, `kb_root` (optional), `topology`, `repositories` (`name`, `path`, `role`, `gates`), and `members` (`member_id`, `display_name`, `role`, `ai_agents`), then write `.agent/team.yaml` immediately.
+
+### Step 1: Parse Flags & Resolve Identity & Project
 1. Parse optional flags: `--auto`, `--dry-run`, and `--epic <E??>`.
-2. Check `<workspace-root>/.agent/member.local.yaml`. If missing, ask the user once (1: Billy, 2: DuyTan, 3: TanPhat) and write the gitignored profile per `pick-task/references/local-identity.md` before scanning.
+2. Check `<workspace-root>/.agent/member.local.yaml`. If missing (or missing `project_name` / `member_id`), read `project_name` and the `members` roster from `.agent/team.yaml` and ask the user once to select/confirm their member profile and active `ai_agent`. Write the gitignored `.agent/member.local.yaml` per `pick-task/references/local-identity.md` before scanning.
 
 ### Step 2: Sync Docs State & Run Scanner
-1. Inspect `smart5-docs` Git state (`git status --porcelain`, `git branch --show-current`):
-   - If clean and on `main`, run `git -C <workspace-root>/smart5-docs fetch origin && git -C <workspace-root>/smart5-docs pull --ff-only origin main` (stop and report if diverged).
+1. Inspect the `<docs_root>` Git state (`git status --porcelain`, `git branch --show-current`):
+   - If clean and on `main`, run `git -C <docs-repo> fetch origin && git -C <docs-repo> pull --ff-only origin main` (stop and report if diverged).
    - If on an active task branch (mid-flight work) or dirty, leave the working tree untouched and note the branch.
 2. Run the deterministic scanner:
    ```bash

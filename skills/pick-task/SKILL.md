@@ -1,7 +1,7 @@
 ---
 name: pick-task
-description: "Claim, specify, plan, implement or resume a Smart5 task. Enforces clean worktree, atomic remote claim, pre-reading of docs/code, mandatory human approval gates for SPEC and task plan, TDD implementation with micro-reviews, task-scoped pre-commit code review and risk audit, and local task commit."
-compatibility: "Requires Python 3.10+, git, and Smart5 multi-repo structure with smart5-docs."
+description: "Claim, specify, plan, implement or resume a project task. Enforces project config discovery (.agent/team.yaml), clean worktree, atomic claim, pre-reading of docs/code, mandatory human approval gates for SPEC and task plan, TDD implementation with micro-reviews, task-scoped pre-commit code review and risk audit, and local task commit."
+compatibility: "Requires Python 3.10+, git, and a project task ledger configured in .agent/team.yaml."
 ---
 
 # pick-task <TASK-ID>
@@ -24,22 +24,35 @@ pick-task <TASK-ID>
 
 ## 11-Step Workflow Lifecycle
 
-### Step 1: Member Identity Resolution
+### Step 0: Project & Team Discovery Gate (Mandatory — No Hardcoded Defaults)
+1. Check `<workspace-root>/.agent/team.yaml`.
+2. **If `.agent/team.yaml` is missing (or incomplete):**
+   - **STOP** and NEVER silently fall back to Smart5 or assume repository names.
+   - Run the workspace scanner to discover git repos, docs folders, and tech stacks:
+     ```bash
+     python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>
+     ```
+   - Present the scan findings and **ask the user** to confirm/supply: `project_name`, `project_slug`, `docs_root`, `kb_root` (optional), `topology` (`monorepo` | `multi-repo`), `repositories` (`name`, `path`, `role`, `gates`), and `members` (`member_id`, `display_name`, `role`, `ai_agents`).
+   - Write `.agent/team.yaml` immediately before continuing.
+3. Let `<docs_root>` and `<repositories>` resolve from `.agent/team.yaml` for all subsequent steps.
+
+### Step 1: Member Identity & Project Resolution
 1. Check for uncommitted local profile at `.agent/member.local.yaml`.
-2. If missing, prompt the member once in chat:
-   > "Chưa tìm thấy cấu hình danh tính cục bộ `.agent/member.local.yaml`. Bạn là ai trong team Smart5? (1: Billy - Backend/Tech Lead, 2: DuyTan - AI Engineer, 3: TanPhat - Frontend)"
-3. Write `.agent/member.local.yaml` with `member_id`, `display_name`, and `role`. Never commit this file. Refer to `references/local-identity.md`.
+2. If missing (or missing `project_name` / `member_id`):
+   - Read `project_name`, `project_slug`, and the `members` list from `.agent/team.yaml` and ask the user once to select/confirm their member profile and active `ai_agent` (and confirm `project_name` if empty).
+   - **Never silently hardcode a project name or member.**
+3. Write `.agent/member.local.yaml` with `project_name`, `project_slug`, `member_id`, `display_name`, `role`, and `ai_agent`. Never commit this file. Refer to `references/local-identity.md`.
 
 ### Step 2: Preflight Verification & Task Eligibility
-1. Verify clean Git status across all repositories (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`).
+1. Verify clean Git status across all `<repositories>` declared in `.agent/team.yaml`.
    - If any repository has unstaged changes, untracked files, conflicts, or ongoing Git operations, STOP immediately. Do NOT auto-stash or auto-reset.
 2. Validate task existence and status using the validator helper:
    ```bash
    python3 <skill-root>/scripts/task_validator.py \
-     --tasks-file smart5-docs/agent-work/TASKS.md \
+     --tasks-file <docs_root>/agent-work/TASKS.md \
      --task-id <TASK-ID> \
      --member-id <member_id> \
-     --questions-file smart5-docs/agent-work/QUESTIONS.md
+     --questions-file <docs_root>/agent-work/QUESTIONS.md
    ```
    - If task status is `DONE`, STOP: task is already completed.
    - If task is actively `IN_PROGRESS` by another claimant, STOP: double claims are prohibited.
@@ -49,7 +62,7 @@ pick-task <TASK-ID>
 Prevent double claims across multiple clones or agents using atomic file creation:
 ```bash
 python3 <skill-root>/scripts/atomic_claim.py \
-  --claims-dir smart5-docs/agent-work/claims \
+  --claims-dir <docs_root>/agent-work/claims \
   --task-id <TASK-ID> \
   --member-id <member_id> \
   --action claim
@@ -65,37 +78,28 @@ If the lock already exists for another member, report the claimant and stop.
      --task-id <TASK-ID>
    ```
    This command automatically:
-   - Verifies worktree cleanliness across all repositories.
-   - Fetches and fast-forwards `main` from `origin` across affected code repositories, `smart5-docs`, and `smart5-kb`.
+   - Verifies worktree cleanliness across all configured repositories.
+   - Fetches and fast-forwards `main` from `origin` across affected repositories (and `<kb_root>` if configured).
    - Creates and checkouts the standardized task branch:
      `<member>-<YYYYMMDD>-<task_id>` (e.g. `billy-20261119-task-e01-006`).
      - If the task already had an existing branch in `TASKS.md`, it branches off from that existing branch into the standardized format.
      - If starting fresh, it branches directly from the updated `main`.
-   - Automatically updates `smart5-docs/agent-work/TASKS.md`:
+   - Automatically updates `<docs_root>/agent-work/TASKS.md`:
      - Sets `Status: 🔄 IN_PROGRESS`
      - Sets `Assignee: <member_id>`
      - Sets `Branch: <branch_name>`
-   - Updates `smart5-docs/agent-work/CURRENT.md` only when that file exists. It is local-only state (gitignored) and absent in most clones; the script then prints a `NOTICE` and `TASKS.md` carries the task state.
-   - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), the script stops immediately and reports to Billy.
+   - Updates `<docs_root>/agent-work/CURRENT.md` only when that file exists.
+   - If local `main` has diverged or cannot be fast-forwarded (`git pull --ff-only`), the script stops immediately and reports to the user.
 
-### Step 5: Mandatory Pre-Implementation Reading (KB Gate via a Bounded Context Pack)
-The Knowledge Base Gate still applies in full. Reading the whole ledger and `KNOWLEDGE_MAP.json` is what made it slow (about 240 KB, roughly 60 000 tokens, before any code), so build a pack of the slices this task needs:
+### Step 5: Mandatory Pre-Implementation Reading (Context Pack & Optional KB Gate)
+Build a bounded reading pack for the task:
 ```bash
 python3 <skill-root>/scripts/context_pack.py --task-id <TASK-ID> --workspace <workspace-root> --output context-pack.md
 ```
-The pack (default budget 40 000 bytes) contains:
-1. The task row and the rows of the tasks it depends on, with their status, so a blocker is visible.
-2. The tasks of its epic, one line each (other epics are not read).
-3. The SPEC outline, its acceptance-criteria ids, and whether the SPEC digest is still the one approved in `DECISIONS.md` (`BOUND`, `CHANGED_AFTER_APPROVAL`, `LEGACY_UNBOUND`, `UNBOUND_AFTER_BINDING` or `NOT_APPROVED`). `CHANGED_AFTER_APPROVAL`, `UNBOUND_AFTER_BINDING` and `NOT_APPROVED` are conflicts: the receipt says `ASK_USER`. A Gate A task (its own output is the SPEC) is the exception: a missing or unapproved SPEC is expected there and the pack says so.
-4. The `DECISIONS.md`, `QUESTIONS.md` and `HANDOFF.md` entries that name the task, its dependencies or its SPEC (blocking questions are flagged). Entries cut for the budget are counted under "Omitted", with the first 12 ids: open the source file if one of them matters. A blocking question that was cut still turns the receipt into `ASK_USER`.
-5. The knowledge-base files to read: the core pack plus the routes for the repositories the task touches, with overdue or non-approved entries flagged `STALE`. The map itself is not copied.
-6. A `KB_READ_RECEIPT` already filled from those facts. Its `Decision` is `ASK_USER` when a blocking question, a stale KB entry or a SPEC conflict exists, otherwise `PROCEED`.
-
-Then:
-1. **Read the files the pack points to**: `smart5-kb/START_HERE.md`, the core pack (`SOURCE_OF_TRUTH.md`, `GLOSSARY.md`, `core/{PROJECT_OVERVIEW,TEAM_AND_OWNERSHIP,ENGINEERING_PRINCIPLES,SECURITY_AND_PRIVACY,AGENT_OPERATING_MODEL}.md`) and the listed domain packs, plus the governing `SPEC-<EPIC>.md` and the requirement section the task traces to.
-2. **Read the codebase context**: entrypoints, callers, API schemas and existing tests in the affected repositories.
-3. **Emit the `KB_READ_RECEIPT`** from the pack (template: `smart5-kb/templates/KB_READ_RECEIPT_TEMPLATE.md`) before drafting any SPEC, plan or code change. Correct its `Conflicts` line if reading the code shows something the pack could not know. Pass a bounded context pack to any read-only subagent; subagents never write to `smart5-kb` or `smart5-docs` task state.
-4. If the receipt says `ASK_USER`, go to Step 6.
+- Read the pack, the governing `SPEC-<EPIC>.md`, and the requirement section (`PRD.md` / `FRD.md` / `TRACEABILITY.md`) the task traces to.
+- If `<kb_root>` is configured in `.agent/team.yaml`, read the KB core pack + domain routes and emit `KB_READ_RECEIPT`. If no KB is configured, verify only the spec, decisions, questions, and code context.
+- Read the codebase context: entrypoints, callers, API schemas, and existing tests in the affected repositories.
+- If the receipt says `ASK_USER` (blocking question, stale KB, or SPEC conflict), go to Step 6.
 
 ### Documentation commits: one per gate
 Each approval gate leaves exactly one `smart5-docs` commit, made when the gate is passed, not one commit per edited file:

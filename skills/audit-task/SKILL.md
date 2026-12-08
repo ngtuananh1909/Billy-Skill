@@ -21,8 +21,8 @@ The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidenc
 ### What Invocation Authorizes:
 - Performing read-only static analysis and code inspection across affected repositories.
 - Executing safe local verification quality gates (`ruff`, `pytest`, `npm test`, `typecheck`, `docker compose config`).
-- Writing immutable audit artifacts to `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/`.
-- Updating the audit status column in `smart5-docs/agent-work/TASKS.md` (and `CURRENT.md` when that local file exists).
+- Writing immutable audit artifacts to `<docs_root>/agent-work/audits/<TASK-ID>/attempt-<NNN>/`.
+- Updating the audit status column in `<docs_root>/agent-work/TASKS.md` (and `CURRENT.md` when that local file exists).
 
 ### What Invocation Does NOT Authorize:
 - Modifying production application source code.
@@ -34,6 +34,9 @@ The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidenc
 ---
 
 ## 7-Phase Workflow (audit-task v2)
+
+### Pre-Flight: Project Config Check (`.agent/team.yaml`)
+If `<workspace-root>/.agent/team.yaml` is missing, **do NOT silently fall back to Smart5**. Run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user for `project_name`, `docs_root`, `kb_root` (optional), `repositories` (with `gates`), and `members`, and write `.agent/team.yaml` before running Phase 0.
 
 ### Phase 0: Task Eligibility & Workspace Preflight
 Run the preflight script before reading any code. It performs every Phase 0 check in one command:

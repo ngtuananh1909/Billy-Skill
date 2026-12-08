@@ -1113,7 +1113,7 @@ class TestCommandLine(PreflightFixture):
             check=False,
         )
         self.assertEqual(result.returncode, 2)
-        self.assertIn("smart5-docs", result.stderr)
+        self.assertIn("team.yaml", result.stderr)
 
     def test_cli_passes_for_a_docs_only_valid_task(self):
         self.build(repo_cell="Primary repo")

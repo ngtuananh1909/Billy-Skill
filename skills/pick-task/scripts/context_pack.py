@@ -41,8 +41,11 @@ from workspace_state import (  # noqa: E402
     REPO_KB,
     REPO_SKILL,
     TaskRow,
+    config_repos_for,
     dec_sections,
     find_task_row,
+    find_workspace_root,
+    load_project_config,
     parse_task_rows,
     repos_for,
     sha256_file,
@@ -226,21 +229,29 @@ def _spec_section(row: TaskRow, docs: Path, decisions: str) -> tuple[str, str, l
 
 
 def _kb_section(
-    workspace: Path, row: TaskRow, extra_domains: list[str], today: str
+    workspace: Path,
+    row: TaskRow,
+    extra_domains: list[str],
+    today: str,
+    kb_root: str = REPO_KB,
+    repo_names: list[str] | None = None,
 ) -> tuple[str, list[str], list[str], list[str], list[str]]:
     """(markdown, kb files, stale notes, core files, entry summaries)."""
-    map_path = workspace / REPO_KB / "KNOWLEDGE_MAP.json"
+    if not kb_root:
+        return "## Knowledge base\nNo knowledge base configured in .agent/team.yaml.", [], [], [], []
+    map_path = workspace / kb_root / "KNOWLEDGE_MAP.json"
     if not map_path.is_file():
-        return "## Knowledge base\nsmart5-kb/KNOWLEDGE_MAP.json not found; read smart5-kb/START_HERE.md directly.", [], ["KNOWLEDGE_MAP.json not found"], [], []
+        return f"## Knowledge base\n{kb_root}/KNOWLEDGE_MAP.json not found; read {kb_root}/START_HERE.md directly.", [], ["KNOWLEDGE_MAP.json not found"], [], []
     try:
         knowledge = json.loads(map_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return "## Knowledge base\nsmart5-kb/KNOWLEDGE_MAP.json is unreadable.", [], ["KNOWLEDGE_MAP.json unreadable"], [], []
+        return f"## Knowledge base\n{kb_root}/KNOWLEDGE_MAP.json is unreadable.", [], ["KNOWLEDGE_MAP.json unreadable"], [], []
     entries = {e.get("path"): e for e in knowledge.get("entries", [])}
     core = list(knowledge.get("core_pack", []))
     paths = list(core)
-    task_types = [REPO_TASK_TYPE[r] for r in repos_for(row.repo) if r in REPO_TASK_TYPE] + list(extra_domains)
-    for repo in repos_for(row.repo):
+    resolved_repos = repo_names if repo_names is not None else repos_for(row.repo)
+    task_types = [REPO_TASK_TYPE[r] for r in resolved_repos if r in REPO_TASK_TYPE] + list(extra_domains)
+    for repo in resolved_repos:
         paths.extend(knowledge.get("repository_routes", {}).get(repo, []))
     for task_type in task_types:
         paths.extend(knowledge.get("task_type_routes", {}).get(task_type, {}).get("required_domains", []))
@@ -320,11 +331,17 @@ def build_pack(
     today: str | None = None,
     extra_domains: list[str] | tuple[str, ...] = (),
 ) -> ContextPack:
-    docs = workspace / REPO_DOCS
+    cfg = load_project_config(workspace)
+    if cfg.source == "missing":
+        raise PackError(
+            f"No .agent/team.yaml or task ledger found under {workspace}; "
+            "scan workspace, ask user for project config, and write .agent/team.yaml first."
+        )
+    docs = cfg.docs_path(workspace)
     work = docs / "agent-work"
     tasks_path = work / "TASKS.md"
     if not tasks_path.is_file():
-        raise PackError(f"{tasks_path} not found; run from a workspace that contains smart5-docs")
+        raise PackError(f"{tasks_path} not found; verify docs_root in .agent/team.yaml")
     row = find_task_row(tasks_path, task_id)
     if row is None:
         raise PackError(f"{task_id} not found in the ledger (matched on the Task cell)")
@@ -337,7 +354,14 @@ def build_pack(
     decisions_text, questions_text, handoff_text = (_read(work / n) for n in ("DECISIONS.md", "QUESTIONS.md", "HANDOFF.md"))
     missing = [name for name in ("DECISIONS.md", "QUESTIONS.md", "HANDOFF.md") if not (work / name).is_file()]
     spec_core, spec_outline, spec_conflicts = _spec_section(row, docs, decisions_text)
-    kb_text, kb_files, stale, core, summaries = _kb_section(workspace, row, list(extra_domains), today)
+    kb_text, kb_files, stale, core, summaries = _kb_section(
+        workspace,
+        row,
+        list(extra_domains),
+        today,
+        kb_root=cfg.kb_root,
+        repo_names=config_repos_for(row.repo, cfg),
+    )
     spec_list = spec_ids(row.spec)
 
     units: list[Unit] = []
@@ -427,14 +451,6 @@ def build_pack(
 
 
 # Command line ---------------------------------------------------------------------------------
-
-
-def find_workspace_root(start: Path | None = None) -> Path:
-    current = (start or Path.cwd()).resolve()
-    for candidate in [current, *current.parents]:
-        if (candidate / REPO_DOCS).is_dir() and (candidate / REPO_SKILL).is_dir():
-            return candidate
-    return current
 
 
 def main() -> int:

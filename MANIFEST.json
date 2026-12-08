@@ -64,6 +64,11 @@
       "name": "auto-task",
       "path": "core-skills/auto-task",
       "description": "Scan member-owned tasks whose dependencies are DONE and orchestrate pick-task, independent audit-task, and safe-git-pr."
+    },
+    {
+      "name": "ba-forge",
+      "path": "core-skills/ba-forge",
+      "description": "Ingest unstructured docs/, clarify via /grill-me (including team & AI roster), output 100% English PRD/FRD/SPEC/TASKS.md/DESIGN.md, verify traceability, and generate Stitch UI via Stitch MCP."
     }
   ],
   "connectors": [

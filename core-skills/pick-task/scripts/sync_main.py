@@ -26,7 +26,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ledger_merge_guard import DEFAULT_FILE as LEDGER_FILE, LedgerGuardError, check_range, ledger_exists  # noqa: E402
-from workspace_state import find_task_row, repos_for  # noqa: E402
+from workspace_state import config_repos_for, find_task_row, find_workspace_root as _ws_find_workspace_root, load_project_config, repos_for  # noqa: E402
 
 # Attempt importing status_helper from common or adjacent directory
 try:
@@ -62,11 +62,7 @@ except ImportError:
 
 
 def find_workspace_root(start_dir: Path | None = None) -> Path:
-    current = (start_dir or Path.cwd()).resolve()
-    for p in [current, *current.parents]:
-        if (p / "smart5-docs").is_dir() and (p / "Smart5-Skill").is_dir():
-            return p
-    return current
+    return _ws_find_workspace_root(start_dir)
 
 
 def run_git(repo_dir: Path, *args: str) -> tuple[int, str, str]:
@@ -90,7 +86,9 @@ def resolve_member_id(workspace_root: Path, member_override: str | None = None) 
         if match:
             return match.group(1).strip().lower()
 
-    return "billy"
+    raise ValueError(
+        "Missing .agent/member.local.yaml (or --member-id). Ask the user for project_name and member identity first."
+    )
 
 
 # Statuses that stop the run before any task branch is set up.
@@ -296,8 +294,11 @@ def resolve_task_metadata(tasks_file: Path, task_id: str) -> dict:
     }
 
 
-def map_repo_column_to_dirs(repo_col: str) -> list[str]:
-    """Repositories named by a ledger Repo cell; every keyword counts, not the first one."""
+def map_repo_column_to_dirs(repo_col: str, workspace_root: Path | None = None) -> list[str]:
+    """Repositories named by a ledger Repo cell; uses .agent/team.yaml when workspace_root is given."""
+    if workspace_root is not None:
+        cfg = load_project_config(workspace_root)
+        return config_repos_for(repo_col, cfg)
     return repos_for(repo_col)
 
 
@@ -313,8 +314,15 @@ def setup_task_branch(
     If task already has a branch in TASKS.md, branch off from that existing branch.
     Otherwise branch off from updated main.
     """
-    tasks_file = workspace_root / "smart5-docs" / "agent-work" / "TASKS.md"
-    current_file = workspace_root / "smart5-docs" / "agent-work" / "CURRENT.md"
+    cfg = load_project_config(workspace_root)
+    if cfg.source == "missing":
+        return {
+            "status": "MISSING_TEAM_CONFIG",
+            "message": "No .agent/team.yaml or task ledger found. Scan workspace, ask user, and create .agent/team.yaml.",
+        }
+    docs_dir = cfg.docs_path(workspace_root)
+    tasks_file = docs_dir / "agent-work" / "TASKS.md"
+    current_file = docs_dir / "agent-work" / "CURRENT.md"
 
     task_meta = resolve_task_metadata(tasks_file, task_id)
     if not task_meta:
@@ -327,15 +335,15 @@ def setup_task_branch(
     clean_task_slug = task_id.lower()
     new_branch_name = custom_branch or f"{member_id.lower()}-{today_str}-{clean_task_slug}"
 
-    target_repos = map_repo_column_to_dirs(task_meta.get("repo_column", "Docs"))
+    target_repos = map_repo_column_to_dirs(task_meta.get("repo_column", "Docs"), workspace_root=workspace_root)
     existing_branch = task_meta.get("existing_branch", "").strip()
 
     # Every repository must be clean before any of them is switched: a claim that stops halfway leaves
     # the first repositories on the task branch and the ledger unchanged. Atomic claim files created in
-    # smart5-docs during pick-task Step 3 are exempt.
+    # docs during pick-task Step 3 are exempt.
     claimable = []
     for r_name in target_repos:
-        repo_dir = workspace_root / r_name
+        repo_dir = cfg.repo_dir(workspace_root, r_name)
         if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
             continue
         code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
@@ -473,25 +481,24 @@ def main() -> int:
 
     args = parser.parse_args()
     workspace_root = find_workspace_root(Path(args.workspace) if args.workspace else None)
+    cfg = load_project_config(workspace_root)
 
     repos_to_sync = args.repos
     if not repos_to_sync:
-        repos_to_sync = [
-            "smart5-backend",
-            "smart5-frontend",
-            "smart5-gateway",
-            "smart5-AI",
-            "smart5-docs",
-            "smart5-kb",
-            "Smart5-Skill",
-        ]
+        if cfg.source == "missing":
+            print(
+                "ERROR: No .agent/team.yaml or task ledger found. Scan workspace, ask user, and create .agent/team.yaml.",
+                file=sys.stderr,
+            )
+            return 2
+        repos_to_sync = [r.path for r in cfg.repositories] or ([cfg.docs_repo] if cfg.docs_repo else [])
 
     results = []
     has_error = False
 
     print(f"=== Synchronizing '{args.branch}' across {len(repos_to_sync)} repositories ===")
     for r in repos_to_sync:
-        repo_dir = workspace_root / r
+        repo_dir = workspace_root if r in ("", ".") else (workspace_root / r)
         if not repo_dir.is_dir():
             continue
 

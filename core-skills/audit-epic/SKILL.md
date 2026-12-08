@@ -21,24 +21,27 @@ The command `/audit-epic <EPIC-ID>` executes an independent, cross-repository, e
 ```
 
 ### What Invocation Authorizes:
-- Performing read-only static analysis and inspection across all repositories in the workspace (`smart5-backend`, `smart5-frontend`, `smart5-gateway`, `smart5-AI`, `smart5-docs`, `smart5-kb`, `Smart5-Skill`).
-- Executing safe, non-destructive integration quality gates (Compose config validation, migration reversibility checks, secret and AI attribution scans, backend/frontend lint, typecheck, build, and test suites).
-- Writing immutable audit attempt bundles to `smart5-docs/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
+- Performing read-only static analysis and inspection across all repositories configured in `.agent/team.yaml`.
+- Executing safe, non-destructive integration quality gates configured for the project's repositories.
+- Writing immutable audit attempt bundles to `<docs_root>/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
 - Proposing next status (`EPIC_READY`, `EPIC_FAIL`, `EPIC_INCOMPLETE`, `PRE_INTEGRATION_PASSED`).
 
 ### What Invocation Does NOT Authorize:
-- Marking an Epic as `DONE` in `smart5-docs/agent-work/TASKS.md` (Reserved strictly for the human Project Lead, Billy).
+- Marking an Epic as `DONE` in `<docs_root>/agent-work/TASKS.md` (Reserved strictly for the human Project Lead).
 - Modifying production application code in backend, frontend, or gateway.
 - Running `git push`, creating pull requests, or merging branches.
 - Installing third-party packages, system tools, or external skills without explicit authorization.
 
 ---
 
+## Project Config Gate (Before Phase 0)
+Ensure `<workspace-root>/.agent/team.yaml` exists before running Epic audit scripts. If missing, **do NOT silently fall back to Smart5**: run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user to confirm project/repo/team metadata, and write `.agent/team.yaml` first.
+
 ## Authority Governance Notice
 
 > **IMPORTANT**:
 > An audit verdict of `PASS` or `PASS_WITH_WARNINGS` proposes `EPIC_READY`.
-> In accordance with Smart5 Governance Gate D (`smart5-docs/governance/APPROVAL_GATES.yaml`), **only the human Project Lead (Billy)** has the authority to transition an Epic to `status: DONE` in `smart5-docs/agent-work/TASKS.md`.
+> Only the human Project Lead (per `.agent/team.yaml` / project governance) has authority to transition an Epic to `status: DONE` in `<docs_root>/agent-work/TASKS.md`.
 
 ---
 
