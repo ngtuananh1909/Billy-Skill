@@ -47,6 +47,9 @@ _HEADER_KEYS = {
     "task_id": "task",
     "# task": "task",
     "mã task": "task",
+    "tên task": "task_name",
+    "task name": "task_name",
+    "sprint": "sprint",
     "repo": "repo",
     "repository": "repo",
     "description": "description",
@@ -63,9 +66,14 @@ _HEADER_KEYS = {
     "updated": "updated",
     "chi tiết & đầu ra (vi)": "details",
     "details": "details",
+    "manual test (vi)": "manual_test",
+    "manual test": "manual_test",
 }
 
-_TASK_ID_RE = re.compile(r"^TASK-[A-Z0-9]+-\d+$", re.IGNORECASE)
+_TASK_ID_RE = re.compile(
+    r"^TASK-(?:(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}|[A-Z0-9]+-\d+)$",
+    re.IGNORECASE,
+)
 _SEPARATOR_CELL_RE = re.compile(r"^:?-+:?$")
 _MIN_CELLS = 7
 
@@ -90,6 +98,9 @@ class TaskRow:
     test_evidence: str = ""
     updated: str = ""
     details: str = ""
+    task_name: str = ""
+    sprint: str = ""
+    manual_test: str = ""
     line_index: int = -1
     columns: dict[str, int] = field(default_factory=dict)
 
@@ -158,6 +169,9 @@ def parse_task_rows(source: str | Path) -> list[TaskRow]:
                 test_evidence=cell("test_evidence"),
                 updated=cell("updated"),
                 details=cell("details"),
+                task_name=cell("task_name"),
+                sprint=cell("sprint"),
+                manual_test=cell("manual_test"),
                 line_index=line_index,
                 columns=dict(columns),
             )
@@ -643,7 +657,10 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-_DEC_HEADING_RE = re.compile(r"^###\s+(DEC-AW-\d+)\b[^\n]*", re.MULTILINE)
+_DEC_HEADING_RE = re.compile(
+    r"^###\s+(DEC-AW-(?:\d{8}-[0-9a-f]{4}|(?!\d{8}-[0-9a-f]{4})\d+))(?!\w)[^\n]*",
+    re.MULTILINE,
+)
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 
 
@@ -708,8 +725,8 @@ def spec_approval_state(decisions_text: str, spec_id: str, current_digest: str) 
     dec_id = approvals[-1][0]
     if any(has_digest for _id, has_digest in approvals):
         return "CHANGED_AFTER_APPROVAL", dec_id
-    number = int(re.search(r"\d+", dec_id).group(0))
-    if number >= DIGEST_BINDING_SINCE:
+    suffix = dec_id.removeprefix("DEC-AW-")
+    if not suffix.isdigit() or int(suffix) >= DIGEST_BINDING_SINCE:
         return "UNBOUND_AFTER_BINDING", dec_id
     return "LEGACY_UNBOUND", dec_id
 

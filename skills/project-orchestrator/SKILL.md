@@ -1,11 +1,22 @@
 ---
 name: project-orchestrator
+version: "2.0.0"
 description: "Orchestrate a durable end-to-end engineering goal across coding agents. Delegates task lifecycle and human approval gates to pick-task <TASK-ID>, and pre-publishing verification to audit-task <TASK-ID>. Coordinates project-init, code-audit, project-skill-creator, code-review, safe-git-pr, available BMAD workflows, and available Superpowers skills without bypassing approval gates."
 ---
 
 # Project orchestrator
 
 Execute one engineering goal from verified requirements to tested results while keeping repository state sufficient for another agent to resume without chat history.
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill project-orchestrator --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) (technical docs in English; chat updates in plain Vietnamese with 3 parts; questions use **Vấn đề → 3 hướng A/B/C → Đề xuất**).
+- **Selective BMAD Pairing**: Consult [`resources/references/bmad-pairing.md`](../../resources/references/bmad-pairing.md) instead of loading all BMAD skills at once.
 
 ## Invocation contract
 
@@ -88,7 +99,11 @@ Allow only one owner for an active task. Before claiming a task owned by another
 
 ### DECISIONS.md
 
-Append decisions as `DEC-###` with date, question, considered options, decision, reason, affected requirements/specs/tasks, approver, and superseded decision. Never rewrite an old decision to hide a change.
+Never manually number `DEC-AW-<n>` or `DEC-###`. Generate a conflict-free decision ID (`DEC-AW-YYYYMMDD-<hex4>`) using:
+```bash
+python3 <smart5-skill-repo>/resources/scripts/new_decision_id.py --decisions-file <docs_root>/agent-work/DECISIONS.md
+```
+Record date, question, considered options, decision, reason, affected requirements/specs/tasks, approver, digest (`spec_content_sha256` / `plan_content_sha256`), and superseded decision. Never rewrite an old legacy `DEC-AW-001`.. decision to hide a change.
 
 ### QUESTIONS.md
 

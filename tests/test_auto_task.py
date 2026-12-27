@@ -261,6 +261,41 @@ class TestAutoTaskScanner(unittest.TestCase):
         self.assertIn("TASK-E04-001", proc_md.stdout)
         self.assertIn("TASK-E15-008", proc_md.stdout)
 
+    def test_sprint_sections_and_hyperlinked_dependencies_have_no_free_text(self):
+        import scan_tasks
+
+        self.write_member("billy")
+        self.write_tasks([
+            (
+                "Hoàn thành trước Sprint 1 (Pre-S1 DONE)",
+                [make_row("TASK-E05-002", status="✅ DONE", depends_on="None", spec="[SPEC-E05](../specs/SPEC-E05.md)")],
+            ),
+            (
+                "Sprint 1 (21/12–27/12/2026) — E05",
+                [
+                    make_row(
+                        "TASK-E05-003",
+                        status="📥 BACKLOG",
+                        depends_on="[TASK-E05-002](#pre-s1-done)",
+                        spec="[SPEC-E05](../specs/SPEC-E05.md)",
+                    ),
+                    make_row(
+                        "TASK-E05-004",
+                        status="📥 BACKLOG",
+                        depends_on="[TASK-E05-003](#sprint-1)",
+                        spec="[SPEC-E05](../specs/SPEC-E05.md)",
+                    ),
+                ],
+            ),
+        ])
+        res = scan_tasks.scan_workspace(self.ws)
+        self.assertTrue(res["ok"])
+        self.assertEqual([t["task_id"] for t in res["eligible"]], ["TASK-E05-003"])
+        self.assertEqual(res["needs_check"], [])
+        self.assertEqual([t["task_id"] for t in res["blocked"]], ["TASK-E05-004"])
+        self.assertEqual(res["blocked"][0]["dependencies"]["free_text"], [])
+        self.assertFalse(res["blocked"][0]["dependencies"]["needs_semantic_check"])
+
 
 if __name__ == "__main__":
     unittest.main()

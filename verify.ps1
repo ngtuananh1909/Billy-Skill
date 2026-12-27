@@ -3,7 +3,33 @@
   Smart5 Multi-Agent Skills Verification for Windows (PowerShell 5.1+)
 #>
 
+param(
+    [switch]$CheckVersion
+)
+
 $ErrorActionPreference = "Stop"
+
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$VersionCheckScript = Join-Path $ScriptDir "resources\scripts\check_skill_version.py"
+
+function Invoke-RepoVersionCheck {
+    if (-not (Test-Path $VersionCheckScript)) {
+        Write-Host "  [FAIL] Missing version checker script: $VersionCheckScript" -ForegroundColor Red
+        return $false
+    }
+    Write-Host "Checking repo skill versions against MANIFEST.json..." -ForegroundColor Cyan
+    & python3 $VersionCheckScript --check-repo
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  [FAIL] Repo skill version check failed" -ForegroundColor Red
+        return $false
+    }
+    Write-Host "  [PASS] Repo skill versions match MANIFEST.json" -ForegroundColor Green
+    return $true
+}
+
+if ($CheckVersion) {
+    if (Invoke-RepoVersionCheck) { exit 0 } else { exit 1 }
+}
 
 $UserHome = [System.Environment]::GetFolderPath('UserProfile')
 if (-not $UserHome) { $UserHome = $env:USERPROFILE }
@@ -42,12 +68,21 @@ $CoreSkills = @(
     "project-orchestrator",
     "project-skill-creator",
     "auto-task",
-    "ba-forge"
+    "ba-forge",
+    "create-task",
+    "review-pr"
 )
 
 $TotalChecks = 0
 $PassedChecks = 0
 $FailedChecks = 0
+
+$TotalChecks++
+if (Invoke-RepoVersionCheck) {
+    $PassedChecks++
+} else {
+    $FailedChecks++
+}
 
 foreach ($dest in $Destinations) {
     Write-Host "`nVerifying destination: $dest" -ForegroundColor Cyan

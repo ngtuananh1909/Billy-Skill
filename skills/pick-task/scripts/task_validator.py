@@ -31,6 +31,11 @@ except ImportError:
 
 
 
+_TASK_ID_PATTERN = r"^TASK-(?:(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}|[A-Z0-9]+-\d+)$"
+_TASK_ID_RE = re.compile(_TASK_ID_PATTERN)
+_TASK_ID_RE_CI = re.compile(_TASK_ID_PATTERN, re.IGNORECASE)
+
+
 def parse_markdown_table(content: str) -> list[dict]:
     tasks = []
     lines = content.splitlines()
@@ -51,8 +56,8 @@ def parse_markdown_table(content: str) -> list[dict]:
 
         first_cell = cells[0].strip().lower()
 
-        # If it's a task row (e.g. TASK-E00-001)
-        if re.match(r"^task-[a-z0-9]+-\d+$", first_cell):
+        # If it's a task row (e.g. TASK-E00-001 or TASK-AD-20261220-a1b2)
+        if _TASK_ID_RE_CI.match(first_cell):
             if header and len(cells) >= len(header):
                 def get_val(key_patterns, default=""):
                     for pattern in key_patterns:
@@ -103,7 +108,7 @@ def parse_csv_file(content: str) -> list[dict]:
             or row.get("Task")
             or ""
         ).strip()
-        if not task_id or not re.match(r"^TASK-[A-Z0-9]+-\d+$", task_id):
+        if not task_id or not _TASK_ID_RE.match(task_id):
             continue
         tasks.append({
             "task_id": task_id,
@@ -196,6 +201,14 @@ def validate_task_claim(
             "verdict": "ALREADY_DONE",
             "task": task,
             "message": f"Task {task_id} is already completed (status: DONE). Claim rejected.",
+        }
+
+    if current_status == "MERGED":
+        return {
+            "valid": False,
+            "verdict": "MERGED",
+            "task": task,
+            "message": f"Task {task_id} was merged into another task row (status: MERGED). Claim rejected.",
         }
 
     if current_status == "BLOCKED":

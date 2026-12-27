@@ -22,11 +22,19 @@ from workspace_state import TaskRow, find_workspace_root, load_project_config, p
 _PLACEHOLDER_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na", "tbd"}
 _NO_DEPS_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na"}
 
-_TASK_ID_RE = re.compile(r"\bTASK-E(\d{2})-(\d+)\b", re.IGNORECASE)
+_TASK_ID_RE = re.compile(
+    r"\bTASK-(?:(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}|(?!(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4})[A-Z0-9]+-\d+)\b",
+    re.IGNORECASE,
+)
+_ADHOC_ID_RE = re.compile(
+    r"^TASK-(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}$",
+    re.IGNORECASE,
+)
 _SHORTHAND_TASK_RE = re.compile(r"(?<![A-Z0-9-])E(\d{2})-(\d{3})\b", re.IGNORECASE)
 _SPEC_ID_RE = re.compile(r"\bSPEC-E(\d{2})(?:-[A-Z0-9]+)*\b", re.IGNORECASE)
 _EPIC_RANGE_RE = re.compile(r"\bE(\d{2})\s*[–\-]\s*E(\d{2})\b", re.IGNORECASE)
 _EPIC_SINGLE_RE = re.compile(r"(?<![A-Z0-9-])E(\d{2})(?![A-Z0-9-])", re.IGNORECASE)
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 
 _BLOCKING_RE = re.compile(
     r"Blocking\*{0,2}\s*:\s*\**\s*(yes|true)\b|Status\*{0,2}\s*:\s*\**\s*(BLOCKING|BLOCKED)\b",
@@ -78,7 +86,10 @@ def resolve_member_id(workspace_root: Path, member_override: str | None = None) 
 
 
 def parse_epic_from_task_id(task_id: str) -> str:
-    match = re.match(r"^TASK-(E\d{2})-\d+$", task_id.strip(), re.IGNORECASE)
+    cleaned = task_id.strip()
+    if _ADHOC_ID_RE.match(cleaned):
+        return "ADHOC"
+    match = re.match(r"^TASK-(E\d{2})-\d+$", cleaned, re.IGNORECASE)
     return match.group(1).upper() if match else ""
 
 
@@ -120,7 +131,8 @@ def _resolve_spec_task(spec_id: str, epic_num: str, all_rows: list[TaskRow], row
 def evaluate_dependencies(row: TaskRow, all_rows: list[TaskRow], row_map: dict[str, TaskRow]) -> dict:
     """Evaluate formal ID/Epic/SPEC dependencies and detect residual free-text."""
     raw = (row.depends_on or "").strip()
-    if raw.lower() in _NO_DEPS_VALUES:
+    cleaned = _MD_LINK_RE.sub(r"\1", raw)
+    if cleaned.lower() in _NO_DEPS_VALUES:
         return {
             "raw": raw,
             "satisfied": True,
@@ -132,7 +144,7 @@ def evaluate_dependencies(row: TaskRow, all_rows: list[TaskRow], row_map: dict[s
 
     unmet: list[str] = []
     checked_tasks: set[str] = set()
-    masked = list(raw)
+    masked = list(cleaned)
 
     def check_task(tid: str, label: str | None = None) -> None:
         if tid == row.task_id.upper() or tid in checked_tasks:
@@ -145,9 +157,9 @@ def evaluate_dependencies(row: TaskRow, all_rows: list[TaskRow], row_map: dict[s
         elif target.status != "DONE":
             unmet.append(f"{prefix} ({target.status})")
 
-    # 1. Explicit TASK-E??-??? references
-    for match in _TASK_ID_RE.finditer(raw):
-        tid = f"TASK-E{match.group(1).upper()}-{match.group(2)}"
+    # 1. Explicit TASK-... references (epic and ad-hoc hash IDs)
+    for match in _TASK_ID_RE.finditer(cleaned):
+        tid = match.group(0).upper()
         check_task(tid)
         _mask_span(masked, match.start(), match.end())
 
@@ -355,6 +367,7 @@ def scan_workspace(
     needs_check: list[dict] = []
     blocked: list[dict] = []
     done_count = 0
+    merged_count = 0
 
     for row in all_rows:
         if not is_task_owned_by(row, resolved_member):
@@ -363,6 +376,9 @@ def scan_workspace(
             continue
         if row.status == "DONE":
             done_count += 1
+            continue
+        if row.status == "MERGED":
+            merged_count += 1
             continue
 
         deps = evaluate_dependencies(row, all_rows, row_map)
@@ -423,6 +439,7 @@ def scan_workspace(
         "git": git_info,
         "summary": {
             "owned_done": done_count,
+            "merged": merged_count,
             "mid_flight": len(mid_flight),
             "eligible": len(eligible),
             "needs_check": len(needs_check),
@@ -444,7 +461,7 @@ def render_markdown(report: dict) -> str:
         f"## Smart5 Task Scan (`member_id`: `{report['member_id']}`)",
         "",
         f"- **smart5-docs Git:** branch `{report['git'].get('branch')}` | clean `{report['git'].get('clean')}`",
-        f"- **Summary:** {s['mid_flight']} mid-flight | {s['eligible']} eligible | {s['needs_check']} needs-check | {s['blocked']} blocked | {s['owned_done']} done",
+        f"- **Summary:** {s['mid_flight']} mid-flight | {s['eligible']} eligible | {s['needs_check']} needs-check | {s['blocked']} blocked | {s['owned_done']} done | {s.get('merged', 0)} merged",
         "",
     ]
 

@@ -29,6 +29,9 @@ except ImportError:
         return "✅ DONE"
 
 
+_TASK_ID_PATTERN = r"TASK-(?:(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}|[A-Z0-9]+-\d+)"
+
+
 def find_workspace_root(start_dir: Path | None = None) -> Path:
     current = (start_dir or Path.cwd()).resolve()
     for p in [current, *current.parents]:
@@ -64,7 +67,7 @@ def resolve_active_task_id(workspace_root: Path, repo_path: Path | None = None) 
     current_file = (docs_root / "agent-work" / "CURRENT.md") if docs_root else None
     if current_file and current_file.is_file():
         content = current_file.read_text(encoding="utf-8")
-        match = re.search(r"^task:\s*(TASK-[A-Z0-9]+-\d+)", content, re.MULTILINE | re.IGNORECASE)
+        match = re.search(rf"^task:\s*({_TASK_ID_PATTERN})", content, re.MULTILINE | re.IGNORECASE)
         if match:
             return match.group(1).upper()
 
@@ -78,7 +81,7 @@ def resolve_active_task_id(workspace_root: Path, repo_path: Path | None = None) 
         )
         if res.returncode == 0:
             branch = res.stdout.strip()
-            match = re.search(r"(TASK-[A-Z0-9]+-\d+)", branch, re.IGNORECASE)
+            match = re.search(rf"({_TASK_ID_PATTERN})", branch, re.IGNORECASE)
             if match:
                 return match.group(1).upper()
 
@@ -110,7 +113,7 @@ def mark_task_done(workspace_root: Path, task_id: str) -> dict:
         parts = line.split("|")
         # Match on the Task cell only: other cells (e.g. "Depends on") may cite the same ID.
         # A 14-column row splits into 16 parts: Status is parts[7], Updated is parts[14].
-        if line.strip().startswith("|") and len(parts) >= 16 and parts[1].strip() == task_id:
+        if line.strip().startswith("|") and len(parts) >= 16 and parts[1].strip().upper() == task_id.upper():
             task_found = True
             parts[7] = f" {format_status('DONE')} "
             parts[14] = f" {today_str} "

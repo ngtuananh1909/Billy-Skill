@@ -12,6 +12,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from uuid import uuid4
@@ -22,6 +23,12 @@ from ledger_merge_guard import DEFAULT_FILE as LEDGER_FILE, LedgerGuardError, ch
 
 RESERVED = {'main', 'master', 'trunk', 'head', 'develop', 'development', 'production', 'prod', 'staging', 'stable'}
 DEFAULT_BLOCKED_PATTERNS = ('release', 'release/*', 'support/*', 'stable/*', 'production/*')
+TITLE_TYPES = r'feat|fix|refactor|perf|docs|test|style|build|ci|chore|revert'
+TITLE_SLUG = r'[a-z0-9]+(-[a-z0-9]+)*'
+TITLE_RE = re.compile(rf'^({TITLE_TYPES})(\({TITLE_SLUG}\))?!?: [^ ].*[^. ]$')
+AI_SUFFIX_RE = re.compile(r'[^. ] \[AI\]$')
+AI_ANY_RE = re.compile(r'\[[Aa][Ii]\]')
+MAX_TITLE_LEN = 72
 
 
 class GuardError(Exception):
@@ -156,7 +163,48 @@ def receipt_dir_path(value):
             Path.home() / '.local/state/portable-agent-skills/safe-git-pr').resolve()
 
 
-def write_receipt(root, branch, base, remote, default, sha, urlhash, receipt_dir):
+def validate_commit_title(title, *, allow_git_auto=True):
+    """Validate Conventional Commit/PR title format (Section 8.1/8.2). Does NOT validate branch names."""
+    if allow_git_auto and (title.startswith('Merge ') or title.startswith('Revert ')):
+        return
+    if not TITLE_RE.match(title):
+        raise GuardError(
+            f'Invalid commit/PR title {title!r}: expected "<type>(<scope>): <description> [AI]" '
+            'with no trailing period'
+        )
+    ai_matches = AI_ANY_RE.findall(title)
+    if ai_matches and (len(ai_matches) != 1 or not AI_SUFFIX_RE.search(title)):
+        raise GuardError(
+            f'Invalid [AI] tag in title {title!r}: [AI] must be uppercase and placed once at the end'
+        )
+    if len(title) > MAX_TITLE_LEN:
+        raise GuardError(
+            f'Commit/PR title length {len(title)} exceeds {MAX_TITLE_LEN} chars: {title!r}'
+        )
+
+
+def check_commit_titles(root, base_sha):
+    """Validate commit subjects in base_sha..HEAD and return whether any commit ends with [AI]."""
+    if git(root, 'cat-file', '-e', f'{base_sha}^{{commit}}', required=False).returncode:
+        raise GuardError(
+            f'Base commit {base_sha[:12]} is not in this clone, so commit titles cannot be checked; '
+            'run git fetch and retry'
+        )
+    res = git(root, 'log', '--format=%s', f'{base_sha}..HEAD', required=False)
+    if res.returncode:
+        raise GuardError(f'Could not read commit log for {base_sha[:12]}..HEAD')
+    has_ai_commits = False
+    for line in res.stdout.splitlines():
+        subject = line.strip()
+        if not subject:
+            continue
+        validate_commit_title(subject, allow_git_auto=True)
+        if AI_SUFFIX_RE.search(subject):
+            has_ai_commits = True
+    return has_ai_commits
+
+
+def write_receipt(root, branch, base, remote, default, sha, urlhash, receipt_dir, *, has_ai_commits=False):
     receipt_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     receipt_dir.chmod(0o700)
     receipt_id = f'{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{sha[:12]}-{uuid4().hex[:8]}'
@@ -165,6 +213,7 @@ def write_receipt(root, branch, base, remote, default, sha, urlhash, receipt_dir
                'receipt_id': receipt_id, 'repository': str(root), 'source_branch': branch,
                'base_branch': base, 'remote': remote, 'remote_default': default,
                'remote_url_sha256': urlhash, 'commit_sha': sha,
+               'has_ai_commits': bool(has_ai_commits),
                'pushed_at_utc': datetime.now(timezone.utc).isoformat()}
     # Permissions restrict receipt sharing; this is a continuity record, not a secret.
     fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -199,6 +248,7 @@ def main(argv=None):
         validate_branch(root, branch, a.base, default)
         base_sha = remote_head_sha(root, a.remote, a.base)
         check_ledger(root, a.remote, a.base, base_sha)
+        has_ai_commits = check_commit_titles(root, base_sha)
         refspec = f'HEAD:refs/heads/{branch}'
         print(f'REPO={root}\nSOURCE={branch}\nSHA={sha}\nREMOTE={a.remote}'
               f'\nREMOTE_DEFAULT={default}\nPR_BASE={a.base}\nREFSPEC={refspec}'
@@ -217,7 +267,8 @@ def main(argv=None):
             raise GuardError('Push returned success, but remote HEAD differs from local SHA; do not create PR')
         try:
             receipt = write_receipt(root, branch, a.base, a.remote, default, sha,
-                                    urlhash, receipt_dir_path(a.receipt_dir))
+                                    urlhash, receipt_dir_path(a.receipt_dir),
+                                    has_ai_commits=has_ai_commits)
         except OSError as e:
             raise GuardError('Branch WAS pushed, but receipt storage failed. STOP and verify manually; '
                              f'do not create PR ({type(e).__name__})') from e

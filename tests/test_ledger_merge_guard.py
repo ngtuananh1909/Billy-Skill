@@ -229,6 +229,42 @@ class TestMergeCheck(GuardFixture):
         self.assertEqual([r.title for r in guard.removed_records(old, ledger(BASE_RECORD, edited))], ["Alpha approval"])
         self.assertEqual(guard.removed_records("", ledger(BASE_RECORD)), [])
 
+    def test_hash_decision_ids_are_parsed_and_guarded(self):
+        guard = load_guard()
+        hash_a = record("DEC-AW-20261220-a1b2", "Hash alpha", "**Decision**: alpha hash.", "**Ref**: DEC-AW-20261220-a1b2c.")
+        hash_b = record("DEC-AW-20261220-dead", "Hash beta", "**Decision**: beta hash.")
+        malformed = record("DEC-AW-20261220-a1b2c", "Malformed five hex", "**Decision**: ignored.")
+        parsed = guard.parse_records(ledger(BASE_RECORD, hash_a, hash_b, malformed))
+        self.assertEqual([r.dec_id for r in parsed], ["DEC-AW-001", "DEC-AW-20261220-a1b2", "DEC-AW-20261220-dead"])
+        self.assertIn("DEC-AW-20261220-a1b2c", "\n".join(parsed[1].lines))
+        self.two_branches(ledger(BASE_RECORD, hash_a), ledger(BASE_RECORD, hash_b))
+        merged = merge(self.repo, "beta", ledger(BASE_RECORD, hash_a))
+        report = guard.check_merge(self.repo, merged)
+        self.assertFalse(report.ok)
+        self.assertEqual([(f.kind, f.record.dec_id) for f in report.dropped], [("DROPPED", "DEC-AW-20261220-dead")])
+
+    def test_renumbering_between_legacy_and_hash_id_keeps_content(self):
+        guard = load_guard()
+        hash_beta = record(
+            "DEC-AW-20261220-beef", "Beta approval", "**Decision**: beta is approved.", "**Approver**: Billy.",
+            "**Note**: converted to hash id.",
+        )
+        self.two_branches(ledger(BASE_RECORD, ALPHA), ledger(BASE_RECORD, BETA))
+        merged = merge(self.repo, "beta", ledger(BASE_RECORD, ALPHA, hash_beta))
+        report = guard.check_merge(self.repo, merged)
+        self.assertTrue(report.ok, report.findings)
+        self.assertEqual([(f.kind, f.record.dec_id) for f in report.findings], [("KEPT_WITH_ADDITIONS", "DEC-AW-002")])
+
+    def test_hash_id_with_rewritten_line_fails(self):
+        guard = load_guard()
+        hash_orig = record("DEC-AW-20261220-00ff", "Hash decision", "**Decision**: keep exact text.")
+        hash_rewritten = record("DEC-AW-20261220-11ee", "Hash decision", "**Decision**: keep changed text.")
+        self.two_branches(ledger(BASE_RECORD, ALPHA), ledger(BASE_RECORD, hash_orig))
+        merged = merge(self.repo, "beta", ledger(BASE_RECORD, ALPHA, hash_rewritten))
+        report = guard.check_merge(self.repo, merged)
+        self.assertFalse(report.ok)
+        self.assertEqual([f.kind for f in report.findings], ["DROPPED"])
+
 
 class TestRangeCheck(GuardFixture):
     def ours_merge_dropping_beta(self) -> str:
@@ -430,7 +466,7 @@ class TestSafePushGuard(unittest.TestCase):
         git(self.repo, "switch", "-q", "-c", self.BRANCH)
         (self.repo / "notes.txt").write_text("work\n", encoding="utf-8")
         git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", "work")
+        git(self.repo, "commit", "-q", "-m", "chore: update notes")
         result = self.push()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PUSH_SUCCEEDED", result.stdout)

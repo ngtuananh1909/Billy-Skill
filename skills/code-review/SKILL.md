@@ -1,5 +1,6 @@
 ---
 name: code-review
+version: "2.1.0"
 description: "Read-only high-signal code review of ONE named repository or ALL repositories in the current workspace when no repository is specified. Consult each repository's knowledge-base and specs, review staged/unstaged/untracked changes plus branch diff against its verified base; also inspect all major source modules beyond any diff, using a coverage ledger. Finds correctness, regressions, security, contracts, performance, testing issues. Intent: /code-review [repo-name-or-path]."
 ---
 
@@ -16,6 +17,15 @@ description: "Read-only high-signal code review of ONE named repository or ALL r
 - When an explicit PR/commit/range is supplied, review exactly that change range instead. Do not accidentally review another branch.
 - **Even if no changes exist**, perform a **repository-wide implementation review**: inventory all major source modules from the knowledge-base and entry points; inspect each module in prioritized passes, trace critical execution paths, and record coverage gaps. Label mode `full-code review / no diff`. Do not silently skip clean repositories; do not claim complete coverage unless demonstrated.
 - For multi-repo workspaces, review **all** discovered repositories (not merely changed ones) and report per-repo findings plus relevant cross-service issues. Review diffs first when present, then inspect unaffected modules for existing problems. Clean repos are never omitted.
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill code-review --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
 
 ## Workflow
 

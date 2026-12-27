@@ -1,5 +1,6 @@
 ---
 name: code-audit
+version: "2.0.0"
 description: "Comprehensive read-only audit of ONE named repository, or ALL Git repositories in the current workspace if no repository is provided. Discover repository knowledge-base and architectural documentation first, then inspect correctness, security, architecture, reliability, performance, dependencies, CI, tests, and cross-service contracts with a coverage ledger and verified findings. Intent: /code-audit [repo-name-or-path]."
 ---
 
@@ -15,6 +16,15 @@ description: "Comprehensive read-only audit of ONE named repository, or ALL Git 
 - **Read-only:** no source edits, commits, pushes, PRs, dependency installations, migrations, production calls, or destructive commands. Write report files only when explicitly requested and in an approved location.
 - Treat potentially destructive or state-changing build/test scripts as unsafe until inspected. Do not dump credentials or `.env` contents.
 - Audit rigorously; never claim 'all source audited' unless the coverage ledger proves it.
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill code-audit --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
 
 ## Phase 0 — resolve scope and knowledge
 

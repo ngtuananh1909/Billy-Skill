@@ -92,16 +92,19 @@ SKILL_MODULES = {
         "test_ai_repo_registration",
     ],
     "audit-epic": ["test_audit_epic", "test_audit_engine_changes", "test_ai_repo_registration"],
-    "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard"],
+    "safe-git-pr": ["test_status_and_branch_flow", "test_ledger_merge_guard", "test_git_convention_title"],
     "jira-sync": ["test_jira_sync"],
     "auto-task": ["test_auto_task"],
     "ba-forge": ["test_ba_forge"],
+    "create-task": ["test_skill_version_and_create_task"],
+    "review-pr": ["test_review_pr"],
 }
 # Files outside core-skills/<skill>/ that have their own test module.
 SKILL_PATH_MODULES = [
     (r"^(install|update|uninstall|verify)\.(sh|ps1)$", ["test_installer"]),
     (r"^(MANIFEST|plugin)\.json$", ["test_installer", "test_skills_frontmatter"]),
     (r"^config/", ["test_jira_sync"]),
+    (r"^resources/scripts/", ["test_skill_version_and_create_task"]),
 ]
 # This module reads the installed ~/.gemini rules, so most of it fails on a machine without them (TASK-E00-014).
 # It runs in the advisory full suite only.

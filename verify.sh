@@ -4,6 +4,41 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+VERSION_CHECK_SCRIPT="$SCRIPT_DIR/resources/scripts/check_skill_version.py"
+CHECK_VERSION_ONLY=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --check-version)
+      CHECK_VERSION_ONLY=1
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      echo "Usage: $0 [--check-version]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+run_repo_version_check() {
+  if [[ -f "$VERSION_CHECK_SCRIPT" ]]; then
+    echo "Checking repo skill versions against MANIFEST.json..."
+    if ! python3 "$VERSION_CHECK_SCRIPT" --check-repo; then
+      echo "  [FAIL] Repo skill version check failed"
+      return 1
+    fi
+    echo "  [PASS] Repo skill versions match MANIFEST.json"
+  else
+    echo "  [FAIL] Missing version checker script: $VERSION_CHECK_SCRIPT"
+    return 1
+  fi
+  return 0
+}
+
+if [[ "$CHECK_VERSION_ONLY" -eq 1 ]]; then
+  run_repo_version_check
+  exit $?
+fi
 
 USER_HOME="${HOME}"
 if [[ -n "${USERPROFILE:-}" && "${OSTYPE:-}" == "msys" ]]; then
@@ -59,6 +94,8 @@ if [[ ${#CORE_SKILLS[@]} -eq 0 ]]; then
     "project-skill-creator"
     "auto-task"
     "ba-forge"
+    "create-task"
+    "review-pr"
   )
 fi
 
@@ -66,6 +103,14 @@ TOTAL_CHECKS=0
 PASSED_CHECKS=0
 FAILED_CHECKS=0
 SKIPPED_DESTS=0
+
+# Repo-level SemVer check (core-skills/*/SKILL.md vs MANIFEST.json)
+TOTAL_CHECKS=$((TOTAL_CHECKS + 1))
+if run_repo_version_check; then
+  PASSED_CHECKS=$((PASSED_CHECKS + 1))
+else
+  FAILED_CHECKS=$((FAILED_CHECKS + 1))
+fi
 
 for dest in "${DESTINATIONS[@]}"; do
   echo ""

@@ -147,6 +147,40 @@ class TestEpicScopeResolution(unittest.TestCase):
             self.assertEqual(len(tasks_e02), 1)
             self.assertEqual(tasks_e02[0]["task_id"], "TASK-E02-001")
 
+    def test_parse_epic_tasks_across_sprint_sections_details_and_hyperlinks(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tasks_file = Path(tmpdir) / "TASKS.md"
+            tasks_file.write_text(
+                """
+<a id="sprint-1"></a>
+## Sprint 1 (21/12–27/12/2026) — E05 + Backlog E01
+
+| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TASK-E01-012 | Backend | Reload session | [TASK-E01-002](#pre-s1-done) | [SPEC-E01](../specs/SPEC-E01.md) | B | BACKLOG | Billy | Billy | — | — | — | — | 2026-12-20 |
+| TASK-E05-003 | Backend | CSV upload | [TASK-E01-002](#pre-s1-done) | [SPEC-E05](../specs/SPEC-E05.md) | B | BACKLOG | Billy | Billy | — | — | — | — | 2026-12-20 |
+
+<a id="pre-s1-done"></a>
+## Hoàn thành trước Sprint 1 (Pre-S1 DONE)
+
+<details>
+<summary>Done tasks</summary>
+
+| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TASK-E01-002 | Backend | Auth models | [TASK-E01-001](#pre-s1-done) | [SPEC-E01](../specs/SPEC-E01.md) | B | DONE | Billy | Billy | — | main | PASS | db75edd | 2026-11-17 |
+
+</details>
+""",
+                encoding="utf-8",
+            )
+            tasks_e01 = parse_epic_tasks(tasks_file, "E01")
+            self.assertEqual([t["task_id"] for t in tasks_e01], ["TASK-E01-012", "TASK-E01-002"])
+            self.assertEqual(tasks_e01[0]["depends_on"], "TASK-E01-002")
+            self.assertEqual(tasks_e01[0]["spec"], "SPEC-E01")
+            self.assertEqual(tasks_e01[1]["depends_on"], "TASK-E01-001")
+            self.assertEqual(tasks_e01[1]["spec"], "SPEC-E01")
+
     def test_missing_spec_named_by_a_task_row_is_invalid_epic(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)

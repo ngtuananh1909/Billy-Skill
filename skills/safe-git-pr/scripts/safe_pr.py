@@ -14,9 +14,9 @@ import shutil
 import sys
 from urllib.parse import urlparse
 
-from safe_push import (GuardError, active_operations, clean_worktree, branch_and_sha, command,
-                       ensure_root, git, remote_default, remote_head_sha,
-                       remote_info, validate_branch)
+from safe_push import (AI_SUFFIX_RE, GuardError, active_operations, branch_and_sha, clean_worktree,
+                       command, ensure_root, git, remote_default, remote_head_sha,
+                       remote_info, validate_branch, validate_commit_title)
 
 
 def normalize_github_remote(url):
@@ -100,6 +100,10 @@ def main(argv=None):
             raise GuardError('PR creation requires a separate user approval after push report; --approved not supplied')
         if not a.title or len(a.title.strip()) < 5:
             raise GuardError('PR title missing or too short')
+        title = a.title.strip()
+        validate_commit_title(title, allow_git_auto=False)
+        if receipt.get('has_ai_commits') and not AI_SUFFIX_RE.search(title):
+            raise GuardError('PR contains commit(s) tagged [AI]; PR title must also end with [AI]')
         body = Path(a.body_file).expanduser().resolve() if a.body_file else None
         if not body or not body.is_file() or not body.read_text(encoding='utf-8').strip():
             raise GuardError('A nonempty --body-file is required')
@@ -120,7 +124,7 @@ def main(argv=None):
         if remote_head_sha(root, remote, branch) != sha:
             raise GuardError('Remote feature branch changed just before PR creation')
         args = ['gh', '-R', repo, 'pr', 'create', '--base', base, '--head', branch,
-                '--title', a.title, '--body-file', str(body)]
+                '--title', title, '--body-file', str(body)]
         if a.draft:
             args.append('--draft')
         result = command(args, root)

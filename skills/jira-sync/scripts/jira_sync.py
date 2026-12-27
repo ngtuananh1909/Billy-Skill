@@ -192,12 +192,41 @@ class JiraSyncEngine:
 
         current_epic_code: Optional[str] = None
         current_epic_title: Optional[str] = None
+        in_sprint_section = False
+        sprint_heading_re = re.compile(
+            r"^##\s+(?:Sprint\s+\d+\b|Hoàn thành trước Sprint\s+1\b|Pre-S1\b)",
+            re.IGNORECASE,
+        )
 
         with open(self.tasks_file, "r", encoding="utf-8") as f:
             lines = f.readlines()
 
         header_indices: Dict[str, int] = {}
         in_table = False
+
+        def ensure_epic_entry(epic_code: str, epic_title: str, line_num: int) -> None:
+            if epic_code not in seen_epics:
+                seen_epics.add(epic_code)
+                epics.append({
+                    "task_id": epic_code,
+                    "epic_code": epic_code,
+                    "epic_title": epic_title,
+                    "issue_type": "Epic",
+                    "parent_id": None,
+                    "summary": f"[{epic_code}] {epic_title}",
+                    "status": "BACKLOG",
+                    "lead": "Billy",
+                    "assignee": "Nguyễn Tuấn Anh",
+                    "repo_scope": "smart5-docs",
+                    "spec": f"SPEC-{epic_code}",
+                    "gate": "AWAITING_APPROVAL",
+                    "audit_status": "PENDING",
+                    "test_evidence": "none",
+                    "description": f"Epic {epic_code}: {epic_title}",
+                    "labels": ["smart5-epic", "source-smart5-docs"],
+                    "line_num": line_num,
+                    "is_fixture": False,
+                })
 
         for line_num, line in enumerate(lines, 1):
             sline = line.strip()
@@ -207,28 +236,8 @@ class JiraSyncEngine:
             if epic_match:
                 current_epic_code = epic_match.group(1).upper()
                 current_epic_title = epic_match.group(2).strip()
-                if current_epic_code not in seen_epics:
-                    seen_epics.add(current_epic_code)
-                    epics.append({
-                        "task_id": current_epic_code,
-                        "epic_code": current_epic_code,
-                        "epic_title": current_epic_title,
-                        "issue_type": "Epic",
-                        "parent_id": None,
-                        "summary": f"[{current_epic_code}] {current_epic_title}",
-                        "status": "BACKLOG",
-                        "lead": "Billy",
-                        "assignee": "Nguyễn Tuấn Anh",
-                        "repo_scope": "smart5-docs",
-                        "spec": f"SPEC-{current_epic_code}",
-                        "gate": "AWAITING_APPROVAL",
-                        "audit_status": "PENDING",
-                        "test_evidence": "none",
-                        "description": f"Epic {current_epic_code}: {current_epic_title}",
-                        "labels": ["smart5-epic", "source-smart5-docs"],
-                        "line_num": line_num,
-                        "is_fixture": False,
-                    })
+                in_sprint_section = False
+                ensure_epic_entry(current_epic_code, current_epic_title, line_num)
                 in_table = False
                 header_indices = {}
                 continue
@@ -238,6 +247,7 @@ class JiraSyncEngine:
                 if not epic_match:
                     current_epic_code = None
                     current_epic_title = None
+                    in_sprint_section = bool(sprint_heading_re.match(sline))
                     in_table = False
                     header_indices = {}
                     continue
@@ -273,20 +283,26 @@ class JiraSyncEngine:
 
                 canonical_task_id = task_match.group(1).upper()
 
-                if not current_epic_code:
+                task_epic_from_id = canonical_task_id.split("-")[1]
+                if current_epic_code:
+                    if task_epic_from_id != current_epic_code:
+                        skipped_items.append({
+                            "task_id": canonical_task_id,
+                            "reason": "AMBIGUOUS_PARENT_MISMATCH",
+                            "details": f"Task {canonical_task_id} has code {task_epic_from_id} but is listed under section {current_epic_code}."
+                        })
+                        continue
+                    row_epic_code = current_epic_code
+                    row_epic_title = current_epic_title
+                elif in_sprint_section:
+                    row_epic_code = task_epic_from_id
+                    row_epic_title = f"Epic {row_epic_code}"
+                    ensure_epic_entry(row_epic_code, row_epic_title, line_num)
+                else:
                     skipped_items.append({
                         "task_id": canonical_task_id,
                         "reason": "MISSING_EXPLICIT_PARENT_SECTION",
                         "details": f"Task {canonical_task_id} found outside explicit '## E<XX>' section in TASKS.md."
-                    })
-                    continue
-
-                task_epic_from_id = canonical_task_id.split("-")[1]
-                if task_epic_from_id != current_epic_code:
-                    skipped_items.append({
-                        "task_id": canonical_task_id,
-                        "reason": "AMBIGUOUS_PARENT_MISMATCH",
-                        "details": f"Task {canonical_task_id} has code {task_epic_from_id} but is listed under section {current_epic_code}."
                     })
                     continue
 
@@ -307,10 +323,10 @@ class JiraSyncEngine:
 
                 task_dict = {
                     "task_id": canonical_task_id,
-                    "epic_code": current_epic_code,
-                    "epic_title": current_epic_title,
+                    "epic_code": row_epic_code,
+                    "epic_title": row_epic_title,
                     "issue_type": "Task",
-                    "parent_id": current_epic_code,
+                    "parent_id": row_epic_code,
                     "repo_scope": get_col("repo"),
                     "description": get_col("description"),
                     "depends_on": get_col("depends on"),
@@ -326,7 +342,7 @@ class JiraSyncEngine:
                     "test_evidence": get_col("test evidence"),
                     "updated": get_col("updated"),
                     "summary": f"[{canonical_task_id}] {get_col('description')}",
-                    "labels": ["smart5-task", "source-smart5-docs", f"epic-{current_epic_code.lower()}"],
+                    "labels": ["smart5-task", "source-smart5-docs", f"epic-{row_epic_code.lower()}"],
                     "line_num": line_num,
                     "is_fixture": False,
                 }

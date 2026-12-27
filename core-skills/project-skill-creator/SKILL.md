@@ -1,5 +1,6 @@
 ---
 name: project-skill-creator
+version: "2.0.0"
 description: "Discover, evaluate, propose, and AFTER explicit human approval create repeatable project-specific Agent Skills for testing, E2E, API validation, local builds, module audits or deployment workflows. Reads project-init context and knowledge-base, searches for existing skills (e.g. Vercel find-skills), validates safety and efficacy, and writes vendor-neutral SKILL.md packages."
 compatibility: "Python 3.9+; optional web search or Vercel skills CLI for discovery. No automatic external installs."
 ---
@@ -7,6 +8,15 @@ compatibility: "Python 3.9+; optional web search or Vercel skills CLI for discov
 # project-skill-creator — propose first; create only after approval
 
 **Invocation:** `project-skill-creator [repo] [workflow]`. No repo: consider all independently detected repositories in the current workspace, with **separate** project-local recommendations. If no project context exists, perform `project-init` discovery first; do not invent architecture.
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill project-skill-creator --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese approval checkpoints and 3-option questions.
 
 ## Phase 1 — grounded workflow discovery (read only)
 

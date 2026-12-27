@@ -10,6 +10,7 @@
 - API contracts, backward-compatible DTOs/events, DB migrations and rollback, pagination, timezone/locale, caching, dependencies.
 - N+1 queries, unbounded work, latency, stream/file cleanup, resource leaks, memory growth, frontend lifecycle state and mobile offline behavior.
 - Appropriate automated tests (unit/integration/E2E), missing negative cases, CI assumptions, flaky cases and deployment safety.
+- Inspection warnings (not automatic hard-fails): functions `> 40` lines, nesting `> 3` levels, `> 4` parameters, PRs `> ~400` changed lines (excluding generated files), and missing trailing `[AI]` on AI-generated commit/PR titles (`KB-CORE-010`).
 - Evidence: accurate `repo:path:line`, reproduction condition, expected vs actual, consumer impact, minimal fix and regression test. Note whether test was actually run.
 
 ## Report template

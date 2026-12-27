@@ -114,9 +114,59 @@ class TestLedgerRows(unittest.TestCase):
     def test_normalize_status_handles_icons_backticks_and_variation_selectors(self):
         self.assertEqual(ws.normalize_status("🧪 IMPLEMENTED_AWAITING_AUDIT"), "IMPLEMENTED_AWAITING_AUDIT")
         self.assertEqual(ws.normalize_status("`✅ DONE`"), "DONE")
+        self.assertEqual(ws.normalize_status("⏭️ MERGED"), "MERGED")
         self.assertEqual(ws.normalize_status("⏸️ PAUSED"), "PAUSED")
         self.assertEqual(ws.normalize_status(""), "BACKLOG")
         self.assertEqual(ws.normalize_status("—"), "BACKLOG")
+
+    def test_merged_status_is_rejected_by_task_validator_and_excluded_by_scan_tasks(self):
+        import importlib.util
+
+        def load_core_module(module_name: str, path: Path):
+            spec = importlib.util.spec_from_file_location(module_name, path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+
+        tv = load_core_module(
+            "_core_task_validator_merged_test",
+            REPO_ROOT / "core-skills" / "pick-task" / "scripts" / "task_validator.py",
+        )
+        st = load_core_module(
+            "_core_scan_tasks_merged_test",
+            REPO_ROOT / "core-skills" / "auto-task" / "scripts" / "scan_tasks.py",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_dir = Path(tmp) / "ws"
+            (ws_dir / ".agent").mkdir(parents=True)
+            (ws_dir / ".agent" / "member.local.yaml").write_text("member_id: billy\n", encoding="utf-8")
+            tasks_file = ws_dir / "smart5-docs" / "agent-work" / "TASKS.md"
+            tasks_file.parent.mkdir(parents=True)
+            tasks_file.write_text(
+                "\n".join(
+                    [
+                        HEADER,
+                        SEPARATOR,
+                        ledger_row("TASK-E06-003", status="📥 BACKLOG"),
+                        ledger_row("TASK-E06-004", status="⏭️ MERGED"),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            claim = tv.validate_task_claim("TASK-E06-004", tasks_file, member_id="billy")
+            self.assertFalse(claim["valid"])
+            self.assertEqual(claim["verdict"], "MERGED")
+            report = st.scan_workspace(ws_dir, member_id="billy", epic_filter="E06")
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["summary"]["merged"], 1)
+            all_listed = [
+                item["task_id"]
+                for bucket in ("mid_flight", "eligible", "needs_check", "blocked")
+                for item in report[bucket]
+            ]
+            self.assertEqual(all_listed, ["TASK-E06-003"])
 
     def test_parse_task_rows_returns_every_row_in_order(self):
         text = "\n".join(
@@ -139,6 +189,54 @@ class TestLedgerRows(unittest.TestCase):
             path = Path(tmp) / "TASKS.md"
             path.write_text("\n".join([HEADER, SEPARATOR, ledger_row("TASK-E00-001")]), encoding="utf-8")
             self.assertEqual(ws.find_task_row(path, "TASK-E00-001").task_id, "TASK-E00-001")
+
+    def test_adhoc_hash_task_ids_are_parsed_and_matched(self):
+        valid_ids = [
+            "TASK-AD-20261220-a1b2",
+            "TASK-BUG-20261220-0f9a",
+            "TASK-HF-20261220-dead",
+            "TASK-CH-20261220-beef",
+        ]
+        invalid_ids = [
+            "TASK-XX-20261220-a1b2",
+            "TASK-AD-20261220-a1b2c",
+            "TASK-AD-2026122-a1b2",
+        ]
+        lines = [HEADER, SEPARATOR, *(ledger_row(tid) for tid in valid_ids + invalid_ids)]
+        rows = ws.parse_task_rows("\n".join(lines))
+        self.assertEqual([r.task_id for r in rows], valid_ids)
+        self.assertEqual(ws.find_task_row("\n".join(lines), "task-bug-20261220-0f9a").task_id, "TASK-BUG-20261220-0f9a")
+
+    def test_eighteen_column_ledger_populates_task_name_sprint_and_manual_test(self):
+        header_18 = (
+            "| Task | Tên task | Sprint | Repo | Description | Depends on | Spec | Gate | Status | "
+            "Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | "
+            "Chi tiết & Đầu ra (VI) | Manual test (VI) |"
+        )
+        sep_18 = "|" + "---|" * 18
+        row_18 = (
+            "| TASK-AD-20261220-a1b2 | Sửa lỗi đăng nhập | S2 | Backend | Fix 401 | None | SPEC-E01 | B | "
+            "📥 BACKLOG | Billy | billy | — | — | — | — | 2026-12-20 | Chi tiết | Đăng nhập lại |"
+        )
+        row = ws.find_task_row("\n".join([header_18, sep_18, row_18]), "TASK-AD-20261220-a1b2")
+        self.assertIsNotNone(row)
+        self.assertEqual(row.task_name, "Sửa lỗi đăng nhập")
+        self.assertEqual(row.sprint, "S2")
+        self.assertEqual(row.manual_test, "Đăng nhập lại")
+        self.assertEqual(row.details, "Chi tiết")
+        self.assertEqual(row.repo, "Backend")
+        self.assertEqual(row.status, "BACKLOG")
+        # English header variants work too.
+        header_en = header_18.replace("Tên task", "Task Name").replace("Manual test (VI)", "Manual test")
+        row_en = ws.find_task_row("\n".join([header_en, sep_18, row_18]), "TASK-AD-20261220-a1b2")
+        self.assertEqual(row_en.task_name, "Sửa lỗi đăng nhập")
+        self.assertEqual(row_en.manual_test, "Đăng nhập lại")
+        # DEFAULT_COLUMNS 1..15 remain unchanged.
+        self.assertEqual(ws.DEFAULT_COLUMNS["task"], 1)
+        self.assertEqual(ws.DEFAULT_COLUMNS["status"], 7)
+        self.assertEqual(ws.DEFAULT_COLUMNS["updated"], 14)
+        self.assertEqual(ws.DEFAULT_COLUMNS["details"], 15)
+        self.assertEqual(len(ws.DEFAULT_COLUMNS), 15)
 
 
 class TestRepoAndSpecCells(unittest.TestCase):
@@ -272,6 +370,21 @@ class TestSpecApprovalState(unittest.TestCase):
 
     def test_missing_spec_file_has_no_digest_and_is_not_approved(self):
         self.assertEqual(ws.spec_approval_state(self.DECISIONS, "SPEC-E02", "")[0], "CHANGED_AFTER_APPROVAL")
+
+    def test_hash_decision_id_requires_digest_and_never_counts_as_legacy(self):
+        text = (
+            "### DEC-AW-20261220-a1b2 — Approval of SPEC-E10 (Gate A)\n"
+            "- **Decision**: APPROVED with `spec_content_sha256: " + "5" * 64 + "`.\n\n"
+            "### DEC-AW-20261220-0001 — Approval of SPEC-E11 (Gate A)\n"
+            "- **Decision**: APPROVED without digest.\n\n"
+            "### DEC-AW-20261220-a1b2c — Approval of SPEC-E12 (Gate A)\n"
+            "- **Decision**: malformed 5-hex id should be ignored.\n"
+        )
+        self.assertEqual(ws.spec_approval_state(text, "SPEC-E10", "5" * 64), ("BOUND", "DEC-AW-20261220-a1b2"))
+        self.assertEqual(ws.spec_approval_state(text, "SPEC-E10", self.OTHER), ("CHANGED_AFTER_APPROVAL", "DEC-AW-20261220-a1b2"))
+        self.assertEqual(ws.spec_approval_state(text, "SPEC-E11", self.OTHER), ("UNBOUND_AFTER_BINDING", "DEC-AW-20261220-0001"))
+        self.assertEqual(ws.spec_approval_state(text, "SPEC-E12", self.OTHER), ("NOT_APPROVED", ""))
+        self.assertEqual(ws.find_digest_binding(text, "spec", "5" * 64), "DEC-AW-20261220-a1b2")
 
 
 class TestPlanHeader(unittest.TestCase):

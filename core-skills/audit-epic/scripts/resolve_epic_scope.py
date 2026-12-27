@@ -52,52 +52,53 @@ def validate_epic_id(epic_id: str) -> bool:
     return bool(re.match(r"^E\d{2}$", epic_id))
 
 
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def _strip_md_links(text: str) -> str:
+    """Replace markdown hyperlinks `[label](target)` with `label`."""
+    return _MD_LINK_RE.sub(r"\1", text)
+
+
 def parse_epic_tasks(tasks_file: Path, epic_id: str) -> list[dict]:
-    """Parse all tasks under the ## <EPIC-ID> section of TASKS.md."""
+    """Parse all tasks belonging to `epic_id` anywhere in TASKS.md.
+
+    Works across legacy `## E<XX>` sections, Sprint-grouped `## Sprint 1..8`
+    sections, and collapsible `<details>` Pre-S1 DONE tables. Matches only
+    column 1 (`Task` cell) so `Depends on` references never falsely match.
+    """
     if not tasks_file.is_file():
         return []
 
+    target_prefix = f"TASK-{epic_id.strip().upper()}-"
     content = tasks_file.read_text(encoding="utf-8")
-    lines = content.splitlines()
-
-    in_target_epic = False
     tasks = []
 
-    for line in lines:
+    for line in content.splitlines():
         stripped = line.strip()
-        if stripped.startswith("## "):
-            header = stripped[3:].strip()
-            # E.g. "## E01 — Authentication and session"
-            if header.startswith(epic_id) or f" {epic_id} " in f" {header} ":
-                in_target_epic = True
-            else:
-                if in_target_epic:
-                    break  # Reached next section
+        if not stripped.startswith("|"):
             continue
-
-        if not in_target_epic:
+        raw_parts = stripped.split("|")[1:-1] if stripped.endswith("|") else stripped.split("|")[1:]
+        parts = [p.strip() for p in raw_parts]
+        if len(parts) < 7:
             continue
-
-        # Look for table rows: | TASK-E01-001 | ... |
-        if f"| TASK-{epic_id}-" in stripped:
-            parts = [p.strip() for p in stripped.split("|")]
-            parts = [p for p in parts if p]
-            if len(parts) >= 7:
-                tasks.append(
-                    {
-                        "task_id": parts[0],
-                        "repo_column": parts[1],
-                        "description": parts[2],
-                        "depends_on": parts[3] if len(parts) > 3 else "",
-                        "spec": parts[4] if len(parts) > 4 else "",
-                        "gate": parts[5] if len(parts) > 5 else "",
-                        "status": parts[6] if len(parts) > 6 else "",
-                        "lead": parts[7] if len(parts) > 7 else "",
-                        "assignee": parts[8] if len(parts) > 8 else "",
-                        "branch": parts[10] if len(parts) > 10 else "",
-                        "audit_status": parts[11] if len(parts) > 11 else "",
-                    }
-                )
+        if not parts[0].upper().startswith(target_prefix):
+            continue
+        tasks.append(
+            {
+                "task_id": parts[0],
+                "repo_column": parts[1],
+                "description": parts[2],
+                "depends_on": _strip_md_links(parts[3]),
+                "spec": _strip_md_links(parts[4]),
+                "gate": parts[5],
+                "status": parts[6],
+                "lead": parts[7] if len(parts) > 7 else "",
+                "assignee": parts[8] if len(parts) > 8 else "",
+                "branch": parts[10] if len(parts) > 10 else "",
+                "audit_status": parts[11] if len(parts) > 11 else "",
+            }
+        )
 
     return tasks
 

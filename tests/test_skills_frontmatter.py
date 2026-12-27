@@ -9,22 +9,27 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = REPO_ROOT.parent
 
 
+SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+
+
 class TestSkillsFrontmatterAndSafety(unittest.TestCase):
     def setUp(self):
         self.skills_dir = REPO_ROOT / "core-skills"
         self.manifest_file = REPO_ROOT / "MANIFEST.json"
 
     def test_manifest_structure(self):
-        """Test that MANIFEST.json exists and indexes all core skills."""
+        """Test that MANIFEST.json exists and indexes all core skills with valid SemVer."""
         self.assertTrue(self.manifest_file.is_file())
         with open(self.manifest_file, "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
         self.assertEqual(manifest["name"], "Smart5-Skill")
+        self.assertRegex(manifest.get("version", ""), SEMVER_RE, "MANIFEST.json top-level version must be valid SemVer")
         skill_names = [s["name"] for s in manifest["skills"]]
         expected_skills = [
             "pick-task",
             "audit-task",
+            "audit-epic",
             "safe-git-pr",
             "jira-sync",
             "find-skill",
@@ -35,12 +40,24 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
             "project-skill-creator",
             "auto-task",
             "ba-forge",
+            "create-task",
+            "review-pr",
         ]
         for exp in expected_skills:
             self.assertIn(exp, skill_names)
+        for entry in manifest["skills"]:
+            self.assertRegex(
+                entry.get("version", ""),
+                SEMVER_RE,
+                f"MANIFEST.json skill '{entry['name']}' must have valid SemVer version",
+            )
 
     def test_skills_frontmatter_integrity(self):
-        """Test that every core skill has valid SKILL.md with proper name and description."""
+        """Test that every core skill has valid SKILL.md with proper name, description, and matching SemVer."""
+        with open(self.manifest_file, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+        manifest_versions = {s["name"]: s.get("version", "") for s in manifest["skills"]}
+
         for skill_dir in self.skills_dir.iterdir():
             if not skill_dir.is_dir():
                 continue
@@ -59,6 +76,18 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
             self.assertIsNotNone(name_match, f"Missing 'name:' in frontmatter of {skill_dir.name}")
             self.assertEqual(name_match.group(1), skill_dir.name)
 
+            # Version check matching MANIFEST.json
+            version_match = re.search(r'^version:\s*["\']?([^"\'\s]+)["\']?', frontmatter, re.MULTILINE)
+            self.assertIsNotNone(version_match, f"Missing 'version:' in frontmatter of {skill_dir.name}")
+            skill_version = version_match.group(1)
+            self.assertRegex(skill_version, SEMVER_RE, f"Invalid SemVer '{skill_version}' in {skill_dir.name}")
+            self.assertIn(skill_dir.name, manifest_versions, f"Skill {skill_dir.name} missing from MANIFEST.json")
+            self.assertEqual(
+                skill_version,
+                manifest_versions[skill_dir.name],
+                f"Version mismatch for {skill_dir.name}: SKILL.md={skill_version}, MANIFEST.json={manifest_versions[skill_dir.name]}",
+            )
+
             # Description check
             self.assertIn("description:", frontmatter)
 
@@ -67,6 +96,7 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
         non_jira_skills = [
             "pick-task",
             "audit-task",
+            "audit-epic",
             "safe-git-pr",
             "code-audit",
             "code-review",
@@ -76,6 +106,8 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
             "project-skill-creator",
             "auto-task",
             "ba-forge",
+            "create-task",
+            "review-pr",
         ]
         for skill_name in non_jira_skills:
             s_dir = self.skills_dir / skill_name

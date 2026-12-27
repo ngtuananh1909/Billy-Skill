@@ -1,5 +1,6 @@
 ---
 name: auto-task
+version: "2.0.0"
 description: "Scan tasks owned by the local member (.agent/member.local.yaml) whose dependencies are DONE, and orchestrate pick-task -> independent audit-task -> safe-git-pr. Pauses between tasks by default; --auto loops after PR merge confirmation while preserving Gate A, Gate B, and 2-turn PR gates. Supports --dry-run and --epic <E??>."
 compatibility: "Requires Python 3.10+, git, and a project workspace configured via .agent/team.yaml."
 ---
@@ -30,7 +31,14 @@ compatibility: "Requires Python 3.10+, git, and a project workspace configured v
 
 ## Workflow
 
-### Step 0: Project & Team Config Gate (No Silent Fallback)
+### Step 0: Skill Version Gate & Project/Team Config Gate (No Silent Fallback)
+0. **Version Gate (v2.0.0)**: Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+   ```bash
+   python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill auto-task --installed-skill-md <skill-root>/SKILL.md
+   ```
+   On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+   - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese 3-part updates and **Vấn đề → 3 hướng A/B/C → Đề xuất** questions.
+   - Supports `--epic ADHOC` to scan ad-hoc tasks (`TASK-{AD,BUG,HF,CH}-YYYYMMDD-<hex4>`) created via `create-task`.
 1. Check `<workspace-root>/.agent/team.yaml`.
 2. If `.agent/team.yaml` is missing (or `scan_tasks.py` returns `MISSING_TEAM_CONFIG`):
    - **STOP** and NEVER silently fall back to Smart5.
