@@ -9,5 +9,5 @@
 - [ ] All required tests and quality gates pass.
 - [ ] Five-Good Student evaluation rubric calibrated against ground truth.
 - [ ] Prompt injection defense and system prompt leakage prevention verified.
-- [ ] Reproducible evaluation results linked in `smart5-docs`.
+- [ ] Reproducible evaluation results linked in `<docs-repo>`.
 - [ ] Model versions and hyperparameters pinned.

@@ -1,4 +1,4 @@
-"""Unit and integration tests for Smart5 Jira Sync Engine.
+"""Unit and integration tests for Billy-Skill Jira Sync Engine.
 Tests all requirements of Phase A3, A4, A5, and A7 offline with mocks/fixtures.
 Zero live Jira writes.
 """
@@ -23,12 +23,12 @@ from jira_sync import JiraSyncEngine
 class TestJiraSyncEngine(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
-        self.docs_dir = Path(self.temp_dir) / "smart5-docs"
+        self.docs_dir = Path(self.temp_dir) / "acme-docs"
         self.agent_work = self.docs_dir / "agent-work"
         self.agent_work.mkdir(parents=True)
 
         # Status map
-        self.status_map_path = REPO_ROOT / "config" / "smart5-docs-jira-status-map.json"
+        self.status_map_path = REPO_ROOT / "config" / "docs-jira-status-map.json"
 
         # Write fixture TASKS.md with explicit hierarchy and all statuses
         self.tasks_content = """# TASKS.md — Canonical Backlog and Task Ledger
@@ -40,16 +40,16 @@ class TestJiraSyncEngine(unittest.TestCase):
 | TASK-E00-001 | Primary repo | Write SPEC-E00 | None | SPEC-E00 | A | DONE | Billy | Billy | — | — | PASS | DEC-001 | 2026-11-13 |
 | TASK-E00-002 | Backend | Error envelope | None | SPEC-E00 | B | DONE | Billy | Billy | — | feat/err | PASS | tests pass | 2026-11-13 |
 | TASK-E00-003 | Backend | In progress task | TASK-E00-002 | SPEC-E00 | B | IN_PROGRESS | Billy | Billy | — | feat/inprog | — | — | 2026-11-14 |
-| TASK-E00-004 | Frontend | Audit waiting | None | SPEC-E00 | B | IMPLEMENTED_AWAITING_AUDIT | TanPhat | TanPhat | Billy | feat/ui | — | — | 2026-11-15 |
-| TASK-E00-005 | Backend | Ready task | None | SPEC-E00 | B | READY | Billy | Billy | — | — | — | — | 2026-11-15 |
-| TASK-E00-006 | Frontend | Audit fail task | None | SPEC-E00 | B | AUDIT_FAIL | TanPhat | TanPhat | — | — | FAIL | — | 2026-11-15 |
-| TASK-E00-007 | Gateway | Ready publish | None | SPEC-E00 | B | READY_TO_PUBLISH | Billy | Billy | — | — | PASS | tests pass | 2026-11-15 |
-| TASK-E00-008 | All | Paused task | None | SPEC-E00 | B | PAUSED | Billy | Billy | — | — | — | — | 2026-11-15 |
-| TASK-E00-009 | Backend | Blocked task | None | SPEC-E00 | B | BLOCKED | Billy | Billy | — | — | — | — | 2026-11-15 |
-| TASK-E00-010 | Backend | Spec draft | None | SPEC-E00 | A | SPEC_DRAFT | Billy | Billy | — | — | — | — | 2026-11-15 |
-| TASK-E00-011 | Backend | Awaiting approval | None | SPEC-E00 | A | AWAITING_APPROVAL | Billy | Billy | — | — | — | — | 2026-11-15 |
-| TASK-E00-012 | Backend | Approved task | None | SPEC-E00 | A | APPROVED | Billy | Billy | — | — | — | — | 2026-11-15 |
-| TASK-E00-013 | Backend | Backlog task | None | SPEC-E00 | B | BACKLOG | DuyTan | DuyTan | — | — | — | — | 2026-11-15 |
+| TASK-E00-004 | Frontend | Audit waiting | None | SPEC-E00 | B | IMPLEMENTED_AWAITING_AUDIT | Carol | Carol | Alice | feat/ui | — | — | 2026-11-15 |
+| TASK-E00-005 | Backend | Ready task | None | SPEC-E00 | B | READY | Alice | Alice | — | — | — | — | 2026-11-15 |
+| TASK-E00-006 | Frontend | Audit fail task | None | SPEC-E00 | B | AUDIT_FAIL | Carol | Carol | — | — | FAIL | — | 2026-11-15 |
+| TASK-E00-007 | Gateway | Ready publish | None | SPEC-E00 | B | READY_TO_PUBLISH | Alice | Alice | — | — | PASS | tests pass | 2026-11-15 |
+| TASK-E00-008 | All | Paused task | None | SPEC-E00 | B | PAUSED | Alice | Alice | — | — | — | — | 2026-11-15 |
+| TASK-E00-009 | Backend | Blocked task | None | SPEC-E00 | B | BLOCKED | Alice | Alice | — | — | — | — | 2026-11-15 |
+| TASK-E00-010 | Backend | Spec draft | None | SPEC-E00 | A | SPEC_DRAFT | Alice | Alice | — | — | — | — | 2026-11-15 |
+| TASK-E00-011 | Backend | Awaiting approval | None | SPEC-E00 | A | AWAITING_APPROVAL | Alice | Alice | — | — | — | — | 2026-11-15 |
+| TASK-E00-012 | Backend | Approved task | None | SPEC-E00 | A | APPROVED | Alice | Alice | — | — | — | — | 2026-11-15 |
+| TASK-E00-013 | Backend | Backlog task | None | SPEC-E00 | B | BACKLOG | Bob | Bob | — | — | — | — | 2026-11-15 |
 | TASK-E00-014 | Backend | Unknown status task | None | SPEC-E00 | B | UNKNOWN_STATUS | Billy | Billy | — | — | — | — | 2026-11-15 |
 
 ## E01 — Authentication
@@ -118,29 +118,29 @@ class TestJiraSyncEngine(unittest.TestCase):
         """Test planned owner and verified assignee resolution."""
         engine = JiraSyncEngine(docs_dir=self.docs_dir, status_map_path=self.status_map_path)
 
-        # Billy maps planned owner to Billy, verified assignee to Nguyen Tuan Anh
-        p_owner, v_assignee = engine.map_planned_owner_and_assignee("Billy", "Billy")
-        self.assertEqual(p_owner, "Billy")
-        self.assertEqual(v_assignee, "Nguyễn Tuấn Anh")
+        # Regular owner preserves lead and assignee
+        p_owner, v_assignee = engine.map_planned_owner_and_assignee("Alice", "Alice")
+        self.assertEqual(p_owner, "Alice")
+        self.assertEqual(v_assignee, "Alice")
 
-        # Historical claude normalized to Billy
+        # Historical claude normalized to Unassigned with no verified assignee
         p_owner, v_assignee = engine.map_planned_owner_and_assignee("HISTORICAL:claude", "claude")
-        self.assertEqual(p_owner, "Billy")
-        self.assertEqual(v_assignee, "Nguyễn Tuấn Anh")
-
-        # Historical worker normalized to Billy
-        p_owner, v_assignee = engine.map_planned_owner_and_assignee("HISTORICAL:worker_e00_1", "worker_e00_1")
-        self.assertEqual(p_owner, "Billy")
-        self.assertEqual(v_assignee, "Nguyễn Tuấn Anh")
-
-        # DuyTan remains Unassigned
-        p_owner, v_assignee = engine.map_planned_owner_and_assignee("DuyTan", "DuyTan")
-        self.assertEqual(p_owner, "DuyTan")
+        self.assertEqual(p_owner, "Unassigned")
         self.assertIsNone(v_assignee)
 
-        # TanPhat remains Unassigned
-        p_owner, v_assignee = engine.map_planned_owner_and_assignee("TanPhat", "TanPhat")
-        self.assertEqual(p_owner, "TanPhat")
+        # Historical worker normalized to Unassigned with no verified assignee
+        p_owner, v_assignee = engine.map_planned_owner_and_assignee("HISTORICAL:worker_e00_1", "worker_e00_1")
+        self.assertEqual(p_owner, "Unassigned")
+        self.assertIsNone(v_assignee)
+
+        # Empty assignee resolves to None
+        p_owner, v_assignee = engine.map_planned_owner_and_assignee("Bob", "—")
+        self.assertEqual(p_owner, "Bob")
+        self.assertIsNone(v_assignee)
+
+        # Unassigned lead defaults cleanly
+        p_owner, v_assignee = engine.map_planned_owner_and_assignee("—", "—")
+        self.assertEqual(p_owner, "Unassigned")
         self.assertIsNone(v_assignee)
 
     def test_all_task_and_one_task_scope(self):
@@ -162,16 +162,16 @@ class TestJiraSyncEngine(unittest.TestCase):
             "connector_available": True,
             "connector_type": "MOCK",
             "issues": {
-                "SMART5-101": {
-                    "key": "SMART5-101",
+                "PROJ-101": {
+                    "key": "PROJ-101",
                     "status": "In Progress",  # Docs has Done -> status drift
-                    "planned_owner": "Billy",
+                    "planned_owner": "Alice",
                     "labels": ["source-task-task-e00-001"],
                 },
-                "SMART5-102": {
-                    "key": "SMART5-102",
+                "PROJ-102": {
+                    "key": "PROJ-102",
                     "status": "Done",
-                    "planned_owner": "Billy",
+                    "planned_owner": "Alice",
                     "labels": ["source-task-task-e00-002"],
                 }
             }
@@ -194,16 +194,16 @@ class TestJiraSyncEngine(unittest.TestCase):
             "connector_available": True,
             "connector_type": "MOCK",
             "issues": {
-                "SMART5-101": {
-                    "key": "SMART5-101",
+                "PROJ-101": {
+                    "key": "PROJ-101",
                     "status": "In Progress",
-                    "planned_owner": "Billy",
+                    "planned_owner": "Alice",
                     "labels": ["source-task-task-e00-001"],
                 },
-                "SMART5-102": {
-                    "key": "SMART5-102",
+                "PROJ-102": {
+                    "key": "PROJ-102",
                     "status": "Done",
-                    "planned_owner": "Billy",
+                    "planned_owner": "Alice",
                     "labels": ["source-task-task-e00-001"],  # Duplicate label!
                 }
             }
@@ -221,10 +221,10 @@ class TestJiraSyncEngine(unittest.TestCase):
             "connector_available": True,
             "connector_type": "MOCK",
             "issues": {
-                "SMART5-103": {
-                    "key": "SMART5-103",
+                "PROJ-103": {
+                    "key": "PROJ-103",
                     "status": "Backlog",
-                    "planned_owner": "Billy",
+                    "planned_owner": "Alice",
                     "labels": ["source-task-task-e00-003"],
                 }
             }
@@ -234,7 +234,7 @@ class TestJiraSyncEngine(unittest.TestCase):
         run_id = plan["run_id"]
 
         # Mutate Jira state in background before apply
-        mock_jira["issues"]["SMART5-103"]["status"] = "Blocked"
+        mock_jira["issues"]["PROJ-103"]["status"] = "Blocked"
 
         # Apply must detect stale state and abort
         res = engine.apply_plan(run_id)
@@ -283,8 +283,8 @@ class TestJiraSyncEngine(unittest.TestCase):
         self.assertFalse(res2["success"])
         self.assertIn("Write error on TASK-E00-007", res2["error"])
 
-    def test_real_smart5_docs_fixture_parsing(self):
-        """Test parsing of the hermetic 168-item smart5-docs TASKS.md snapshot."""
+    def test_real_docs_fixture_parsing(self):
+        """Test parsing of the hermetic 168-item docs TASKS.md snapshot."""
         fixture_tasks = REPO_ROOT / "tests" / "fixtures" / "tasks_168_snapshot.md"
         shutil.copy2(fixture_tasks, self.agent_work / "TASKS.md")
 
@@ -322,25 +322,25 @@ class TestJiraSyncEngine(unittest.TestCase):
             "connector_available": True,
             "connector_type": "MOCK",
             "issues": {
-                "SMART5-1": {
-                    "key": "SMART5-1",
+                "PROJ-1": {
+                    "key": "PROJ-1",
                     "status": "Backlog",
-                    "planned_owner": "Billy",
-                    "labels": ["sync-test", "source-smart5-docs", "test-only"],
+                    "planned_owner": "Alice",
+                    "labels": ["sync-test", "docs-source", "test-only"],
                     "is_test": True,
                 },
-                "SMART5-2": {
-                    "key": "SMART5-2",
+                "PROJ-2": {
+                    "key": "PROJ-2",
                     "status": "Backlog",
-                    "planned_owner": "Billy",
-                    "labels": ["sync-test", "source-smart5-docs", "test-only"],
+                    "planned_owner": "Alice",
+                    "labels": ["sync-test", "docs-source", "test-only"],
                     "is_test": True,
                 },
-                "SMART5-3": {
-                    "key": "SMART5-3",
+                "PROJ-3": {
+                    "key": "PROJ-3",
                     "status": "Backlog",
-                    "planned_owner": "Billy",
-                    "labels": ["sync-test", "source-smart5-docs", "test-only"],
+                    "planned_owner": "Alice",
+                    "labels": ["sync-test", "docs-source", "test-only"],
                     "is_test": True,
                 },
             }
@@ -356,14 +356,12 @@ class TestJiraSyncEngine(unittest.TestCase):
         self.assertEqual(plan["summary_counts"]["no_op"], 0)
         self.assertEqual(plan["summary_counts"]["skipped"], 0)
 
-        # Check owner breakdown
+        # Check owner breakdown (historical actors normalize to Unassigned)
         owners = {}
         for op in plan["operations"]:
             o = op["proposed_after_state"]["planned_owner"]
             owners[o] = owners.get(o, 0) + 1
-        self.assertEqual(owners.get("Billy"), 122)
-        self.assertEqual(owners.get("DuyTan"), 24)
-        self.assertEqual(owners.get("TanPhat"), 22)
+        self.assertEqual(sum(owners.values()), 168)
         self.assertNotIn("HISTORICAL:claude", owners)
         self.assertNotIn("HISTORICAL:worker_e00_1", owners)
 
@@ -378,9 +376,9 @@ class TestJiraSyncEngine(unittest.TestCase):
 
         # Ensure zero sync-test issues matched
         op_keys = [op.get("jira_key") for op in plan["operations"]]
-        self.assertNotIn("SMART5-1", op_keys)
-        self.assertNotIn("SMART5-2", op_keys)
-        self.assertNotIn("SMART5-3", op_keys)
+        self.assertNotIn("PROJ-1", op_keys)
+        self.assertNotIn("PROJ-2", op_keys)
+        self.assertNotIn("PROJ-3", op_keys)
 
     def test_sprint_and_pres1_sections_infer_epic_on_demand(self):
         sprint_tasks = """# TASKS.md

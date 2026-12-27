@@ -8,7 +8,7 @@ This document outlines the transition from legacy task workflows to the approved
 
 1. **Authority Inversion Removed**:
    - In legacy proposals, Jira was considered the source of task state.
-   - **Current Model**: `smart5-docs` is the sole source of truth for task ID, explicit hierarchy (`E00`–`E17`), planned owner, and evidence. Jira is downstream.
+   - **Current Model**: `<docs-repo>` (declared in `.agent/team.yaml`) is the sole source of truth for task ID, explicit hierarchy (`E00`–`E17`), planned owner, and evidence. Jira is downstream.
 2. **Consolidation of Reconciliation**:
    - Legacy proposals had a separate `jira-reconcile` skill.
    - **Current Model**: Reconciliation is a native mode of `jira-sync`:
@@ -26,7 +26,7 @@ This document outlines the transition from legacy task workflows to the approved
 
 ## 2. Status Mapping Reference
 
-| smart5-docs Status | Jira Kanban Status | Notes |
+| `<docs-repo>` Status | Jira Kanban Status | Notes |
 | :--- | :--- | :--- |
 | `BACKLOG` | `Backlog` | Identified, not yet active |
 | `BLOCKED` | `Blocked` | Blocked on ambiguity or dependency |

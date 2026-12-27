@@ -81,8 +81,8 @@ class TestSummaryParsing(unittest.TestCase):
 class TestRedaction(unittest.TestCase):
     def test_url_password_is_masked(self):
         self.assertEqual(
-            pg.redact_url("postgresql+asyncpg://smart5:hunter2@127.0.0.1:5432/postgres"),
-            "postgresql+asyncpg://smart5:***@127.0.0.1:5432/postgres",
+            pg.redact_url("postgresql+asyncpg://postgres:hunter2@127.0.0.1:5432/postgres"),
+            "postgresql+asyncpg://postgres:***@127.0.0.1:5432/postgres",
         )
 
     def test_url_without_password_is_unchanged(self):
@@ -107,7 +107,7 @@ class RecordingPytest:
 
 
 class TestRunPgTests(unittest.TestCase):
-    URL = f"postgresql+asyncpg://smart5:{PASSWORD}@127.0.0.1:55001/postgres"
+    URL = f"postgresql+asyncpg://postgres:{PASSWORD}@127.0.0.1:55001/postgres"
 
     def run_with(self, runner, **kwargs):
         return pg.run_pg_tests(Path("/tmp/backend"), self.URL, runner=runner, secrets=[PASSWORD], **kwargs)
@@ -207,8 +207,8 @@ class TestThrowawayPostgres(unittest.TestCase):
     def test_starts_one_loopback_container_and_removes_it(self):
         docker = FakeDocker()
         with self.open(docker) as db:
-            self.assertEqual(db.url, f"postgresql+asyncpg://smart5:{PASSWORD}@127.0.0.1:55001/postgres")
-            self.assertTrue(db.container.startswith("smart5-pgtest-"))
+            self.assertEqual(db.url, f"postgresql+asyncpg://postgres:{PASSWORD}@127.0.0.1:55001/postgres")
+            self.assertTrue(db.container.startswith("billy-pgtest-"))
             self.assertEqual(db.secrets, [PASSWORD])
         run = docker.argv_of("run")[0]
         self.assertIn("127.0.0.1:55001:5432", run)
@@ -324,7 +324,7 @@ class TestCommandLine(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.backend = Path(self.tmp.name) / "smart5-backend"
+        self.backend = Path(self.tmp.name) / "acme-backend"
         self.backend.mkdir()
         self.bin = Path(self.tmp.name) / "bin"
         self.bin.mkdir()
@@ -367,7 +367,7 @@ class TestCommandLine(unittest.TestCase):
 
     def test_clean_run_with_a_supplied_url_exits_zero(self):
         write_fake_uv(self.bin, 'echo "667 passed in 20.00s"')
-        url = f"postgresql+asyncpg://smart5:{PASSWORD}@127.0.0.1:1/postgres"
+        url = f"postgresql+asyncpg://postgres:{PASSWORD}@127.0.0.1:1/postgres"
         result = self.run_cli(env_extra={"MIGRATION_DATABASE_URL": url})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PG EVIDENCE: OK", result.stdout)
@@ -375,7 +375,7 @@ class TestCommandLine(unittest.TestCase):
 
     def test_skipped_tests_exit_one_and_list_the_reasons(self):
         write_fake_uv(self.bin, 'echo "SKIPPED [1] tests/test_migrations.py:140: Database unreachable"; echo "626 passed, 41 skipped in 18.62s"')
-        url = f"postgresql+asyncpg://smart5:{PASSWORD}@127.0.0.1:1/postgres"
+        url = f"postgresql+asyncpg://postgres:{PASSWORD}@127.0.0.1:1/postgres"
         result = self.run_cli(env_extra={"MIGRATION_DATABASE_URL": url})
         self.assertEqual(result.returncode, 1)
         self.assertIn("PG EVIDENCE: FAIL", result.stdout)
@@ -384,7 +384,7 @@ class TestCommandLine(unittest.TestCase):
 
     def test_the_password_never_reaches_stdout_stderr_or_json(self):
         write_fake_uv(self.bin, 'echo "boom $MIGRATION_DATABASE_URL"; echo "1 failed, 2 passed in 1s"; exit 1')
-        url = f"postgresql+asyncpg://smart5:{PASSWORD}@127.0.0.1:1/postgres"
+        url = f"postgresql+asyncpg://postgres:{PASSWORD}@127.0.0.1:1/postgres"
         out = Path(self.tmp.name) / "result.json"
         result = self.run_cli("--json-out", str(out), env_extra={"MIGRATION_DATABASE_URL": url})
         self.assertEqual(result.returncode, 1)
@@ -394,7 +394,7 @@ class TestCommandLine(unittest.TestCase):
 
     def test_a_supplied_url_wins_over_the_start_container_flag(self):
         write_fake_uv(self.bin, 'echo "5 passed in 1s"')
-        url = f"postgresql+asyncpg://smart5:{PASSWORD}@127.0.0.1:1/postgres"
+        url = f"postgresql+asyncpg://postgres:{PASSWORD}@127.0.0.1:1/postgres"
         result = self.run_cli("--start-container", env_extra={"MIGRATION_DATABASE_URL": url})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("MIGRATION_DATABASE_URL", result.stdout)

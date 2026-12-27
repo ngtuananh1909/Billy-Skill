@@ -18,7 +18,7 @@ When dispatching `invoke_subagent` for `audit-task <TASK-ID>`:
 1. **Fresh Context & Read-Only Scope:** The subagent must not be the same context that wrote the implementation, and must not edit any production code.
 2. **Inputs Passed to Subagent:** `<TASK-ID>`, `<workspace-root>`, `<audit-task skill path>`, and the target repository commit SHAs from `TASKS.md`.
 3. **Subagent Deliverable:** Executes `audit_preflight.py`, `resolve_task_scope.py`, 22-domain & Developer Craftsmanship A–H inspection, quality-gate capture (`capture_command_evidence.py`), `validate_audit_evidence.py`, `derive_verdict.py`, and `render_audit_report.py`.
-4. **Main Agent Finalization:** Main agent runs (or verifies) `audit_runner.py --task-id <TASK-ID> --workspace <workspace-root> ...` to write the immutable `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/` directory and update `TASKS.md`.
+4. **Main Agent Finalization:** Main agent runs (or verifies) `audit_runner.py --task-id <TASK-ID> --workspace <workspace-root> ...` to write the immutable `<docs-repo>/agent-work/audits/<TASK-ID>/attempt-<NNN>/` directory and update `TASKS.md`.
 
 ## 3. `--auto` Merge-Wait Protocol
 
@@ -26,6 +26,6 @@ Because `mark_task_done.py` marks `TASKS.md` as `✅ DONE` on the task's feature
 1. After `safe-git-pr` Phase 2 returns the PR URL(s), pause and ask:
    > "Đã tạo PR cho `<TASK-ID>`. Khi anh merge PR vào `main` xong, nhắn em `tiếp tục` (hoặc `đã merge`) để em pull `main` và chạy task kế tiếp nhé."
 2. When the user confirms merge:
-   - Verify affected clean code repos and `smart5-docs` can switch to `main` and `git pull --ff-only origin main`.
-   - Confirm `<TASK-ID>` is `✅ DONE` in `smart5-docs/agent-work/TASKS.md` on `main` (if not yet merged, report and keep waiting rather than proceeding on stale state).
+   - Verify affected clean code repos and `<docs-repo>` can switch to `main` and `git pull --ff-only origin main`.
+   - Confirm `<TASK-ID>` is `✅ DONE` in `<docs-repo>/agent-work/TASKS.md` on `main` (if not yet merged, report and keep waiting rather than proceeding on stale state).
    - Re-run `scan_tasks.py` and continue the loop.

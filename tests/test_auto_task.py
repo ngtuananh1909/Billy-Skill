@@ -47,8 +47,22 @@ class TestAutoTaskScanner(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.ws = Path(self._tmp.name)
         (self.ws / ".agent").mkdir(parents=True)
-        (self.ws / "smart5-docs" / "agent-work" / "claims").mkdir(parents=True)
-        (self.ws / "smart5-docs" / "specs").mkdir(parents=True)
+        (self.ws / ".agent" / "team.yaml").write_text(
+            "project_name: Acme\n"
+            "project_slug: acme\n"
+            "topology: multi-repo\n"
+            "docs_root: acme-docs\n"
+            "repositories:\n"
+            "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+            "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+            "members:\n"
+            "  - member_id: billy\n    display_name: Billy\n    role: backend\n"
+            "  - member_id: bob\n    display_name: Bob\n    role: backend\n"
+            "  - member_id: carol\n    display_name: Carol\n    role: frontend\n",
+            encoding="utf-8",
+        )
+        (self.ws / "acme-docs" / "agent-work" / "claims").mkdir(parents=True)
+        (self.ws / "acme-docs" / "specs").mkdir(parents=True)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -68,13 +82,13 @@ class TestAutoTaskScanner(unittest.TestCase):
                 "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
             )
             parts.extend(r + "\n" for r in rows)
-        (self.ws / "smart5-docs" / "agent-work" / "TASKS.md").write_text("".join(parts), encoding="utf-8")
+        (self.ws / "acme-docs" / "agent-work" / "TASKS.md").write_text("".join(parts), encoding="utf-8")
 
     def write_questions(self, content: str):
-        (self.ws / "smart5-docs" / "agent-work" / "QUESTIONS.md").write_text(content, encoding="utf-8")
+        (self.ws / "acme-docs" / "agent-work" / "QUESTIONS.md").write_text(content, encoding="utf-8")
 
     def write_claim(self, task_id: str, member_id: str, status: str = "ACTIVE"):
-        (self.ws / "smart5-docs" / "agent-work" / "claims" / f"{task_id}.json").write_text(
+        (self.ws / "acme-docs" / "agent-work" / "claims" / f"{task_id}.json").write_text(
             json.dumps({"task_id": task_id, "member_id": member_id, "status": status}),
             encoding="utf-8",
         )
@@ -97,8 +111,8 @@ class TestAutoTaskScanner(unittest.TestCase):
                 [
                     make_row("TASK-E04-001", lead="Billy", assignee="billy"),
                     make_row("TASK-E04-002", lead="Billy", assignee="—"),
-                    make_row("TASK-E04-003", lead="Billy", assignee="TanPhat", support="Billy"),
-                    make_row("TASK-E04-004", lead="DuyTan", assignee="DuyTan", support="Billy"),
+                    make_row("TASK-E04-003", lead="Billy", assignee="Carol", support="Billy"),
+                    make_row("TASK-E04-004", lead="Bob", assignee="Bob", support="Billy"),
                 ],
             )
         ])
@@ -152,7 +166,7 @@ class TestAutoTaskScanner(unittest.TestCase):
             ),
             (
                 "E02 — RBAC",
-                [make_row("TASK-E02-001", status="✅ DONE"), make_row("TASK-E02-002", status="📥 BACKLOG", assignee="TanPhat")],
+                [make_row("TASK-E02-001", status="✅ DONE"), make_row("TASK-E02-002", status="📥 BACKLOG", assignee="Carol")],
             ),
             (
                 "E03 — Cycles",
@@ -218,7 +232,7 @@ class TestAutoTaskScanner(unittest.TestCase):
                 ],
             )
         ])
-        self.write_claim("TASK-E04-002", "duytan", "ACTIVE")
+        self.write_claim("TASK-E04-002", "bob", "ACTIVE")
         self.write_claim("TASK-E04-004", "billy", "ACTIVE")
         self.write_questions(
             "# QUESTIONS.md\n\n"

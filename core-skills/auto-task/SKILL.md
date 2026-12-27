@@ -34,14 +34,14 @@ compatibility: "Requires Python 3.10+, git, and a project workspace configured v
 ### Step 0: Skill Version Gate & Project/Team Config Gate (No Silent Fallback)
 0. **Version Gate (v2.0.0)**: Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
    ```bash
-   python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill auto-task --installed-skill-md <skill-root>/SKILL.md
+   python3 <skill-repo>/resources/scripts/check_skill_version.py --skill auto-task --installed-skill-md <skill-root>/SKILL.md
    ```
    On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
    - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese 3-part updates and **Vấn đề → 3 hướng A/B/C → Đề xuất** questions.
    - Supports `--epic ADHOC` to scan ad-hoc tasks (`TASK-{AD,BUG,HF,CH}-YYYYMMDD-<hex4>`) created via `create-task`.
 1. Check `<workspace-root>/.agent/team.yaml`.
 2. If `.agent/team.yaml` is missing (or `scan_tasks.py` returns `MISSING_TEAM_CONFIG`):
-   - **STOP** and NEVER silently fall back to Smart5.
+   - **STOP** and NEVER silently fall back to hardcoded project defaults.
    - Run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>` to inspect repos and docs on disk.
    - Ask the user to confirm `project_name`, `docs_root`, `kb_root` (optional), `topology`, `repositories` (`name`, `path`, `role`, `gates`), and `members` (`member_id`, `display_name`, `role`, `ai_agents`), then write `.agent/team.yaml` immediately.
 
@@ -76,7 +76,7 @@ Consult `references/workflow-state-machine.md` for exact transitions:
    - Once `pick-task` reaches `IMPLEMENTED_AWAITING_AUDIT`, continue directly to **Substep 2** below.
 2. **Independent Audit (`IMPLEMENTED_AWAITING_AUDIT`):**
    - Dispatch a fresh read-only subagent (`invoke_subagent`) to run the `audit-task <TASK-ID>` 7-phase verification against HEAD (strictly no production code edits by the auditor).
-   - Record the immutable attempt directory (`audit_runner.py` -> `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/`) and commit the `smart5-docs` audit checkpoint if required by `audit-task`.
+   - Record the immutable attempt directory (`audit_runner.py` -> `<docs-repo>/agent-work/audits/<TASK-ID>/attempt-<NNN>/`) and commit the `<docs-repo>` audit checkpoint if required by `audit-task`.
    - **On `AUDIT_FAIL`:** Loop back to **Substep 1** (`pick-task <TASK-ID>` remediation), which drafts a focused remediation plan and **STOPS at Gate B** for human approval.
    - **On `BLOCKED` or `STALE`:** Report the blocker/state mismatch and **STOP**.
    - **On `PASS` or `PASS_WITH_WARNINGS` (`READY_TO_PUBLISH`):** Continue to **Substep 3**.
@@ -88,4 +88,4 @@ Consult `references/workflow-state-machine.md` for exact transitions:
 ### Step 5: Between-Task Loop Gate
 - **Without `--auto`:** Report the completed PR URL(s) and **STOP**.
 - **With `--auto`:** Report the completed PR URL(s) and pause with a clear prompt asking the user to confirm once the PR(s) are merged into `main`.
-  - After the user confirms merge: verify `main` is updated (`git fetch origin && git checkout main && git pull --ff-only origin main` on `smart5-docs` and affected clean code repos), then return to **Step 2** for the next task.
+  - After the user confirms merge: verify `main` is updated (`git fetch origin && git checkout main && git pull --ff-only origin main` on `<docs-repo>` and affected clean code repos), then return to **Step 2** for the next task.

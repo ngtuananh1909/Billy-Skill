@@ -1,10 +1,21 @@
 # Changelog
 
-All notable changes to the Smart5 Agent Skills package are documented in this file.
+All notable changes to the Billy-Skill package are documented in this file.
 
 ---
 
-## [Unreleased]
+## [Unreleased] - 2026-12-27
+
+### Changed
+- **Rebrand & de-hardcode to `Billy-Skill`**:
+  - Renamed package metadata in `MANIFEST.json` and `plugin.json` (`Billy-Skill` / `billy-skill`, author/publisher `ngtuananh1909`, aligned `plugin.json` to `version: "2.0.0"` and all 15 core skills).
+  - Renamed `config/smart5-docs-jira-status-map.json` to `config/docs-jira-status-map.json` and `config/smart5-jira.example.yaml` to `config/jira-sync.example.yaml` with neutral placeholders.
+  - Updated installer/updater/uninstaller/verifier scripts (`.sh` and `.ps1`) to use `~/.local/state/billy-skill` (with legacy fallback to `~/.local/state/smart5-skills` on update/uninstall), read package version dynamically from `MANIFEST.json`, and keep `verify.ps1` synced with all 15 core skills.
+  - Neutralized hardcoded project/organization/person references in `resources/`, `templates/`, `config/rules/swarm-model-routing.md`, `antigravity-global-final/`, and root documentation.
+
+---
+
+## [Historical Unreleased]
 
 Workflow speedup for `pick-task` and `audit-task` (TASK-E00-013, DEC-AW-047). Quality gates are unchanged: the work moves earlier and shrinks for low-risk changes.
 

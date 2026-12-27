@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smart5 Agent Skills Cross-Platform Installer (Linux / macOS / Git Bash / WSL)
+# Billy-Skill Cross-Platform Installer (Linux / macOS / Git Bash / WSL)
 # Fully portable Bash 3.2+ compatible. Zero third-party dependencies.
 set -euo pipefail
 
@@ -127,7 +127,7 @@ for dest in "${CANDIDATE_DESTS[@]}"; do
 done
 
 echo "=========================================================="
-echo "   Smart5 Multi-Agent Skills Installer                    "
+echo "   Billy-Skill Multi-Agent Skills Installer               "
 echo "=========================================================="
 echo "Scope:         $SCOPE"
 echo "Target Agents: $TARGET_AGENT"
@@ -140,7 +140,7 @@ done
 echo ""
 
 TIMESTAMP="$(date -u +%Y%m%d-%H%M%S)"
-STATE_DIR="$USER_HOME/.local/state/smart5-skills"
+STATE_DIR="$USER_HOME/.local/state/billy-skill"
 BACKUP_DIR="$STATE_DIR/backups/$TIMESTAMP"
 STATE_FILE="$STATE_DIR/install-state.json"
 
@@ -262,10 +262,12 @@ for d in "${INSTALLED_DESTS[@]}"; do
 done
 JOINED_DESTS=$(IFS=, ; echo "${DEST_JSON_ENTRIES[*]}")
 
+PKG_VERSION="$(python3 -c "import json, sys; print(json.load(open(sys.argv[1])).get('version', 'unknown'))" "$SCRIPT_DIR/MANIFEST.json" 2>/dev/null || echo "unknown")"
+
 cat << EOF > "$STATE_FILE"
 {
   "installed_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "version": "1.0.0",
+  "version": "$PKG_VERSION",
   "source_directory": "$SCRIPT_DIR",
   "scope": "$SCOPE",
   "target_agent": "$TARGET_AGENT",

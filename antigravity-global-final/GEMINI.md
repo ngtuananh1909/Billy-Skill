@@ -33,7 +33,7 @@ Do NOT ask for confirmation before reading these specific low-sensitivity files.
 
 ## 3. Mandatory task lifecycle
 
-1. Read relevant global and project instructions, approved requirements, source docs, applicable skills and current code. Do not assume Smart5 paths exist in unrelated projects.
+1. Read relevant global and project instructions, approved requirements, source docs, applicable skills and current code. Do not assume project-specific docs paths exist in unrelated projects; read `.agent/team.yaml` when present.
 2. Classify implementation **complexity** and **risk** separately, then draft a complete spec (behavior, interfaces, edge cases, acceptance criteria, tests, risks) and an implementation plan (work units, dependencies, ownership, validation).
 3. Preserve **human approval Gate A (spec), Gate B (plan), and all existing task, audit, Git and publishing gates** where applicable. An approval authorizes only the explicitly covered task/batch and scope. Read-only planning may occur earlier; no code-writing worker starts early.
 4. After approval, implement using the canonical routing file. Use native `/swarm` only for useful independent work; never invent a custom `/swarm` skill or fill worker slots merely because they exist.

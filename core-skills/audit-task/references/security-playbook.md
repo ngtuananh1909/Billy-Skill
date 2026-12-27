@@ -1,4 +1,4 @@
-# Smart5 Security Audit Playbook & Fallback Policy
+# Security Audit Playbook & Fallback Policy
 
 This playbook defines the standardized procedure for **Phase 5 (Security Audit)** of the `/audit-task` workflow.
 
@@ -63,7 +63,7 @@ Before recommending or executing any external security analysis tool:
 6. **Dependencies**: Zero unapproved external dependencies.
 7. **Side Effects**: Zero disk mutation or external network transmission.
 8. **Security Status**: No reported CVEs.
-9. **Compatibility**: Runs in Smart5 Linux/WSL environment.
+9. **Compatibility**: Runs in the configured Linux/WSL development environment.
 10. **Decision**: Explicit human sign-off obtained in chat.
 
 ### The Mandatory Fallback Rule

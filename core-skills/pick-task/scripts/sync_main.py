@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Main branch synchronization and task branch setup helper for Smart5 pick-task workflow.
+"""Main branch synchronization and task branch setup helper for pick-task workflow.
 
 Enforces:
 1. Verifying clean worktree before syncing.
@@ -9,7 +9,7 @@ Enforces:
    `### DEC-AW-*` record of agent-work/DECISIONS.md (ledger_merge_guard.py).
 4. Auto-creating / checking out the task branch according to team convention:
    <member>-<YYYYMMDD>-<task_id> (or branching from existing task branch if present).
-5. Updating smart5-docs/agent-work/TASKS.md and CURRENT.md automatically.
+5. Updating <docs_root>/agent-work/TASKS.md and CURRENT.md automatically.
 6. Detecting divergence or conflicts and stopping immediately without destructive actions.
 """
 
@@ -117,7 +117,7 @@ def check_incoming_ledger(repo_dir: Path, local_sha: str, remote_sha: str, remot
         "records": [{"dec_id": f.record.dec_id, "title": f.record.title, "merge": f.merge, "parent": f.parent} for f in report.dropped],
         "message": (
             f"{remote}/{branch} has merge(s) that dropped {len(dropped)} record(s) of {LEDGER_FILE}: {'; '.join(dropped)}. "
-            f"Restore them on {branch} with an append-only commit and tell Billy; local {branch} was not moved."
+            f"Restore them on {branch} with an append-only commit and tell the Project Lead; local {branch} was not moved."
         ),
     }
 
@@ -146,7 +146,7 @@ def sync_repository_main(
             "message": f"Failed to get current branch: {err}",
         }
 
-    # 2. Check worktree cleanliness (exempt atomic claims in smart5-docs created during pick-task Step 3)
+    # 2. Check worktree cleanliness (exempt atomic claims in docs created during pick-task Step 3)
     code, status_out, _ = run_git(repo_dir, "status", "--porcelain")
     dirty_lines = [
         l for l in status_out.splitlines()
@@ -418,7 +418,7 @@ def setup_task_branch(
                 lines[row.line_index] = "|".join(parts)
                 tasks_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    # CURRENT.md is local-only state (gitignored since smart5-docs e2488aa) and absent in most clones.
+    # CURRENT.md is local-only state (typically gitignored) and absent in most clones.
     # Say so instead of skipping silently; the ledger in TASKS.md stays the authority.
     notices: list[str] = []
     if not current_file.is_file():
@@ -475,8 +475,8 @@ def main() -> int:
     parser.add_argument("--remote", default="origin", help="Git remote name (default: origin)")
     parser.add_argument("--branch", default="main", help="Base branch name (default: main)")
     parser.add_argument("--check-only", action="store_true", help="Only check synchronization status without pulling")
-    parser.add_argument("--task-id", default=None, help="Target Smart5 task ID to claim and setup branch for")
-    parser.add_argument("--member-id", default=None, help="Member ID claiming the task (defaults to member.local.yaml or billy)")
+    parser.add_argument("--task-id", default=None, help="Target task ID to claim and setup branch for")
+    parser.add_argument("--member-id", default=None, help="Member ID claiming the task (defaults to member.local.yaml)")
     parser.add_argument("--custom-branch", default=None, help="Optional custom branch name override")
 
     args = parser.parse_args()

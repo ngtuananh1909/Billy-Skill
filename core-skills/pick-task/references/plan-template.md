@@ -44,4 +44,4 @@ Branch `<member>-<YYYYMMDD>-<task-id>` in each repository. Governing SPEC: [SPEC
 [commands per repository; add the PostgreSQL run when `classify_change.py` says `requires_pg_evidence`]
 
 ## Approval
-Recorded in `smart5-docs/agent-work/DECISIONS.md` as `plan_content_sha256` after "Duyệt plan [TASK-ID]". This file holds no hash of itself and stays byte-identical after approval.
+Recorded in `<docs-repo>/agent-work/DECISIONS.md` as `plan_content_sha256` after "Duyệt plan [TASK-ID]". This file holds no hash of itself and stays byte-identical after approval.

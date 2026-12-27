@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "version": "1.1.0",
-  "project": "SMART5",
+  "project": "<PROJECT_KEY>",
   "project_id": "10001",
-  "workflow_scheme": "SMART5 Docs Mirror Scheme v1",
-  "workflow_name": "SMART5 Docs Mirror Workflow v1",
-  "authoritative_source": "smart5-docs",
-  "description": "Reviewed and versioned mapping between smart5-docs canonical task lifecycle states and Jira Kanban statuses. smart5-docs is the sole state authority; Jira is a synchronized mirror.",
+  "workflow_scheme": "Docs Mirror Scheme v1",
+  "workflow_name": "Docs Mirror Workflow v1",
+  "authoritative_source": "<docs-repo>",
+  "description": "Reviewed and versioned mapping between <docs-repo> canonical task lifecycle states and Jira Kanban statuses. <docs-repo> is the sole state authority; Jira is a synchronized mirror.",
   "canonical_docs_statuses": [
     "BACKLOG",
     "BLOCKED",

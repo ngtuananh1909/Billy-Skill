@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Smart5 Multi-Agent Skills Uninstaller for Windows (PowerShell 5.1+)
+  Billy-Skill Multi-Agent Skills Uninstaller for Windows (PowerShell 5.1+)
   Removes only manifest-owned skills installed by this package. Preserves unrelated skills.
 #>
 
@@ -20,8 +20,16 @@ if ($Help) {
 $UserHome = [System.Environment]::GetFolderPath('UserProfile')
 if (-not $UserHome) { $UserHome = $env:USERPROFILE }
 
-$StateDir = Join-Path $UserHome ".local\state\smart5-skills"
+$StateDir = Join-Path $UserHome ".local\state\billy-skill"
 $StateFile = Join-Path $StateDir "install-state.json"
+$LegacyStateDir = Join-Path $UserHome ".local\state\smart5-skills"
+$LegacyStateFile = Join-Path $LegacyStateDir "install-state.json"
+
+if (-not (Test-Path $StateFile) -and (Test-Path $LegacyStateFile)) {
+    Write-Host "[INFO] No state found at $StateFile; falling back to legacy state: $LegacyStateFile" -ForegroundColor Yellow
+    $StateDir = $LegacyStateDir
+    $StateFile = $LegacyStateFile
+}
 
 if (-not (Test-Path $StateFile)) {
     Write-Host "No install-state.json found at $StateFile. Nothing to uninstall."
@@ -42,7 +50,7 @@ $State = Get-Content -Path $StateFile -Raw | ConvertFrom-Json
 $Destinations = $State.installed_destinations
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   Smart5 Multi-Agent Skills Uninstaller (Windows)        " -ForegroundColor Cyan
+Write-Host "   Billy-Skill Multi-Agent Skills Uninstaller (Windows)   " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Dry Run: $(if ($DryRun) { 'YES (zero writes)' } else { 'NO' })"
 
@@ -65,7 +73,7 @@ foreach ($dest in $Destinations) {
 
 if (-not $DryRun) {
     Remove-Item -Path $StateFile -Force
-    Write-Host "`n[OK] Successfully uninstalled Smart5 skills and cleaned state file." -ForegroundColor Green
+    Write-Host "`n[OK] Successfully uninstalled Billy-Skill skills and cleaned state file." -ForegroundColor Green
 } else {
     Write-Host "`n[DRY-RUN] Complete. Zero files deleted." -ForegroundColor Green
 }

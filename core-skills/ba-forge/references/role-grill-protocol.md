@@ -36,7 +36,7 @@ Walk the decision tree in **frontier rounds** (ask only questions whose prerequi
 - Whether Stitch MCP UI generation is desired after spec verification
 
 ### Branch 4 — Project, Team & AI Agent Topology (Mandatory for `pick-task` / `audit-task` Sync)
-- **Project Identity:** Exact `project_name`, `project_slug`, and canonical docs root (`docs/ba` vs `smart5-docs`).
+- **Project Identity:** Exact `project_name`, `project_slug`, and canonical docs root (`docs/ba` vs `<docs-repo>`).
 - **Repository Topology:** Monorepo vs multi-repo names (e.g., `backend`, `frontend`, `ai`, `gateway`, `docs`).
 - **Team Roster:** How many people, each member's `member_id`, `display_name`, `role` (`Tech Lead | Backend | Frontend | AI Engineer | Mobile | QA | DevOps`), and owned repos/epics.
 - **AI Agents Used:** Which AI tools each member uses (`antigravity`, `claude`, `codex`, `cursor`, `gemini`) so `.agent/team.yaml` and `TEAM_AI_PLAYBOOK.md` configure everyone's workflow cleanly.

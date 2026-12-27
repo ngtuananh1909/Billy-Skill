@@ -28,7 +28,7 @@ ai_agent: "<antigravity | claude | codex | cursor | gemini>"
 ## Mandatory Scan-and-Ask Rule (Zero Silent Fallbacks)
 
 1. **If `.agent/team.yaml` is missing:**
-   - **NEVER silently fall back to Smart5 or assume repo/team names.**
+   - **NEVER silently fall back to hardcoded project defaults or assume repo/team names.**
    - Run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>` to inspect actual git repositories, docs directories, and frameworks on disk.
    - Ask the user to confirm `project_name`, `project_slug`, `docs_root`, `kb_root` (optional), `topology`, `repositories` (`name`, `path`, `role`, `gates`), and `members`, then write `.agent/team.yaml` immediately.
 2. **If `.agent/member.local.yaml` is missing (or lacks `project_name` / `member_id`):**

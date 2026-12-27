@@ -41,7 +41,7 @@ class TestInstallers(unittest.TestCase):
         self.assertIn("[DRY-RUN] Complete. Zero bytes written.", res.stdout)
 
         # Confirm no target dirs or state files created in fake home
-        state_dir = self.fake_home / ".local/state/smart5-skills"
+        state_dir = self.fake_home / ".local/state/billy-skill"
         self.assertFalse(state_dir.exists())
         self.assertFalse((self.fake_home / ".gemini").exists())
 
@@ -55,7 +55,7 @@ class TestInstallers(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
 
         # 2. Check state file
-        state_file = self.fake_home / ".local/state/smart5-skills/install-state.json"
+        state_file = self.fake_home / ".local/state/billy-skill/install-state.json"
         self.assertTrue(state_file.is_file())
         with open(state_file, "r", encoding="utf-8") as f:
             state = json.load(f)
@@ -113,7 +113,7 @@ class TestInstallers(unittest.TestCase):
         self.assertEqual(res2.returncode, 0, res2.stderr)
 
         # Check backup directory created
-        backup_root = self.fake_home / ".local/state/smart5-skills/backups"
+        backup_root = self.fake_home / ".local/state/billy-skill/backups"
         self.assertTrue(backup_root.is_dir())
         backups = list(backup_root.rglob("jira-sync"))
         self.assertGreaterEqual(len(backups), 1)
@@ -128,6 +128,28 @@ class TestInstallers(unittest.TestCase):
         # Verify unrelated custom skill is PRESERVED!
         self.assertTrue(custom_skill.is_dir())
         self.assertTrue((custom_skill / "SKILL.md").is_file())
+
+    def test_legacy_state_dir_fallback_on_update_and_uninstall(self):
+        """Legacy ~/.local/state/smart5-skills/install-state.json is read by update/uninstall."""
+        install_sh = REPO_ROOT / "install.sh"
+        update_sh = REPO_ROOT / "update.sh"
+        uninstall_sh = REPO_ROOT / "uninstall.sh"
+
+        # Install, then move state dir to legacy location
+        res = run_cmd("bash", str(install_sh), "--no-bmad", env=self.env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        new_state = self.fake_home / ".local/state/billy-skill"
+        legacy_state = self.fake_home / ".local/state/smart5-skills"
+        shutil.move(str(new_state), str(legacy_state))
+        self.assertFalse(new_state.exists())
+        self.assertTrue((legacy_state / "install-state.json").is_file())
+
+        u_dry = run_cmd("bash", str(update_sh), "--no-bmad", "--dry-run", env=self.env)
+        self.assertEqual(u_dry.returncode, 0, u_dry.stderr)
+
+        un_res = run_cmd("bash", str(uninstall_sh), env=self.env)
+        self.assertEqual(un_res.returncode, 0, un_res.stderr)
+        self.assertFalse((self.fake_home / ".gemini/config/skills/jira-sync").exists())
 
 
 if __name__ == "__main__":

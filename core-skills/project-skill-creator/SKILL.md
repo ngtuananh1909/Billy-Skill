@@ -13,7 +13,7 @@ compatibility: "Python 3.9+; optional web search or Vercel skills CLI for discov
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill project-skill-creator --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill project-skill-creator --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese approval checkpoints and 3-option questions.

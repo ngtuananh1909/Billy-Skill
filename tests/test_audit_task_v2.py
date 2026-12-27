@@ -1,4 +1,4 @@
-"""Comprehensive unit test suite for Smart5 audit-task v2 engine.
+"""Comprehensive unit test suite for Acme audit-task v2 engine.
 
 Covers all 25 test cases mandated in Section XII:
 1. Empty findings without evidence cannot PASS.
@@ -55,7 +55,7 @@ def create_full_valid_coverage() -> list[dict]:
                 "type": "domain_coverage",
                 "domain": d,
                 "status": "COVERED",
-                "evidence_refs": ["smart5-backend:app/modules/auth/models.py:10-50"],
+                "evidence_refs": ["acme-backend:app/modules/auth/models.py:10-50"],
                 "notes": "Verified SPEC-E01 traceability",
             })
         else:
@@ -82,13 +82,13 @@ class TestAuditTaskV2(unittest.TestCase):
             "target_sha": "abc1234567890",
             "is_eligible": True,
             "repositories": {
-                "smart5-backend": {
-                    "path": "../smart5-backend",
+                "acme-backend": {
+                    "path": "../acme-backend",
                     "target_sha": "abc1234567890",
                     "dirty": False,
                 }
             },
-            "changed_files": [{"repository": "smart5-backend", "path": "app/models.py"}],
+            "changed_files": [{"repository": "acme-backend", "path": "app/models.py"}],
         }
 
     # Case 1 & 2: Empty findings without evidence cannot PASS
@@ -141,7 +141,7 @@ class TestAuditTaskV2(unittest.TestCase):
         cmd_rec = {
             "type": "command_evidence",
             "command_id": "CMD-001",
-            "repository": "smart5-backend",
+            "repository": "acme-backend",
             "command": "uv run pytest",
             "exit_code": None,
         }
@@ -152,7 +152,7 @@ class TestAuditTaskV2(unittest.TestCase):
     # Case 8: SHA mismatch returns STALE
     def test_sha_mismatch_returns_stale(self):
         # Create git repo with different HEAD
-        backend_dir = self.ws / "smart5-backend"
+        backend_dir = self.ws / "acme-backend"
         backend_dir.mkdir()
         subprocess.run(["git", "init", "-b", "main"], cwd=backend_dir, capture_output=True, check=True)
         subprocess.run(["git", "config", "user.name", "T"], cwd=backend_dir, check=True)
@@ -169,7 +169,7 @@ class TestAuditTaskV2(unittest.TestCase):
     def test_dirty_working_tree_returns_blocked(self):
         manifest_dirty = dict(self.mock_manifest)
         manifest_dirty["repositories"] = {
-            "smart5-backend": {"dirty": True, "target_sha": "abc1234"}
+            "acme-backend": {"dirty": True, "target_sha": "abc1234"}
         }
         verdict, status, _ = derive_verdict(manifest_dirty, create_full_valid_coverage(), [])
         self.assertEqual(verdict, "BLOCKED")
@@ -246,7 +246,22 @@ class TestAuditTaskV2(unittest.TestCase):
     def _scope_workspace(self, repo_cell: str, spec_cell: str, status: str = "🧪 IMPLEMENTED_AWAITING_AUDIT") -> Path:
         """A workspace with a one-row ledger, a plan, and one git repository per name in repos_for()."""
         ws_root = self.ws / "scope-ws"
-        docs = ws_root / "smart5-docs"
+        (ws_root / ".agent").mkdir(parents=True)
+        (ws_root / ".agent" / "team.yaml").write_text(
+            "project_name: Acme\n"
+            "project_slug: acme\n"
+            "topology: multi-repo\n"
+            "docs_root: acme-docs\n"
+            "kb_root: acme-kb\n"
+            "repositories:\n"
+            "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+            "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+            "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+            "  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n"
+            "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n",
+            encoding="utf-8",
+        )
+        docs = ws_root / "acme-docs"
         (docs / "agent-work" / "plans").mkdir(parents=True)
         (docs / "specs").mkdir()
         (docs / "specs" / "SPEC-E00.md").write_text("# spec\n", encoding="utf-8")
@@ -256,13 +271,13 @@ class TestAuditTaskV2(unittest.TestCase):
             f"| TASK-E00-001 | {repo_cell} | Desc | None | {spec_cell} | B | {status} | Billy | billy | — | br | — | — | 2026-11-25 |\n",
             encoding="utf-8",
         )
-        for name in ("smart5-docs", "smart5-kb", "Smart5-Skill", "smart5-backend", "smart5-frontend"):
+        for name in ("acme-docs", "acme-kb", "Billy-Skill", "acme-backend", "acme-frontend"):
             repo = ws_root / name
             repo.mkdir(exist_ok=True)
             subprocess.run(["git", "init", "-b", "main"], cwd=repo, capture_output=True, check=True)
             subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=repo, check=True)
-            (repo / ".gitignore").write_text("*\n!.gitignore\n" if name != "smart5-docs" else "", encoding="utf-8")
+            (repo / ".gitignore").write_text("*\n!.gitignore\n" if name != "acme-docs" else "", encoding="utf-8")
             subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-m", "init"], cwd=repo, capture_output=True, check=True)
         return ws_root
@@ -270,16 +285,16 @@ class TestAuditTaskV2(unittest.TestCase):
     def test_tooling_docs_kb_row_targets_all_three_repositories(self):
         from resolve_task_scope import resolve_scope
 
-        ws_root = self._scope_workspace("Tooling (Smart5-Skill) + Docs + KB", "—")
+        ws_root = self._scope_workspace("Tooling (Billy-Skill) + Docs + KB", "—")
         manifest = resolve_scope(ws_root, "TASK-E00-001")
         self.assertEqual(
-            sorted(manifest["repositories"]), ["Smart5-Skill", "smart5-docs", "smart5-kb"]
+            sorted(manifest["repositories"]), ["Billy-Skill", "acme-docs", "acme-kb"]
         )
 
     def test_dash_spec_cell_does_not_require_a_spec_file(self):
         from resolve_task_scope import resolve_scope
 
-        manifest = resolve_scope(self._scope_workspace("Tooling (Smart5-Skill)", "—"), "TASK-E00-001")
+        manifest = resolve_scope(self._scope_workspace("Tooling (Billy-Skill)", "—"), "TASK-E00-001")
         self.assertFalse(any("SPEC file missing" in r for r in manifest["ineligibility_reasons"]), manifest["ineligibility_reasons"])
         self.assertEqual(manifest["spec_sha256"], "")
 
@@ -300,13 +315,13 @@ class TestAuditTaskV2(unittest.TestCase):
     # Case 17: Multi-repository task resolves exact manifest
     def test_multi_repo_task_resolves_exact_shas(self):
         manifest = dict(self.mock_manifest)
-        manifest["repositories"]["smart5-frontend"] = {
-            "path": "../smart5-frontend",
+        manifest["repositories"]["acme-frontend"] = {
+            "path": "../acme-frontend",
             "target_sha": "def456",
             "dirty": False,
         }
         self.assertEqual(len(manifest["repositories"]), 2)
-        self.assertIn("smart5-frontend", manifest["repositories"])
+        self.assertIn("acme-frontend", manifest["repositories"])
 
     # Case 18: Scope creep repository detected
     def test_scope_creep_repo_detected(self):
@@ -315,7 +330,7 @@ class TestAuditTaskV2(unittest.TestCase):
             "severity": "P1",
             "domain": "Infra",
             "description": "Unauthorized change",
-            "location": "smart5-unregistered-repo:file.py:10",
+            "location": "acme-unregistered-repo:file.py:10",
         }]
         is_valid, errors = validate_evidence(self.mock_manifest, create_full_valid_coverage(), findings)
         self.assertFalse(is_valid)
@@ -356,7 +371,7 @@ class TestAuditTaskV2(unittest.TestCase):
         cmd_rec = {
             "type": "command_evidence",
             "command_id": "CMD-BE-TEST",
-            "repository": "smart5-backend",
+            "repository": "acme-backend",
             "command": "uv run pytest tests/auth",
             "exit_code": 0,
             "passed": 36,
@@ -427,13 +442,13 @@ class TestEvidenceRedaction(unittest.TestCase):
 
     def test_dsn_password_is_masked(self):
         for dsn in (
-            f"postgresql+asyncpg://smart5:{self.SECRET}@db:5432/smart5",
-            f"postgresql://smart5:p%40{self.SECRET}@localhost/smart5",
+            f"postgresql+asyncpg://dbuser:{self.SECRET}@db:5432/appdb",
+            f"postgresql://dbuser:p%40{self.SECRET}@localhost/appdb",
         ):
             with self.subTest(dsn=dsn):
                 clean, count = redact_sensitive_data(f"connecting to {dsn} now")
                 self.assertNotIn(self.SECRET, clean)
-                self.assertIn("://smart5:***@", clean)
+                self.assertIn("://dbuser:***@", clean)
                 self.assertEqual(count, 1)
         self.assertEqual(redact_sensitive_data("see https://example.org/path and git@github.com:org/repo"), ("see https://example.org/path and git@github.com:org/repo", 0))
 
@@ -448,8 +463,8 @@ class TestEvidenceRedaction(unittest.TestCase):
         from capture_command_evidence import capture_command
 
         evidence = self.root / "evidence.jsonl"
-        command = f"echo postgresql://smart5:{self.SECRET}@db/smart5"
-        record = capture_command(self.root, command, "CMD-PG", "smart5-backend", output_file=evidence)
+        command = f"echo postgresql://dbuser:{self.SECRET}@db/appdb"
+        record = capture_command(self.root, command, "CMD-PG", "acme-backend", output_file=evidence)
         self.assertEqual(record["exit_code"], 0)
         self.assertNotIn(self.SECRET, record["command"])
         self.assertEqual(record["redacted_tokens_count"], 2)
@@ -462,13 +477,13 @@ class TestEvidenceRedaction(unittest.TestCase):
         evidence = self.root / "evidence.jsonl"
         records = [
             {
-                "type": "command_evidence", "command_id": "CMD-PG", "repository": "smart5-backend",
-                "command": f"psql postgresql://smart5:{self.SECRET}@db/x", "commit_sha": "a" * 40, "exit_code": 0,
+                "type": "command_evidence", "command_id": "CMD-PG", "repository": "acme-backend",
+                "command": f"psql postgresql://dbuser:{self.SECRET}@db/x", "commit_sha": "a" * 40, "exit_code": 0,
                 "passed": 1, "failed": 0, "skipped": 0, "status": "EXECUTED",
             },
             {
                 "type": "domain_coverage", "domain": "Database & Migrations", "status": "COVERED",
-                "evidence_refs": ["smart5-backend:alembic/versions/0005.py:1-20"], "notes": f"ran with PGPASSWORD={self.SECRET}",
+                "evidence_refs": ["acme-backend:alembic/versions/0005.py:1-20"], "notes": f"ran with PGPASSWORD={self.SECRET}",
             },
         ]
         evidence.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
@@ -485,7 +500,7 @@ class TestEvidenceRedaction(unittest.TestCase):
             with self.subTest(file=name):
                 text = (attempt / name).read_text(encoding="utf-8")
                 self.assertNotIn(self.SECRET, text)
-        self.assertIn("smart5:***@", (attempt / "evidence.jsonl").read_text(encoding="utf-8"))
+        self.assertIn("dbuser:***@", (attempt / "evidence.jsonl").read_text(encoding="utf-8"))
         self.assertIn("CMD-PG", (attempt / "report.md").read_text(encoding="utf-8"))
 
 

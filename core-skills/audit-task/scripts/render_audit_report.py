@@ -65,7 +65,7 @@ def render_report(
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     repos_manifest = manifest.get("repositories", {})
-    repos_str = ", ".join(repos_manifest.keys()) if repos_manifest else "smart5-docs"
+    repos_str = ", ".join(repos_manifest.keys()) if repos_manifest else "docs"
     target_shas = [f"{r}={info.get('target_sha', '')[:8]}" for r, info in repos_manifest.items()]
     shas_str = ", ".join(target_shas) if target_shas else manifest.get("target_sha", "HEAD")
 
@@ -108,7 +108,7 @@ def render_report(
         f"| **Attempt Number** | {attempt_num:03d} |",
         "| **Schema Version** | `2` |",
         f"| **Audit Timestamp** | {now_utc} |",
-        "| **Auditor Identity** | Smart5 Senior Staff Auditor (autonomous read-only) |",
+        "| **Auditor Identity** | Senior Staff Auditor (autonomous read-only) |",
         f"| **Audited Target SHA(s)** | `{shas_str}` |",
         f"| **Affected Repositories** | {repos_str} |",
         *depth_row,
@@ -228,7 +228,7 @@ def render_report(
     ])
     command_records = [r for r in evidence_records if r.get("type") == "command_evidence"]
     if not command_records:
-        lines.append("| — | smart5-docs | No automated commands required for docs-only task | 0 | EXECUTED | 0/0/0 |")
+        lines.append("| — | docs | No automated commands required for docs-only task | 0 | EXECUTED | 0/0/0 |")
     else:
         for cmd in command_records:
             code = cmd.get("exit_code", 0)
@@ -243,7 +243,7 @@ def render_report(
         "## 7. Security Skill Mode and Publishing Notice",
         "",
         f"- **Security Skill Mode**: `{security_skill}` (built-in 22-domain security policies enforced).",
-        "- A verdict of PASS or PASS_WITH_WARNINGS never pushes or creates a pull request; publishing follows `safe-git-pr` and `smart5-docs/AGENTS.md` section 5.",
+        "- A verdict of PASS or PASS_WITH_WARNINGS never pushes or creates a pull request; publishing follows `safe-git-pr` and the project's git policy.",
         "",
     ])
     return "\n".join(lines)

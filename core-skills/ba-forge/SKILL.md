@@ -21,7 +21,7 @@ compatibility: "Portable across Antigravity, Cursor, Claude Code, Codex, and Gem
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill ba-forge --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill ba-forge --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and mention it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) — deliverables stay in 100% technical English; `/grill-me` chat summaries use **Đã chốt gì?** / **Sắp làm gì tiếp theo?** / **Cần bạn duyệt / Rủi ro?** and every open question uses **Vấn đề → 3 hướng A/B/C → Đề xuất**.
@@ -29,7 +29,7 @@ On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` 
 
 ## Non-Negotiable Rules
 
-1. **Input Immutability:** NEVER overwrite, rename, or delete the user's raw input files inside `docs/`. Write all normalized BA outputs to `docs/ba/` (or map cleanly to `smart5-docs/` only when operating in a Smart5 workspace with user approval).
+1. **Input Immutability:** NEVER overwrite, rename, or delete the user's raw input files inside `docs/`. Write all normalized BA outputs to `docs/ba/` (or map cleanly to `<docs-repo>/` when declared in `.agent/team.yaml` with user approval).
 2. **Bilingual Discipline:** Conduct `/grill-me` interviews, summaries, and approval gates in the **user's conversation language** (e.g., Vietnamese with English technical terms). **Once finalized, write 100% of generated deliverables (`PRD.md`, `FRD.md`, `MODULES_AND_PAGES.md`, `ARCHITECTURE_OUTLINE.md`, `SPEC-E[XX].md`, `TASKS.md`, `TRACEABILITY.md`, `DESIGN.md`, and per-task briefs) in English.**
 3. **Never Guess Business Logic:** If raw docs are silent or contradictory on permissions, flows, edge cases, team roster, or UI scope, resolve them explicitly during Phase 2 (`/grill-me`) before authoring specs or tasks.
 4. **Team & Project Portability:** Always capture `project_name`, repository topology, team members (`member_id`, `role`, `owned_areas`), and each member's AI agent (`Antigravity`, `Claude Code`, `Codex`, `Cursor`, `Gemini CLI`) into `.agent/team.yaml` so `pick-task`, `auto-task`, `audit-task`, and `audit-epic` work out-of-the-box for every team member. Never commit `.agent/member.local.yaml`.
@@ -59,7 +59,7 @@ Load `references/role-grill-protocol.md` and `references/templates-and-schemas.m
    - Exact `project_name` and `project_slug`.
    - Repository layout (`monorepo` vs `multi-repo` names such as `backend`, `frontend`, `ai`, `gateway`, `docs`).
    - Team size and member roster (`member_id`, `display_name`, `role`, `owned_repos`, `primary_ai_agent` among `antigravity | claude | codex | cursor | gemini`).
-   - Delivery preference (where `TASKS.md` lives: `docs/ba/agent-work/` or syncing into `smart5-docs/`).
+   - Delivery preference (where `TASKS.md` lives: `docs/ba/agent-work/` or syncing into `<docs-repo>/`).
 
 Confirm shared understanding before authoring Phase 3 documents.
 
@@ -113,5 +113,5 @@ Load `references/role-stitch-builder.md` and run after approval:
 
 - **`pick-task <TASK-ID>` / `auto-task`:** Reads `.agent/team.yaml` + `.agent/member.local.yaml` (with `project_name`) and executes directly against `TASKS.md` + `specs/SPEC-E[XX].md`.
 - **`audit-task` / `audit-epic`:** Validates implementation commits against the `FR-xxx`, `AC-xxx`, and `TRACEABILITY.md` generated here.
-- **`project-orchestrator`:** Can adopt `docs/ba/agent-work/` directly or sync into `smart5-docs/`.
+- **`project-orchestrator`:** Can adopt `docs/ba/agent-work/` directly or sync into `<docs-repo>/`.
 - **`stitch-design-taste`:** Provides the anti-slop visual ruleset used by `ba-module-spec` when generating `DESIGN.md`.

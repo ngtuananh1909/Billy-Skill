@@ -1,10 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "name": "smart5-agent-skills",
-  "displayName": "Smart5 Agent Skills",
-  "version": "1.0.0",
-  "description": "Standardized Multi-Agent Skills for Smart5 (NCKH-Ethostech)",
-  "publisher": "NCKH-Ethostech",
+  "name": "billy-skill",
+  "displayName": "Billy-Skill",
+  "version": "2.0.0",
+  "description": "Standardized multi-agent skills toolkit for docs-first development, quality gates, and safe publishing.",
+  "publisher": "ngtuananh1909",
   "engines": {
     "antigravity": ">=1.0.0",
     "claude": ">=1.0.0",
@@ -18,6 +18,7 @@
   "skills": [
     "core-skills/pick-task",
     "core-skills/audit-task",
+    "core-skills/audit-epic",
     "core-skills/safe-git-pr",
     "core-skills/jira-sync",
     "core-skills/find-skill",
@@ -26,6 +27,9 @@
     "core-skills/project-init",
     "core-skills/project-orchestrator",
     "core-skills/project-skill-creator",
-    "core-skills/auto-task"
+    "core-skills/auto-task",
+    "core-skills/ba-forge",
+    "core-skills/create-task",
+    "core-skills/review-pr"
   ]
 }

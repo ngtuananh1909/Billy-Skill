@@ -1,6 +1,6 @@
 # Windows Environment & PowerShell Guide
 
-This guide details usage, installation, and troubleshooting of Smart5 Agent Skills on **Windows 10/11** using **PowerShell 5.1+**, **PowerShell 7+**, and **Git Bash**.
+This guide details usage, installation, and troubleshooting of Billy-Skill Agent Skills on **Windows 10/11** using **PowerShell 5.1+**, **PowerShell 7+**, and **Git Bash**.
 
 ---
 

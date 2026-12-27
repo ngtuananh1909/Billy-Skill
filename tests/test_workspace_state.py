@@ -139,10 +139,16 @@ class TestLedgerRows(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             ws_dir = Path(tmp) / "ws"
-            (ws_dir / ".agent").mkdir(parents=True)
+            (ws_dir / ".agent").mkdir(parents=True, exist_ok=True)
             (ws_dir / ".agent" / "member.local.yaml").write_text("member_id: billy\n", encoding="utf-8")
-            tasks_file = ws_dir / "smart5-docs" / "agent-work" / "TASKS.md"
+            tasks_file = ws_dir / "acme-docs" / "agent-work" / "TASKS.md"
             tasks_file.parent.mkdir(parents=True)
+            (ws_dir / ".agent").mkdir(parents=True, exist_ok=True)
+            (ws_dir / ".agent" / "team.yaml").write_text(
+                "project_name: Acme\nproject_slug: acme\ntopology: multi-repo\ndocs_root: acme-docs\n"
+                "repositories:\n  - name: acme-docs\n    path: acme-docs\n    role: docs\n",
+                encoding="utf-8",
+            )
             tasks_file.write_text(
                 "\n".join(
                     [
@@ -240,30 +246,51 @@ class TestLedgerRows(unittest.TestCase):
 
 
 class TestRepoAndSpecCells(unittest.TestCase):
+    def _cfg(self) -> ws.ProjectConfig:
+        return ws.ProjectConfig(
+            project_name="Acme",
+            project_slug="acme",
+            topology="multi-repo",
+            docs_root="acme-docs",
+            docs_repo="acme-docs",
+            kb_root="acme-kb",
+            repositories=[
+                ws.RepoConfig(name="acme-backend", path="acme-backend", role="backend"),
+                ws.RepoConfig(name="acme-frontend", path="acme-frontend", role="frontend"),
+                ws.RepoConfig(name="acme-gateway", path="acme-gateway", role="gateway"),
+                ws.RepoConfig(name="acme-ai", path="acme-ai", role="ai"),
+                ws.RepoConfig(name="acme-docs", path="acme-docs", role="docs"),
+                ws.RepoConfig(name="acme-kb", path="acme-kb", role="kb"),
+                ws.RepoConfig(name="Billy-Skill", path="Billy-Skill", role="tooling"),
+            ],
+            source="team_yaml",
+        )
+
     def test_repos_for_real_ledger_values(self):
+        cfg = self._cfg()
         cases = {
-            "Backend": ["smart5-backend"],
-            "Frontend": ["smart5-frontend"],
-            "Gateway": ["smart5-gateway"],
-            "Backend+Frontend": ["smart5-backend", "smart5-frontend"],
-            "All": ["smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-AI", "smart5-docs"],
-            "Primary repo": ["smart5-docs"],
-            "KB (smart5-kb)": ["smart5-kb"],
-            "Tooling (Smart5-Skill)": ["Smart5-Skill"],
-            "Tooling (Smart5-Skill) + Docs + KB": ["smart5-docs", "smart5-kb", "Smart5-Skill"],
-            "AI": ["smart5-AI"],
-            "Gateway + Backend": ["smart5-backend", "smart5-gateway"],
-            "Primary repo + KB": ["smart5-docs", "smart5-kb"],
-            "Email": ["smart5-docs"],
-            "": ["smart5-docs"],
-            "Something unknown": ["smart5-docs"],
+            "Backend": ["acme-backend"],
+            "Frontend": ["acme-frontend"],
+            "Gateway": ["acme-gateway"],
+            "Backend+Frontend": ["acme-backend", "acme-frontend"],
+            "All": ["acme-backend", "acme-frontend", "acme-gateway", "acme-ai", "acme-docs", "Billy-Skill"],
+            "Primary repo": ["acme-docs"],
+            "KB (acme-kb)": ["acme-kb"],
+            "Tooling (Billy-Skill)": ["Billy-Skill"],
+            "Tooling (Billy-Skill) + Docs + KB": ["acme-docs", "acme-kb", "Billy-Skill"],
+            "AI": ["acme-ai"],
+            "Gateway + Backend": ["acme-backend", "acme-gateway"],
+            "Primary repo + KB": ["acme-kb"],
+            "Email": ["acme-docs"],
+            "": ["acme-docs"],
+            "Something unknown": ["acme-docs"],
         }
         for cell, expected in cases.items():
             with self.subTest(cell=cell):
-                self.assertEqual(sorted(ws.repos_for(cell)), sorted(expected))
+                self.assertEqual(sorted(ws.repos_for(cell, config=cfg)), sorted(expected))
 
     def test_all_is_matched_as_a_word_only(self):
-        self.assertEqual(ws.repos_for("Install"), ["smart5-docs"])
+        self.assertEqual(ws.repos_for("Install", config=self._cfg()), ["acme-docs"])
 
     def test_spec_ids_for_real_ledger_values(self):
         cases = {
@@ -393,10 +420,10 @@ class TestPlanHeader(unittest.TestCase):
             "---\n"
             "task_id: TASK-E00-013\n"
             "classification: HEAVY\n"
-            "repos: Smart5-Skill, smart5-docs\n"
-            "declared_files: Smart5-Skill:core-skills/**, smart5-docs:AGENTS.md\n"
+            "repos: Billy-Skill, acme-docs\n"
+            "declared_files: Billy-Skill:core-skills/**, acme-docs:AGENTS.md\n"
             "kb_impact: UPDATE_REQUIRED\n"
-            "kb_files: smart5-kb:GLOSSARY.md\n"
+            "kb_files: acme-kb:GLOSSARY.md\n"
             "new_dependencies: none\n"
             "pg_container: not_needed\n"
             "---\n\n# Plan\n"
@@ -405,10 +432,10 @@ class TestPlanHeader(unittest.TestCase):
         self.assertTrue(header.has_header)
         self.assertEqual(header.task_id, "TASK-E00-013")
         self.assertEqual(header.classification, "HEAVY")
-        self.assertEqual(header.repos, ["Smart5-Skill", "smart5-docs"])
-        self.assertEqual(header.declared_files, ["Smart5-Skill:core-skills/**", "smart5-docs:AGENTS.md"])
+        self.assertEqual(header.repos, ["Billy-Skill", "acme-docs"])
+        self.assertEqual(header.declared_files, ["Billy-Skill:core-skills/**", "acme-docs:AGENTS.md"])
         self.assertEqual(header.kb_impact, "UPDATE_REQUIRED")
-        self.assertEqual(header.kb_files, ["smart5-kb:GLOSSARY.md"])
+        self.assertEqual(header.kb_files, ["acme-kb:GLOSSARY.md"])
         self.assertEqual(header.new_dependencies, "none")
         self.assertEqual(header.pg_container, "not_needed")
 
@@ -591,12 +618,12 @@ class TestSemanticReviewFixes(unittest.TestCase):
             "---\n"
             "task_id: TASK-E00-001\n"
             "classification: MEDIUM   # from classify_change.py, never lower than the computed class\n"
-            "declared_files: [smart5-backend:app/a/**, smart5-backend:app/b.py]  # exact list\n"
+            "declared_files: [acme-backend:app/a/**, acme-backend:app/b.py]  # exact list\n"
             "---\n# plan\n"
         )
         header = ws.read_plan_header(text)
         self.assertEqual(header.classification, "MEDIUM")
-        self.assertEqual(header.declared_files, ["smart5-backend:app/a/**", "smart5-backend:app/b.py"])
+        self.assertEqual(header.declared_files, ["acme-backend:app/a/**", "acme-backend:app/b.py"])
 
     def test_a_hash_inside_a_value_without_leading_space_is_kept(self):
         header = ws.read_plan_header("---\ntask_id: T\ndeclared_files: a/b#c.py\n---\n")
@@ -604,11 +631,11 @@ class TestSemanticReviewFixes(unittest.TestCase):
 
     def test_merge_plan_headers_unions_scope_and_keeps_the_higher_class_and_impact(self):
         main = ws.read_plan_header("---\ntask_id: T\nclassification: MEDIUM\ndeclared_files: a/**\nkb_impact: NONE\n---\n")
-        extra = ws.read_plan_header("---\ntask_id: T\nclassification: HEAVY\ndeclared_files: b/**\nkb_files: smart5-kb:X.md\nkb_impact: UPDATE_REQUIRED\n---\n")
+        extra = ws.read_plan_header("---\ntask_id: T\nclassification: HEAVY\ndeclared_files: b/**\nkb_files: acme-kb:X.md\nkb_impact: UPDATE_REQUIRED\n---\n")
         merged = ws.merge_plan_headers([main, extra])
         self.assertEqual(merged.classification, "HEAVY")
         self.assertEqual(merged.declared_files, ["a/**", "b/**"])
-        self.assertEqual(merged.kb_files, ["smart5-kb:X.md"])
+        self.assertEqual(merged.kb_files, ["acme-kb:X.md"])
         self.assertEqual(merged.kb_impact, "UPDATE_REQUIRED")
         self.assertTrue(merged.has_header)
 

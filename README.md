@@ -1,17 +1,17 @@
-# Smart5 Multi-Agent Skills
+# Billy-Skill Multi-Agent Skills
 
-Standardized, portable agent skills toolkit for **Project Smart5** (NCKH-Ethostech), supporting Antigravity IDE, Claude Code, Cursor, Codex, and universal agent engines.
+Standardized, portable agent skills toolkit (**Billy-Skill**), supporting Antigravity IDE, Claude Code, Cursor, Codex, and universal agent engines.
 
 ---
 
 ## 1. Architectural Philosophy: Docs-First Jira Mirror
 
-Smart5 adopts a strict **Docs-First Architecture**:
+Billy-Skill adopts a strict **Docs-First Architecture**:
 
-1. **`smart5-docs` is the Single Canonical Source of Truth**:
-   - Task ID, summary, explicit hierarchy (`E00`–`E17`), planned owner, lifecycle status, and evidence originate and reside in `smart5-docs`.
+1. **The project docs repository (`<docs-repo>`, declared in `.agent/team.yaml`) is the Single Canonical Source of Truth**:
+   - Task ID, summary, explicit hierarchy (`E00`–`E17`), planned owner, lifecycle status, and evidence originate and reside in `<docs-repo>`.
 2. **Jira is a Downstream Synchronized Mirror**:
-   - Synchronization direction is strictly `smart5-docs -> Jira`.
+   - Synchronization direction is strictly `<docs-repo> -> Jira`.
    - Jira edits are never imported into documentation.
 3. **Skill Isolation & Non-Blocking Workflow**:
    - Only `jira-sync` interacts with Jira or Atlassian connectors.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Smart5 Multi-Agent Skills Verification for Windows (PowerShell 5.1+)
+  Billy-Skill Multi-Agent Skills Verification for Windows (PowerShell 5.1+)
 #>
 
 param(
@@ -34,11 +34,11 @@ if ($CheckVersion) {
 $UserHome = [System.Environment]::GetFolderPath('UserProfile')
 if (-not $UserHome) { $UserHome = $env:USERPROFILE }
 
-$StateDir = Join-Path $UserHome ".local\state\smart5-skills"
+$StateDir = Join-Path $UserHome ".local\state\billy-skill"
 $StateFile = Join-Path $StateDir "install-state.json"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   Smart5 Multi-Agent Skills Verification (Windows)       " -ForegroundColor Cyan
+Write-Host "   Billy-Skill Multi-Agent Skills Verification (Windows)  " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 $Destinations = @()

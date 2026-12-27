@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Atomic concurrency claim manager for Smart5 tasks.
+"""Atomic concurrency claim manager for project tasks.
 
 Prevents concurrent execution of the same task by multiple agents or team members.
 Uses atomic file creation (O_CREAT | O_EXCL) to guarantee single-claimant exclusivity.

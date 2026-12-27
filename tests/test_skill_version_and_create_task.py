@@ -53,7 +53,7 @@ def _write_fake_repo(root: Path, skill_name: str = "demo-skill", fm_version: str
     entry: dict[str, str] = {"name": skill_name, "path": f"core-skills/{skill_name}", "description": "Demo"}
     if mf_version is not None:
         entry["version"] = mf_version
-    manifest = {"name": "Smart5-Skill", "version": "2.0.0", "skills": [entry]}
+    manifest = {"name": "Billy-Skill", "version": "2.0.0", "skills": [entry]}
     (root / "MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return skill_dir / "SKILL.md"
 
@@ -291,7 +291,7 @@ class TestCreateTaskNewId(unittest.TestCase):
                 "--depends-on",
                 "TASK-E00-006",
                 "--assignee",
-                "tanphat",
+                "carol",
                 "--sprint",
                 "S1",
                 "--manual-test",

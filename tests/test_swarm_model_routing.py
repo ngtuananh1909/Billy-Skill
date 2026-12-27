@@ -306,15 +306,16 @@ class TestGlobalSwarmModelRouting(unittest.TestCase):
         finally:
             shutil.rmtree(temp_dir)
 
-    def test_12_safety_approval_gates_and_smart5_contract(self):
-        """Verify safety, approval gates, and Smart5 invariants in the canonical policy."""
+    def test_12_safety_approval_gates_and_docs_first_contract(self):
+        """Verify safety, approval gates, and docs-first coexistence invariants in the canonical policy."""
         rule_text = CANONICAL_RULE.read_text(encoding="utf-8")
         self.assertIn("Spec approval and plan approval are separate gates", rule_text)
         self.assertIn("auditors never modify source", rule_text)
         self.assertIn("Coding workers never self-approve", rule_text)
         self.assertIn("safe-git-policy.md", rule_text)
         self.assertIn("model fallback never relaxes them", rule_text)
-        self.assertIn("smart5-docs", rule_text)
+        self.assertIn("docs-first coexistence invariants", rule_text)
+        self.assertIn(".agent/team.yaml", rule_text)
         self.assertIn("jira-sync", rule_text)
         self.assertIn("pick-task", rule_text)
         self.assertIn("audit-task", rule_text)

@@ -1,10 +1,10 @@
-# Audit Evidence Contract v2 (Smart5)
+# Audit Evidence Contract v2
 
 This document specifies the exact JSON schemas and contract requirements for all evidence artifacts produced during an audit attempt under `audit-task` v2.
 
 Every audit attempt creates an immutable directory:
 ```text
-smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
+<docs-repo>/agent-work/audits/<TASK-ID>/attempt-<NNN>/
 ├── manifest.json       # Frozen audit scope manifest (Phase 1)
 ├── evidence.jsonl      # Command execution and verification records (Phase 2-6)
 ├── findings.json       # Confirmed task findings and backlog items (Phase 2-6)
@@ -20,7 +20,7 @@ Frozen during Phase 1. Any alteration to source code or git commit SHAs after ma
 
 ```json
 {
-  "$schema": "https://smart5.ethostech.edu.vn/schemas/audit-manifest.schema.json",
+  "$schema": "https://example.invalid/schemas/audit-manifest.schema.json",
   "schema_version": 2,
   "task_id": "TASK-E01-002",
   "spec_id": "SPEC-E01",
@@ -28,10 +28,10 @@ Frozen during Phase 1. Any alteration to source code or git commit SHAs after ma
   "plan_path": "agent-work/plans/TASK-E01-002.md",
   "plan_sha256": "1d2e3f...",
   "audit_started_at": "2026-11-17T08:00:00Z",
-  "auditor": "Smart5 Senior Staff Auditor",
+  "auditor": "Senior Staff Auditor",
   "repositories": {
-    "smart5-backend": {
-      "path": "../smart5-backend",
+    "<backend-repo>": {
+      "path": "../<backend-repo>",
       "branch": "task/e01-002-auth-models",
       "base_sha": "abc1234",
       "target_sha": "db75edd5c23c82887c7a00e8962bba4b25e29ebc",
@@ -41,7 +41,7 @@ Frozen during Phase 1. Any alteration to source code or git commit SHAs after ma
   },
   "changed_files": [
     {
-      "repository": "smart5-backend",
+      "repository": "<backend-repo>",
       "path": "app/modules/auth/models.py",
       "change_type": "M"
     }
@@ -51,17 +51,17 @@ Frozen during Phase 1. Any alteration to source code or git commit SHAs after ma
   "classification": "CRITICAL",
   "audit_depth": "HIGH",
   "requires_pg_evidence": true,
-  "risk_signals": [{"id": "CRIT-MIGRATION", "repo": "smart5-backend", "path": "alembic/versions/0002_auth_and_session.py", "reason": "..."}],
+  "risk_signals": [{"id": "CRIT-MIGRATION", "repo": "<backend-repo>", "path": "alembic/versions/0002_auth_and_session.py", "reason": "..."}],
   "domain_applicability": [
-    {"domain": "Database & Migrations", "applies": true, "reason": "smart5-backend:alembic/versions/0002_auth_and_session.py matches [DOM-DB]", "rule_id": "DOM-DB"},
+    {"domain": "Database & Migrations", "applies": true, "reason": "<backend-repo>:alembic/versions/0002_auth_and_session.py matches [DOM-DB]", "rule_id": "DOM-DB"},
     {"domain": "Frontend UI States", "applies": false, "reason": "AUTO: no frontend component changed [DOM-UI]", "rule_id": "DOM-UI"}
   ],
   "dependency_cone": {
     "callers": [],
-    "consumers": ["smart5-backend:app/modules/auth/service.py"],
-    "schemas": ["smart5-backend:app/modules/auth/schemas.py"],
-    "migrations": ["smart5-backend:alembic/versions/0002_auth_and_session.py"],
-    "tests": ["smart5-backend:tests/auth/test_models.py"],
+    "consumers": ["<backend-repo>:app/modules/auth/service.py"],
+    "schemas": ["<backend-repo>:app/modules/auth/schemas.py"],
+    "migrations": ["<backend-repo>:alembic/versions/0002_auth_and_session.py"],
+    "tests": ["<backend-repo>:tests/auth/test_models.py"],
     "contracts": []
   }
 }
@@ -77,9 +77,9 @@ Each line in `evidence.jsonl` records one automated verification command execute
 {
   "type": "command_evidence",
   "command_id": "CMD-BE-001",
-  "repository": "smart5-backend",
+  "repository": "<backend-repo>",
   "commit_sha": "db75edd5c23c82887c7a00e8962bba4b25e29ebc",
-  "working_directory": "/workspace/smart5-backend",
+  "working_directory": "/workspace/<backend-repo>",
   "command": "uv run pytest tests/auth",
   "started_at": "2026-11-17T08:05:00Z",
   "finished_at": "2026-11-17T08:05:15Z",
@@ -105,7 +105,7 @@ Besides `domain_coverage` and `command_evidence`, an attempt may carry note reco
   "status": "COVERED",
   "applicability_reason": "Task introduces User and OTPChallenge ORM models",
   "evidence_refs": [
-    "smart5-backend:app/modules/auth/models.py:25-90",
+    "<backend-repo>:app/modules/auth/models.py:25-90",
     "CMD-BE-001"
   ],
   "finding_refs": []
@@ -127,14 +127,14 @@ Contains confirmed task-related findings and pre-existing out-of-scope backlog i
     "status": "CONFIRMED",
     "confidence": "HIGH",
     "scope_classification": "INTRODUCED_BY_TASK",
-    "location": "smart5-backend:app/modules/auth/models.py:55",
+    "location": "<backend-repo>:app/modules/auth/models.py:55",
     "rule_or_requirement": "NFR-SEC-004: Password and OTP hashes must never be logged",
     "summary": "Plaintext secret exposure in string representation",
     "trigger": "Calling repr() or logging the OTPChallenge object",
     "observed": "__repr__ includes raw otp_code attribute",
     "expected": "__repr__ must exclude sensitive credentials or mask them",
     "impact": "Credentials leaked into application log files",
-    "evidence_refs": ["smart5-backend:app/modules/auth/models.py:55"],
+    "evidence_refs": ["<backend-repo>:app/modules/auth/models.py:55"],
     "remediation": "Remove otp_code from __repr__ or mask with '***'",
     "required_regression_test": "tests/auth/test_models.py::test_otp_repr_masks_code",
     "is_preexisting": false

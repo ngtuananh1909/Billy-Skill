@@ -1,6 +1,6 @@
 # Communication and Question Rules
 
-Shared communication standard for all Smart5-Skill v2.0.0 workflows (`pick-task`, `audit-task`, `audit-epic`, `ba-forge`, `auto-task`, `create-task`, `safe-git-pr`, and supporting skills).
+Shared communication standard for all Billy-Skill v2.0.0 workflows (`pick-task`, `audit-task`, `audit-epic`, `ba-forge`, `auto-task`, `create-task`, `safe-git-pr`, and supporting skills).
 
 ---
 
@@ -26,10 +26,10 @@ Whenever pausing at a gate, handing off a step, or reporting a milestone to the 
 ```markdown
 **Đã chốt gì?**
 - Đã kiểm tra `core-skills/pick-task/SKILL.md` và xác nhận script test đang xanh.
-- Đã soạn xong kế hoạch sửa lỗi ở `smart5-docs/agent-work/plans/TASK-E05-003.md`.
+- Đã soạn xong kế hoạch sửa lỗi ở `<docs-repo>/agent-work/plans/TASK-E05-003.md`.
 
 **Sắp làm gì tiếp theo?**
-- Nếu bạn duyệt, mình sẽ viết test trước rồi mới sửa code trong `smart5-backend`.
+- Nếu bạn duyệt, mình sẽ viết test trước rồi mới sửa code trong `<app-repo>`.
 
 **Cần bạn duyệt / Rủi ro?**
 - Cần bạn nhắn `Duyệt plan TASK-E05-003` để bắt đầu code.
@@ -61,7 +61,7 @@ Khi token hết hạn lúc tải trang, hệ thống hiện chuyển thẳng v�
 - **C:** Không tự làm mới phiên, luôn bắt đăng nhập lại — *Ưu:* Ít code nhất | *Nhược:* Trải nghiệm kém khi F5 hoặc mở tab mới.
 
 **Đề xuất**
-Chọn **A**, vì khớp với `smart5-docs/specs/SPEC-E01.md` và mô tả `TASK-E01-012` trong `smart5-docs/agent-work/TASKS.md` (giữ `access_token` chỉ trong RAM).
+Chọn **A**, vì khớp với `<docs-repo>/specs/SPEC-E01.md` và mô tả `TASK-E01-012` trong `<docs-repo>/agent-work/TASKS.md` (giữ `access_token` chỉ trong RAM).
 ```
 
 ---

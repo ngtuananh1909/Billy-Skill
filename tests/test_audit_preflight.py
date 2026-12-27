@@ -59,6 +59,23 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+TEST_TEAM_YAML = (
+    "project_name: Acme\n"
+    "project_slug: acme\n"
+    "topology: multi-repo\n"
+    "docs_root: acme-docs\n"
+    "kb_root: acme-kb\n"
+    "repositories:\n"
+    "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+    "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+    '  - name: acme-backend\n    path: acme-backend\n    role: backend\n    gates: ["uv run --frozen ruff check .", "uv run --frozen ruff format --check .", "uv run --frozen pytest -q"]\n'
+    '  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n    gates: ["npm run lint", "npm run typecheck", "npm test", "npm run build"]\n'
+    '  - name: acme-gateway\n    path: acme-gateway\n    role: gateway\n    gates: ["docker compose config --quiet"]\n'
+    '  - name: acme-ai\n    path: acme-ai\n    role: ai\n    gates: ["uv run --frozen ruff check .", "uv run --frozen ruff format --check .", "uv run --frozen pytest -q"]\n'
+    "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n"
+)
+
+
 class PreflightFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -68,7 +85,7 @@ class PreflightFixture(unittest.TestCase):
     def build(
         self,
         *,
-        repo_cell="Tooling (Smart5-Skill)",
+        repo_cell="Tooling (Billy-Skill)",
         spec_cell="—",
         status=AWAITING,
         plan_text="# plan\n",
@@ -83,7 +100,10 @@ class PreflightFixture(unittest.TestCase):
         repo_files=None,
     ) -> dict:
         """Create a workspace with a docs repo and one code repo per name in the Repo cell."""
-        code_repos = [r for r in pf.repos_for(repo_cell) if r != pf.REPO_DOCS]
+        (self.ws / ".agent").mkdir(parents=True, exist_ok=True)
+        (self.ws / ".agent" / "team.yaml").write_text(TEST_TEAM_YAML, encoding="utf-8")
+        cfg = workspace_state_module.load_project_config(self.ws)
+        code_repos = [r for r in pf.repos_for(repo_cell, config=cfg) if r != "acme-docs"]
         shas = {name: make_repo(self.ws / name, (repo_files or {}).get(name)) for name in code_repos}
         for name, files_to_add in (branch_work or {}).items():
             repo = self.ws / name
@@ -96,7 +116,7 @@ class PreflightFixture(unittest.TestCase):
             git(repo, "commit", "-m", "task work")
             shas[name] = git(repo, "rev-parse", "HEAD")
 
-        docs = self.ws / "smart5-docs"
+        docs = self.ws / "acme-docs"
         files: dict[str, str] = {}
         decisions = ""
         if plan_text is not None:
@@ -113,7 +133,7 @@ class PreflightFixture(unittest.TestCase):
         decisions += decisions_extra
         files["agent-work/DECISIONS.md"] = decisions or "# DECISIONS\n"
 
-        short = {"smart5-backend": "backend", "smart5-frontend": "frontend", "smart5-gateway": "gateway", "smart5-AI": "ai", "smart5-kb": "kb", "Smart5-Skill": "skill"}
+        short = {"acme-backend": "backend", "acme-frontend": "frontend", "acme-gateway": "gateway", "acme-ai": "ai", "acme-kb": "kb", "Billy-Skill": "tooling"}
         evidence = ", ".join(f"{short[name]}={sha[:7]}" for name, sha in shas.items())
         for name, value in (evidence_overrides or {}).items():
             evidence = evidence.replace(f"{short[name]}={shas[name][:7]}", f"{short[name]}={value}")
@@ -253,7 +273,7 @@ class TestSpecBinding(PreflightFixture):
 class TestCleanTrees(PreflightFixture):
     def test_untracked_file_in_a_target_repository_fails(self):
         self.build()
-        (self.ws / "Smart5-Skill" / "scratch.txt").write_text("x", encoding="utf-8")
+        (self.ws / "Billy-Skill" / "scratch.txt").write_text("x", encoding="utf-8")
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "CLEAN_TREES"), "FAIL")
         self.assertIn("scratch.txt", self.message_of(report, "CLEAN_TREES"))
@@ -269,20 +289,20 @@ class TestCleanTrees(PreflightFixture):
         self.build(repo_cell="Backend")
         import shutil
 
-        shutil.rmtree(self.ws / "smart5-backend")
+        shutil.rmtree(self.ws / "acme-backend")
         self.assertEqual(self.status_of(self.run_preflight(), "CLEAN_TREES"), "FAIL")
 
 
 class TestTargetShas(PreflightFixture):
     def test_ledger_sha_that_is_not_head_fails_like_e00_008_attempt_4(self):
-        self.build(evidence_overrides={"Smart5-Skill": "deadbee"})
+        self.build(evidence_overrides={"Billy-Skill": "deadbee"})
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "TARGET_SHAS"), "FAIL")
         self.assertIn("deadbee", self.message_of(report, "TARGET_SHAS"))
 
     def test_new_commit_after_the_checkpoint_fails(self):
         self.build()
-        repo = self.ws / "Smart5-Skill"
+        repo = self.ws / "Billy-Skill"
         (repo / "late.txt").write_text("late\n", encoding="utf-8")
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "late commit")
@@ -291,12 +311,12 @@ class TestTargetShas(PreflightFixture):
     def test_missing_sha_for_a_code_repository_fails(self):
         info = self.build()
         tasks = info["docs"] / "agent-work/TASKS.md"
-        tasks.write_text(tasks.read_text(encoding="utf-8").replace(f"skill={info['shas']['Smart5-Skill'][:7]}", "—"), encoding="utf-8")
+        tasks.write_text(tasks.read_text(encoding="utf-8").replace(f"tooling={info['shas']['Billy-Skill'][:7]}", "—"), encoding="utf-8")
         git(info["docs"], "add", "-A")
         git(info["docs"], "commit", "-m", "drop sha")
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "TARGET_SHAS"), "FAIL")
-        self.assertIn("Smart5-Skill", self.message_of(report, "TARGET_SHAS"))
+        self.assertIn("Billy-Skill", self.message_of(report, "TARGET_SHAS"))
 
     def test_docs_only_task_needs_no_sha(self):
         self.build(repo_cell="Primary repo")
@@ -312,21 +332,19 @@ class TestEnvironment(PreflightFixture):
         self.assertIn("uv", self.message_of(report, "ENVIRONMENT"))
 
     def test_backend_import_failure_fails_like_e02_003_attempt_1(self):
+        """Under generic team_yaml config, ENVIRONMENT checks configured gate tools (no hardcoded fastapi probe)."""
         self.build(repo_cell="Backend")
-
-        def runner(cmd, cwd, timeout):
-            return (1, "", "ModuleNotFoundError: No module named 'fastapi'")
-
-        report = self.run_preflight(runner=runner)
+        which = lambda name: None if name == "uv" else f"/usr/bin/{name}"  # noqa: E731
+        report = self.run_preflight(which=which)
         self.assertEqual(self.status_of(report, "ENVIRONMENT"), "FAIL")
-        self.assertIn("fastapi", self.message_of(report, "ENVIRONMENT"))
+        self.assertIn("uv", self.message_of(report, "ENVIRONMENT"))
 
     def test_frontend_task_needs_node_npm_and_node_modules(self):
-        self.build(repo_cell="Frontend")
+        self.build(repo_cell="Frontend", repo_files={"acme-frontend": {"package.json": "{}\n"}})
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "ENVIRONMENT"), "FAIL")
         self.assertIn("node_modules", self.message_of(report, "ENVIRONMENT"))
-        (self.ws / "smart5-frontend" / "node_modules").mkdir()
+        (self.ws / "acme-frontend" / "node_modules").mkdir()
         self.assertEqual(self.status_of(self.run_preflight(), "ENVIRONMENT"), "PASS")
 
     def test_gateway_task_needs_docker_compose(self):
@@ -352,8 +370,8 @@ class TestClassification(PreflightFixture):
     def header(classification: str) -> str:
         return f"---\ntask_id: {TASK}\nclassification: {classification}\n---\n# plan\n"
 
-    MIGRATION = {"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
-    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    MIGRATION = {"acme-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
+    SCHEMA = {"acme-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
 
     def test_computed_class_above_the_declared_class_warns_with_the_signals(self):
         self.build(repo_cell="Backend", plan_text=self.header("LIGHT"), branch_work=self.MIGRATION)
@@ -395,7 +413,7 @@ class TestClassification(PreflightFixture):
 
     def test_unreadable_base_is_reported_as_a_warning(self):
         self.build(repo_cell="Backend", plan_text=self.header("LIGHT"))
-        git(self.ws / "smart5-backend", "branch", "-m", "main", "trunk")
+        git(self.ws / "acme-backend", "branch", "-m", "main", "trunk")
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "CLASSIFICATION"), "WARN")
         self.assertIn("merge base", self.message_of(report, "CLASSIFICATION"))
@@ -420,7 +438,7 @@ class RecordingRunner:
 
 
 class TestGatesAtCommit(PreflightFixture):
-    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    SCHEMA = {"acme-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
 
     def gates(self, **kwargs):
         runner = kwargs.pop("runner", None) or RecordingRunner()
@@ -438,7 +456,7 @@ class TestGatesAtCommit(PreflightFixture):
         report, runner = self.gates()
         self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "PASS", self.message_of(report, "GATES_AT_COMMIT"))
         self.assertEqual(
-            [c for c in runner.commands("smart5-backend") if c[:2] != ["uv", "run"] or c[3] != "python"],
+            [c for c in runner.commands("acme-backend") if c[:2] != ["uv", "run"] or c[3] != "python"],
             [
                 ["uv", "run", "--frozen", "ruff", "check", "."],
                 ["uv", "run", "--frozen", "ruff", "format", "--check", "."],
@@ -468,23 +486,23 @@ class TestGatesAtCommit(PreflightFixture):
     def test_frontend_and_gateway_gates(self):
         self.build(
             repo_cell="All",
-            branch_work={"smart5-frontend": {"src/x.ts": "x\n", ".gitignore": "node_modules/\n"}, "smart5-gateway": {"README.md": "x\n"}},
+            branch_work={"acme-frontend": {"src/x.ts": "x\n", ".gitignore": "node_modules/\n"}, "acme-gateway": {"README.md": "x\n"}},
         )
-        (self.ws / "smart5-frontend" / "node_modules").mkdir(exist_ok=True)
+        (self.ws / "acme-frontend" / "node_modules").mkdir(exist_ok=True)
         report, runner = self.gates()
         self.assertEqual(
-            runner.commands("smart5-frontend"),
+            runner.commands("acme-frontend"),
             [["npm", "run", "lint"], ["npm", "run", "typecheck"], ["npm", "test"], ["npm", "run", "build"]],
         )
-        self.assertIn(["docker", "compose", "config", "--quiet"], runner.commands("smart5-gateway"))
+        self.assertIn(["docker", "compose", "config", "--quiet"], runner.commands("acme-gateway"))
 
     def test_gates_are_skipped_when_the_tree_is_not_clean(self):
         self.build(repo_cell="Backend", branch_work=self.SCHEMA)
-        (self.ws / "smart5-backend" / "scratch.txt").write_text("x", encoding="utf-8")
+        (self.ws / "acme-backend" / "scratch.txt").write_text("x", encoding="utf-8")
         report, runner = self.gates()
         self.assertEqual(self.status_of(report, "GATES_AT_COMMIT"), "SKIP")
         self.assertIn("not clean", self.message_of(report, "GATES_AT_COMMIT"))
-        self.assertEqual([c for c in runner.commands("smart5-backend") if c[:3] == ["uv", "run", "--frozen"]], [])
+        self.assertEqual([c for c in runner.commands("acme-backend") if c[:3] == ["uv", "run", "--frozen"]], [])
 
     def test_docs_only_task_has_no_gates(self):
         self.build(repo_cell="Primary repo")
@@ -495,19 +513,19 @@ class TestGatesAtCommit(PreflightFixture):
         _report, runner = self.gates()
         gate_calls = [c for c in runner.calls if c[0][:3] == ["uv", "run", "--frozen"]]
         self.assertTrue(gate_calls)
-        self.assertTrue(all(cwd == "smart5-backend" and timeout == 1800 for _c, cwd, timeout in gate_calls))
+        self.assertTrue(all(cwd == "acme-backend" and timeout == 1800 for _c, cwd, timeout in gate_calls))
 
 
 class TestSkillGates(PreflightFixture):
     def skill_gates(self, files, runner=None):
-        self.build(repo_cell="Tooling (Smart5-Skill)", branch_work={"Smart5-Skill": files})
+        self.build(repo_cell="Tooling (Billy-Skill)", branch_work={"Billy-Skill": files})
         runner = runner or RecordingRunner()
         report = self.run_preflight(runner=runner, run_gates=True)
         return report, runner
 
     def test_changed_skill_maps_to_its_test_modules_then_the_full_suite_runs(self):
         report, runner = self.skill_gates({"core-skills/audit-task/scripts/x.py": "x = 1\n"})
-        commands = runner.commands("Smart5-Skill")
+        commands = runner.commands("Billy-Skill")
         targeted = commands[0]
         self.assertEqual(targeted[:3], ["python3", "-m", "unittest"])
         self.assertIn("tests.test_audit_task_v2", targeted)
@@ -518,7 +536,7 @@ class TestSkillGates(PreflightFixture):
 
     def test_changed_test_file_is_added_to_the_targeted_modules(self):
         _report, runner = self.skill_gates({"tests/test_new_thing.py": "x = 1\n"})
-        self.assertIn("tests.test_new_thing", runner.commands("Smart5-Skill")[0])
+        self.assertIn("tests.test_new_thing", runner.commands("Billy-Skill")[0])
 
     def test_a_full_suite_failure_only_warns(self):
         full = ("python3", "-m", "unittest", "discover")
@@ -535,7 +553,7 @@ class TestSkillGates(PreflightFixture):
 
     def test_skill_change_with_no_mapped_module_still_runs_the_shared_core_modules(self):
         _report, runner = self.skill_gates({"README.md": "x\n"})
-        self.assertIn("tests.test_skills_frontmatter", runner.commands("Smart5-Skill")[0])
+        self.assertIn("tests.test_skills_frontmatter", runner.commands("Billy-Skill")[0])
 
 
 class FakePg:
@@ -559,9 +577,9 @@ class FakePg:
 
 
 class TestPgEvidence(PreflightFixture):
-    MIGRATION = {"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
-    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
-    URL = "postgresql+asyncpg://smart5:pw12345678@127.0.0.1:5432/postgres"
+    MIGRATION = {"acme-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
+    SCHEMA = {"acme-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    URL = "postgresql+asyncpg://dbuser:pw12345678@127.0.0.1:5432/postgres"
 
     def test_skipped_when_the_diff_has_no_postgres_only_code(self):
         self.build(repo_cell="Backend", branch_work=self.SCHEMA)
@@ -569,8 +587,8 @@ class TestPgEvidence(PreflightFixture):
         self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "SKIP")
 
     def test_skipped_when_the_backend_is_not_part_of_the_task(self):
-        self.build(repo_cell="Frontend", branch_work={"smart5-frontend": {"src/features/auth/x.ts": "x\n", ".gitignore": "node_modules/\n"}})
-        (self.ws / "smart5-frontend" / "node_modules").mkdir(exist_ok=True)
+        self.build(repo_cell="Frontend", branch_work={"acme-frontend": {"src/features/auth/x.ts": "x\n", ".gitignore": "node_modules/\n"}})
+        (self.ws / "acme-frontend" / "node_modules").mkdir(exist_ok=True)
         self.assertEqual(self.status_of(self.run_preflight(environ={}), "PG_EVIDENCE"), "SKIP")
 
     def test_required_but_unavailable_fails_like_e02_007_attempt_3(self):
@@ -611,7 +629,7 @@ class TestPgEvidence(PreflightFixture):
         pg = FakePg()
         report = self.run_preflight(run_gates=True, pg_runner=pg, environ={})
         self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "PASS", self.message_of(report, "PG_EVIDENCE"))
-        self.assertEqual(pg.calls, ["smart5-backend"])
+        self.assertEqual(pg.calls, ["acme-backend"])
         self.assertIn("0 skipped", self.message_of(report, "PG_EVIDENCE"))
 
     def test_run_gates_fails_when_tests_were_skipped(self):
@@ -629,7 +647,7 @@ class TestPgEvidence(PreflightFixture):
 
     def test_postgres_tests_are_not_run_when_the_tree_is_dirty(self):
         self.build(repo_cell="Backend", branch_work=self.MIGRATION)
-        (self.ws / "smart5-backend" / "scratch.txt").write_text("x", encoding="utf-8")
+        (self.ws / "acme-backend" / "scratch.txt").write_text("x", encoding="utf-8")
         pg = FakePg()
         report = self.run_preflight(run_gates=True, pg_runner=pg, environ={})
         self.assertEqual(self.status_of(report, "PG_EVIDENCE"), "SKIP")
@@ -642,8 +660,8 @@ def plan_header(**fields) -> str:
 
 
 class TestPlanScope(PreflightFixture):
-    def scope(self, repo_cell="Backend", header_fields=None, files=None, repo="smart5-backend", preflight=None):
-        fields = {"classification": "MEDIUM", "declared_files": "smart5-backend:app/modules/cycles/**"}
+    def scope(self, repo_cell="Backend", header_fields=None, files=None, repo="acme-backend", preflight=None):
+        fields = {"classification": "MEDIUM", "declared_files": "acme-backend:app/modules/cycles/**"}
         fields.update(header_fields or {})
         self.build(
             repo_cell=repo_cell,
@@ -672,11 +690,11 @@ class TestPlanScope(PreflightFixture):
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "FAIL")
 
     def test_accept_undeclared_marks_a_path_as_agreed(self):
-        report = self.scope(files={"app/other/x.py": "x\n"}, preflight={"accept_undeclared": ["smart5-backend:app/other/x.py"]})
+        report = self.scope(files={"app/other/x.py": "x\n"}, preflight={"accept_undeclared": ["acme-backend:app/other/x.py"]})
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS", self.message_of(report, "PLAN_SCOPE"))
 
     def test_task_records_in_docs_are_ignored(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work={"smart5-backend": {"app/x.py": "x\n"}})
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work={"acme-backend": {"app/x.py": "x\n"}})
         docs = info["docs"]
         git(docs, "switch", "-c", "task")
         (docs / "agent-work" / "audits").mkdir(parents=True, exist_ok=True)
@@ -687,9 +705,9 @@ class TestPlanScope(PreflightFixture):
 
     def test_declared_kb_files_count_as_declared(self):
         self.build(
-            repo_cell="Tooling (Smart5-Skill) + Docs + KB",
-            plan_text=plan_header(classification="LIGHT", declared_files="Smart5-Skill:CHANGELOG.md", kb_files="smart5-kb:GLOSSARY.md"),
-            branch_work={"Smart5-Skill": {"CHANGELOG.md": "c\n"}, "smart5-kb": {"GLOSSARY.md": "g\n"}},
+            repo_cell="Tooling (Billy-Skill) + Docs + KB",
+            plan_text=plan_header(classification="LIGHT", declared_files="Billy-Skill:CHANGELOG.md", kb_files="acme-kb:GLOSSARY.md"),
+            branch_work={"Billy-Skill": {"CHANGELOG.md": "c\n"}, "acme-kb": {"GLOSSARY.md": "g\n"}},
         )
         self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "PASS")
 
@@ -698,31 +716,31 @@ class TestPlanScope(PreflightFixture):
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS")
 
     def test_double_star_pattern_matches_nested_paths(self):
-        report = self.scope(header_fields={"declared_files": "smart5-backend:app/**"}, files={"app/a/b/c/d.py": "x\n"})
+        report = self.scope(header_fields={"declared_files": "acme-backend:app/**"}, files={"app/a/b/c/d.py": "x\n"})
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "PASS")
 
     def test_plan_without_a_header_warns_instead_of_failing(self):
-        self.build(repo_cell="Backend", plan_text="# legacy plan\n", branch_work={"smart5-backend": {"app/x.py": "x\n"}})
+        self.build(repo_cell="Backend", plan_text="# legacy plan\n", branch_work={"acme-backend": {"app/x.py": "x\n"}})
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "WARN")
         self.assertIn("header", self.message_of(report, "PLAN_SCOPE"))
         self.assertNotIn("PLAN_SCOPE", self.failed_ids(report))
 
     def test_header_without_declared_files_warns(self):
-        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM"), branch_work={"smart5-backend": {"app/x.py": "x\n"}})
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM"), branch_work={"acme-backend": {"app/x.py": "x\n"}})
         self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "WARN")
 
     def test_no_changes_is_skipped(self):
-        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"))
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"))
         self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SCOPE"), "SKIP")
 
     def test_renamed_file_is_checked_by_its_new_path(self):
         self.build(
             repo_cell="Backend",
-            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/new/**"),
-            repo_files={"smart5-backend": {"app/old/mod.py": "x = 1\n" * 30}},
+            plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/new/**"),
+            repo_files={"acme-backend": {"app/old/mod.py": "x = 1\n" * 30}},
         )
-        repo = self.ws / "smart5-backend"
+        repo = self.ws / "acme-backend"
         git(repo, "switch", "-c", "task")
         (repo / "app" / "new").mkdir(parents=True)
         git(repo, "mv", "app/old/mod.py", "app/new/mod.py")
@@ -733,15 +751,15 @@ class TestPlanScope(PreflightFixture):
 
 
 class TestKbValid(PreflightFixture):
-    KB_CELL = "Tooling (Smart5-Skill) + Docs + KB"
-    KB_FILES = {"smart5-kb": {"scripts/validate_kb.py": "print('ok')\n", "KNOWLEDGE_MAP.json": '{"entries": []}\n'}}
+    KB_CELL = "Tooling (Billy-Skill) + Docs + KB"
+    KB_FILES = {"acme-kb": {"scripts/validate_kb.py": "print('ok')\n", "KNOWLEDGE_MAP.json": '{"entries": []}\n'}}
 
     def test_exit_zero_passes(self):
         self.build(repo_cell=self.KB_CELL, repo_files=self.KB_FILES)
         runner = RecordingRunner()
         report = self.run_preflight(runner=runner)
         self.assertEqual(self.status_of(report, "KB_VALID"), "PASS", self.message_of(report, "KB_VALID"))
-        self.assertIn(["python3", "scripts/validate_kb.py"], runner.commands("smart5-kb"))
+        self.assertIn(["python3", "scripts/validate_kb.py"], runner.commands("acme-kb"))
 
     def test_nonzero_exit_fails_with_the_last_line(self):
         self.build(repo_cell=self.KB_CELL, repo_files=self.KB_FILES)
@@ -762,7 +780,7 @@ class TestKbValid(PreflightFixture):
 
 
 class TestKbPins(PreflightFixture):
-    KB_CELL = "Tooling (Smart5-Skill) + Docs + KB"
+    KB_CELL = "Tooling (Billy-Skill) + Docs + KB"
     SKILL_PATH = "core-skills/audit-task/SKILL.md"
 
     @staticmethod
@@ -779,22 +797,22 @@ class TestKbPins(PreflightFixture):
         return json.dumps({"schema_version": "1.0.0", "entries": entries})
 
     def scenario(self, *, impact, pin_content="v1\n", kb_branch_work=True, extra_pins=(), skill_content="v2\n", map_override=None):
-        pins = [("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text(pin_content)), *extra_pins]
+        pins = [("KB-OPS-001", "Billy-Skill", self.SKILL_PATH, sha256_text(pin_content)), *extra_pins]
         kb_files = {"KNOWLEDGE_MAP.json": map_override or self.knowledge_map(*pins), "scripts/validate_kb.py": "print('ok')\n"}
-        header = plan_header(classification="HEAVY", declared_files=f"Smart5-Skill:{self.SKILL_PATH}", kb_impact=impact, kb_files="smart5-kb:KNOWLEDGE_MAP.json")
-        branch_work = {"Smart5-Skill": {self.SKILL_PATH: skill_content}}
+        header = plan_header(classification="HEAVY", declared_files=f"Billy-Skill:{self.SKILL_PATH}", kb_impact=impact, kb_files="acme-kb:KNOWLEDGE_MAP.json")
+        branch_work = {"Billy-Skill": {self.SKILL_PATH: skill_content}}
         if kb_branch_work:
-            branch_work["smart5-kb"] = {"GLOSSARY.md": "term\n"}
+            branch_work["acme-kb"] = {"GLOSSARY.md": "term\n"}
         self.build(
             repo_cell=self.KB_CELL,
             plan_text=header,
-            repo_files={"Smart5-Skill": {self.SKILL_PATH: "v1\n"}, "smart5-kb": kb_files},
+            repo_files={"Billy-Skill": {self.SKILL_PATH: "v1\n"}, "acme-kb": kb_files},
             branch_work=branch_work,
         )
         return self.run_preflight()
 
     def test_no_pin_pointing_at_a_changed_file_passes_for_any_impact(self):
-        report = self.scenario(impact="NONE", map_override=self.knowledge_map(("KB-X", "smart5-docs", "README.md", "0" * 64)))
+        report = self.scenario(impact="NONE", map_override=self.knowledge_map(("KB-X", "acme-docs", "README.md", "0" * 64)))
         self.assertEqual(self.status_of(report, "KB_PINS"), "PASS", self.message_of(report, "KB_PINS"))
 
     def test_impact_none_with_a_pinned_changed_file_fails_and_names_the_entry(self):
@@ -825,12 +843,12 @@ class TestKbPins(PreflightFixture):
         self.assertIn("no commit", self.message_of(report, "KB_PINS"))
 
     def test_plan_without_a_kb_impact_declaration_warns_when_a_pin_is_hit(self):
-        kb_files = {"KNOWLEDGE_MAP.json": self.knowledge_map(("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text("v1\n")))}
+        kb_files = {"KNOWLEDGE_MAP.json": self.knowledge_map(("KB-OPS-001", "Billy-Skill", self.SKILL_PATH, sha256_text("v1\n")))}
         self.build(
             repo_cell=self.KB_CELL,
             plan_text="# legacy plan\n",
-            repo_files={"Smart5-Skill": {self.SKILL_PATH: "v1\n"}, "smart5-kb": kb_files},
-            branch_work={"Smart5-Skill": {self.SKILL_PATH: "v2\n"}},
+            repo_files={"Billy-Skill": {self.SKILL_PATH: "v1\n"}, "acme-kb": kb_files},
+            branch_work={"Billy-Skill": {self.SKILL_PATH: "v2\n"}},
         )
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "KB_PINS"), "WARN")
@@ -838,12 +856,12 @@ class TestKbPins(PreflightFixture):
 
     def decisions_scenario(self, impact: str, *, edit: bool):
         """A task whose docs branch appends a DEC-AW record to the pinned DECISIONS.md, or edits the existing one."""
-        pins = ("KB-CORE-001", "smart5-docs", "agent-work/DECISIONS.md", "0" * 64)
+        pins = ("KB-CORE-001", "acme-docs", "agent-work/DECISIONS.md", "0" * 64)
         info = self.build(
             repo_cell=self.KB_CELL,
             plan_text=plan_header(classification="LIGHT", kb_impact=impact),
-            repo_files={"smart5-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(pins)}},
-            branch_work={"Smart5-Skill": {"CHANGELOG.md": "c\n"}},
+            repo_files={"acme-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(pins)}},
+            branch_work={"Billy-Skill": {"CHANGELOG.md": "c\n"}},
         )
         docs = info["docs"]
         decisions = docs / "agent-work" / "DECISIONS.md"
@@ -878,14 +896,14 @@ class TestKbPins(PreflightFixture):
         self.assertNotIn("stale", self.message_of(report, "KB_PINS"))
 
     def test_a_pin_on_a_deleted_file_is_stale(self):
-        pins = [("KB-OPS-001", "Smart5-Skill", self.SKILL_PATH, sha256_text("v1\n"))]
+        pins = [("KB-OPS-001", "Billy-Skill", self.SKILL_PATH, sha256_text("v1\n"))]
         self.build(
             repo_cell=self.KB_CELL,
             plan_text=plan_header(classification="HEAVY", kb_impact="UPDATE_REQUIRED"),
-            repo_files={"Smart5-Skill": {self.SKILL_PATH: "v1\n", "README.md": "r\n"}, "smart5-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(*pins)}},
-            branch_work={"smart5-kb": {"GLOSSARY.md": "g\n"}},
+            repo_files={"Billy-Skill": {self.SKILL_PATH: "v1\n", "README.md": "r\n"}, "acme-kb": {"KNOWLEDGE_MAP.json": self.knowledge_map(*pins)}},
+            branch_work={"acme-kb": {"GLOSSARY.md": "g\n"}},
         )
-        repo = self.ws / "Smart5-Skill"
+        repo = self.ws / "Billy-Skill"
         git(repo, "switch", "-c", "task")
         git(repo, "rm", "-q", self.SKILL_PATH)
         git(repo, "commit", "-m", "remove")
@@ -906,10 +924,10 @@ class TestKbPins(PreflightFixture):
 class TestReviewBinding(PreflightFixture):
     """The pre-commit review must exist, cover the committed content, and (HEAVY or CRITICAL) include a semantic review."""
 
-    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
-    MIGRATION = {"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
+    SCHEMA = {"acme-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    MIGRATION = {"acme-backend": {"alembic/versions/0010_x.py": "x = 1\n"}}
 
-    def write_sidecar(self, info, *, classification="MEDIUM", files=None, fingerprint=None, verdict="APPROVED_TO_COMMIT", semantic=None, number=1, repo="smart5-backend"):
+    def write_sidecar(self, info, *, classification="MEDIUM", files=None, fingerprint=None, verdict="APPROVED_TO_COMMIT", semantic=None, number=1, repo="acme-backend"):
         repo_path = self.ws / repo
         paths = files or sorted(c.path for c in workspace_state_module.committed_changes(repo_path, workspace_state_module.merge_base(repo_path, "main", "origin/main"), "HEAD"))
         actual = workspace_state_module.content_fingerprint(repo_path, paths, rev="HEAD")
@@ -937,45 +955,45 @@ class TestReviewBinding(PreflightFixture):
         return record
 
     def test_no_review_at_all_fails(self):
-        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL")
         self.assertIn("no pre-commit review", self.message_of(report, "REVIEW_PRESENT"))
 
     def test_matching_approved_review_passes(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         self.write_sidecar(info)
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "PASS", self.message_of(report, "REVIEW_PRESENT"))
         self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "SKIP")
 
     def test_code_edited_after_the_review_fails_with_the_file_name(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         self.write_sidecar(info, fingerprint="0" * 64)
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL")
         self.assertIn("changed since the review", self.message_of(report, "REVIEW_PRESENT"))
 
     def test_a_file_changed_that_the_review_never_listed_fails(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         self.write_sidecar(info, files=["README.md"])
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "FAIL")
         self.assertIn("app/modules/cycles/schemas.py", self.message_of(report, "REVIEW_PRESENT"))
 
     def test_remediation_required_verdict_fails(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         self.write_sidecar(info, verdict="REMEDIATION_REQUIRED")
         self.assertEqual(self.status_of(self.run_preflight(), "REVIEW_PRESENT"), "FAIL")
 
     def test_the_latest_attempt_is_the_one_that_counts(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         self.write_sidecar(info, verdict="REMEDIATION_REQUIRED", number=1)
         self.write_sidecar(info, number=2)
         self.assertEqual(self.status_of(self.run_preflight(), "REVIEW_PRESENT"), "PASS")
 
     def test_legacy_markdown_only_review_warns(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         directory = info["docs"] / "agent-work" / "reviews" / TASK
         directory.mkdir(parents=True)
         (directory / "review-attempt-001.md").write_text("# legacy review\n", encoding="utf-8")
@@ -987,7 +1005,7 @@ class TestReviewBinding(PreflightFixture):
         self.assertEqual(report.exit_code, 0)
 
     def test_corrupt_sidecar_fails(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         directory = info["docs"] / "agent-work" / "reviews" / TASK
         directory.mkdir(parents=True)
         (directory / "review-attempt-001.json").write_text("{broken", encoding="utf-8")
@@ -996,33 +1014,33 @@ class TestReviewBinding(PreflightFixture):
         self.assertEqual(self.status_of(self.run_preflight(), "REVIEW_PRESENT"), "FAIL")
 
     def test_heavy_task_without_a_semantic_review_fails(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="acme-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="CRITICAL", semantic=None)
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "FAIL")
         self.assertIn("CRITICAL", self.message_of(report, "SEMANTIC_REVIEW"))
 
     def test_heavy_task_with_a_semantic_review_passes(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="acme-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic())
         self.assertEqual(self.status_of(self.run_preflight(), "SEMANTIC_REVIEW"), "PASS")
 
     def test_a_semantic_review_without_a_fingerprint_fails(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="acme-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic(fingerprint=""))
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "FAIL")
         self.assertIn("content_fingerprint", self.message_of(report, "SEMANTIC_REVIEW"))
 
     def test_a_semantic_review_bound_to_other_content_fails(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="acme-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic(fingerprint="d" * 64))
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "FAIL")
         self.assertIn("different content", self.message_of(report, "SEMANTIC_REVIEW"))
 
     def test_degraded_semantic_review_warns(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="CRITICAL", declared_files="acme-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="CRITICAL", semantic=self.semantic(degraded=True))
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "SEMANTIC_REVIEW"), "WARN")
@@ -1031,16 +1049,16 @@ class TestReviewBinding(PreflightFixture):
 
     def test_class_is_taken_from_the_real_diff_not_from_the_review_file(self):
         """A review that claims MEDIUM for a migration cannot skip the semantic review."""
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:alembic/**"), branch_work=self.MIGRATION)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:alembic/**"), branch_work=self.MIGRATION)
         self.write_sidecar(info, classification="MEDIUM", semantic=None)
         self.assertEqual(self.status_of(self.run_preflight(), "SEMANTIC_REVIEW"), "FAIL")
 
 
 class TestPlanSize(PreflightFixture):
-    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    SCHEMA = {"acme-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
 
     def sized_plan(self, classification: str, total_bytes: int) -> str:
-        base = plan_header(classification=classification, declared_files="smart5-backend:app/**")
+        base = plan_header(classification=classification, declared_files="acme-backend:app/**")
         return base + "x" * max(0, total_bytes - len(base.encode("utf-8")))
 
     def test_plan_within_the_budget_passes(self):
@@ -1067,7 +1085,7 @@ class TestPlanSize(PreflightFixture):
 
     def test_the_budget_follows_the_computed_class_when_it_is_higher(self):
         """A plan that declares LIGHT but changes a migration is judged against the CRITICAL budget, not the LIGHT one."""
-        self.build(repo_cell="Backend", plan_text=self.sized_plan("LIGHT", 5000), branch_work={"smart5-backend": {"alembic/versions/0010_x.py": "x = 1\n"}})
+        self.build(repo_cell="Backend", plan_text=self.sized_plan("LIGHT", 5000), branch_work={"acme-backend": {"alembic/versions/0010_x.py": "x = 1\n"}})
         self.assertEqual(self.status_of(self.run_preflight(), "PLAN_SIZE"), "PASS")
 
     def test_a_light_plan_over_three_kb_warns(self):
@@ -1126,7 +1144,7 @@ class TestRunnerGuard(PreflightFixture):
     """audit_runner must not create an attempt directory when preflight fails (AC-02)."""
 
     def run_runner(self, *extra):
-        audits = self.ws / "smart5-docs" / "agent-work" / "audits"
+        audits = self.ws / "acme-docs" / "agent-work" / "audits"
         return audits, subprocess.run(
             [
                 sys.executable,
@@ -1196,17 +1214,17 @@ class TestKbPinsWithoutTheKbInTheTask(PreflightFixture):
         pin = {
             "kb_id": "KB-BE-001",
             "source_refs": [
-                {"repo": "smart5-backend", "path": self.PINNED, "commit_sha": "a" * 40, "content_sha256": sha256_text("v1\n"),
+                {"repo": "acme-backend", "path": self.PINNED, "commit_sha": "a" * 40, "content_sha256": sha256_text("v1\n"),
                  "working_tree_state": "clean", "verified_at": "2026-11-25T00:00:00Z"}
             ],
         }
         self.build(
             repo_cell="Backend",
-            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**", kb_impact=impact),
-            repo_files={"smart5-backend": {self.PINNED: "v1\n"}},
-            branch_work={"smart5-backend": {self.PINNED: "v2\n"}},
+            plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**", kb_impact=impact),
+            repo_files={"acme-backend": {self.PINNED: "v1\n"}},
+            branch_work={"acme-backend": {self.PINNED: "v2\n"}},
         )
-        make_repo(self.ws / "smart5-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": [pin]}), "scripts/validate_kb.py": "print('ok')\n"})
+        make_repo(self.ws / "acme-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": [pin]}), "scripts/validate_kb.py": "print('ok')\n"})
         return self.run_preflight()
 
     def test_impact_none_fails_and_names_the_entry(self):
@@ -1218,23 +1236,23 @@ class TestKbPinsWithoutTheKbInTheTask(PreflightFixture):
         self.assertEqual(self.status_of(self.scenario("VERIFY_ONLY"), "KB_PINS"), "WARN")
 
     def test_a_task_without_any_pinned_change_still_passes(self):
-        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**", kb_impact="NONE"),
-                   branch_work={"smart5-backend": {"app/modules/cycles/schemas.py": "x\n"}})
-        make_repo(self.ws / "smart5-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": []})})
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**", kb_impact="NONE"),
+                   branch_work={"acme-backend": {"app/modules/cycles/schemas.py": "x\n"}})
+        make_repo(self.ws / "acme-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": []})})
         self.assertEqual(self.status_of(self.run_preflight(), "KB_PINS"), "PASS")
 
 
 class TestDiffMustBeReadable(PreflightFixture):
     def test_an_unreadable_diff_fails_instead_of_looking_like_an_empty_one(self):
-        self.build(repo_cell="Backend", plan_text=plan_header(classification="LIGHT"), branch_work={"smart5-backend": {"alembic/versions/0010_x.py": "x\n"}})
-        git(self.ws / "smart5-backend", "branch", "-m", "main", "trunk")
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="LIGHT"), branch_work={"acme-backend": {"alembic/versions/0010_x.py": "x\n"}})
+        git(self.ws / "acme-backend", "branch", "-m", "main", "trunk")
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "DIFF_READABLE"), "FAIL")
         self.assertIn("merge base", self.message_of(report, "DIFF_READABLE"))
         self.assertEqual(report.exit_code, 1)
 
     def test_a_readable_diff_passes(self):
-        self.build(repo_cell="Backend", branch_work={"smart5-backend": {"app/modules/cycles/schemas.py": "x\n"}})
+        self.build(repo_cell="Backend", branch_work={"acme-backend": {"app/modules/cycles/schemas.py": "x\n"}})
         self.assertEqual(self.status_of(self.run_preflight(), "DIFF_READABLE"), "PASS")
 
 
@@ -1250,14 +1268,14 @@ class TestSpecWithoutDigestAfterBinding(PreflightFixture):
 
 class TestRemediationPlanScope(PreflightFixture):
     def test_a_bound_remediation_plan_extends_the_declared_scope(self):
-        remediation = plan_header(classification="MEDIUM", declared_files="smart5-backend:app/b/**")
+        remediation = plan_header(classification="MEDIUM", declared_files="acme-backend:app/b/**")
         bound = f"### DEC-AW-002 — Approval of remediation plan (Gate B)\n- `plan_content_sha256: {sha256_text(remediation)}`\n\n"
         self.build(
             repo_cell="Backend",
-            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/a/**"),
+            plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/a/**"),
             extra_plans={f"{TASK}-remediation-001": remediation},
             decisions_extra=bound,
-            branch_work={"smart5-backend": {"app/a/x.py": "x\n", "app/b/y.py": "y\n"}},
+            branch_work={"acme-backend": {"app/a/x.py": "x\n", "app/b/y.py": "y\n"}},
         )
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "PLAN_BOUND"), "PASS", self.message_of(report, "PLAN_BOUND"))
@@ -1268,15 +1286,15 @@ class TestScopeUsesTheEffectiveClass(PreflightFixture):
     def test_a_declared_light_class_does_not_excuse_undeclared_production_code(self):
         self.build(
             repo_cell="Backend",
-            plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:README.md"),
-            branch_work={"smart5-backend": {"app/modules/auth/service.py": "x\n"}},
+            plan_text=plan_header(classification="LIGHT", declared_files="acme-docs:README.md"),
+            branch_work={"acme-backend": {"app/modules/auth/service.py": "x\n"}},
         )
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "PLAN_SCOPE"), "FAIL", self.message_of(report, "PLAN_SCOPE"))
 
     def test_the_gate_names_the_override_that_exists_at_audit_time(self):
-        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/a/**"),
-                   branch_work={"smart5-backend": {"app/zzz/x.py": "x\n"}})
+        self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/a/**"),
+                   branch_work={"acme-backend": {"app/zzz/x.py": "x\n"}})
         message = self.message_of(self.run_preflight(), "PLAN_SCOPE")
         self.assertIn("remediation plan", message)
         self.assertIn("audit_preflight.py --accept-undeclared", message)
@@ -1284,7 +1302,7 @@ class TestScopeUsesTheEffectiveClass(PreflightFixture):
 
 class TestSkillGateSelection(PreflightFixture):
     def skill_gates(self, files, runner):
-        self.build(repo_cell="Tooling (Smart5-Skill)", branch_work={"Smart5-Skill": files})
+        self.build(repo_cell="Tooling (Billy-Skill)", branch_work={"Billy-Skill": files})
         return self.run_preflight(runner=runner, run_gates=True), runner
 
     def test_every_test_module_is_mapped_to_a_skill_or_marked_full_suite_only(self):
@@ -1301,40 +1319,40 @@ class TestSkillGateSelection(PreflightFixture):
         cases = {
             "core-skills/jira-sync/scripts/x.py": "tests.test_jira_sync",
             "install.sh": "tests.test_installer",
-            "config/smart5-docs-jira-status-map.json": "tests.test_jira_sync",
+            "config/acme-docs-jira-status-map.json": "tests.test_jira_sync",
         }
         for path, module in cases.items():
             with self.subTest(path=path):
-                modules = pf._skill_test_modules([pf.Change(pf.REPO_SKILL, path, "M")])
+                modules = pf._skill_test_modules([pf.Change("Billy-Skill", path, "M")], tooling_repo="Billy-Skill")
                 self.assertIn(module, modules)
 
     def test_new_pick_task_modules_are_selected(self):
         _report, runner = self.skill_gates({"core-skills/pick-task/scripts/task_reviewer.py": "x\n"}, RecordingRunner())
-        targeted = runner.commands("Smart5-Skill")[0]
+        targeted = runner.commands("Billy-Skill")[0]
         for module in ("tests.test_task_reviewer", "tests.test_context_pack"):
             self.assertIn(module, targeted)
 
     def test_new_audit_task_modules_are_selected(self):
         _report, runner = self.skill_gates({"core-skills/audit-task/scripts/render_audit_report.py": "x\n"}, RecordingRunner())
-        targeted = runner.commands("Smart5-Skill")[0]
+        targeted = runner.commands("Billy-Skill")[0]
         for module in ("tests.test_report_compaction", "tests.test_audit_engine_changes"):
             self.assertIn(module, targeted)
 
     def test_the_ledger_guard_tests_run_for_each_skill_that_ships_the_guard(self):
         for skill in ("pick-task", "audit-task", "safe-git-pr"):
             with self.subTest(skill=skill):
-                modules = pf._skill_test_modules([pf.Change(pf.REPO_SKILL, f"core-skills/{skill}/scripts/ledger_merge_guard.py", "M")])
+                modules = pf._skill_test_modules([pf.Change("Billy-Skill", f"core-skills/{skill}/scripts/ledger_merge_guard.py", "M")], tooling_repo="Billy-Skill")
                 self.assertIn("tests.test_ledger_merge_guard", modules)
 
     def test_a_deleted_test_file_is_not_selected(self):
-        self.build(repo_cell="Tooling (Smart5-Skill)", repo_files={"Smart5-Skill": {"tests/test_gone.py": "x = 1\n"}})
-        repo = self.ws / "Smart5-Skill"
+        self.build(repo_cell="Tooling (Billy-Skill)", repo_files={"Billy-Skill": {"tests/test_gone.py": "x = 1\n"}})
+        repo = self.ws / "Billy-Skill"
         git(repo, "switch", "-c", "task")
         git(repo, "rm", "-q", "tests/test_gone.py")
         git(repo, "commit", "-m", "remove test")
         runner = RecordingRunner()
         self.run_preflight(runner=runner, run_gates=True)
-        self.assertNotIn("tests.test_gone", runner.commands("Smart5-Skill")[0])
+        self.assertNotIn("tests.test_gone", runner.commands("Billy-Skill")[0])
 
 
 class TestKnownLiveDataTests(PreflightFixture):
@@ -1349,7 +1367,7 @@ class TestKnownLiveDataTests(PreflightFixture):
     FILES = {"core-skills/audit-epic/scripts/x.py": "x\n"}
 
     def run_with(self, output):
-        self.build(repo_cell="Tooling (Smart5-Skill)", branch_work={"Smart5-Skill": self.FILES})
+        self.build(repo_cell="Tooling (Billy-Skill)", branch_work={"Billy-Skill": self.FILES})
         runner = RecordingRunner(fail={("python3", "-m", "unittest", "tests.test_audit_epic"): (1, output)})
         return self.run_preflight(runner=runner, run_gates=True)
 
@@ -1372,12 +1390,12 @@ class TestRunnerAcceptsAgreedUndeclaredPaths(PreflightFixture):
     def build_with_undeclared_file(self):
         self.build(
             repo_cell="Backend",
-            plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/a/**"),
-            branch_work={"smart5-backend": {"app/zzz/x.py": "x\n"}},
+            plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/a/**"),
+            branch_work={"acme-backend": {"app/zzz/x.py": "x\n"}},
         )
 
     def run_runner(self, *extra):
-        audits = self.ws / "smart5-docs" / "agent-work" / "audits"
+        audits = self.ws / "acme-docs" / "agent-work" / "audits"
         return audits, subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / "audit_runner.py"), "--task-id", TASK, "--audits-dir", str(audits), "--workspace", str(self.ws), *extra],
             capture_output=True, text=True, check=False,
@@ -1393,14 +1411,14 @@ class TestRunnerAcceptsAgreedUndeclaredPaths(PreflightFixture):
     def test_with_the_agreement_the_runner_passes_the_plan_scope_check(self):
         """The other checks of this bare fixture (no backend environment, no review) still fail; scope must not."""
         self.build_with_undeclared_file()
-        _audits, result = self.run_runner("--accept-undeclared", "smart5-backend:app/zzz/x.py")
+        _audits, result = self.run_runner("--accept-undeclared", "acme-backend:app/zzz/x.py")
         self.assertIn("[PASS] PLAN_SCOPE", result.stderr, result.stderr)
 
 
 class TestGovernanceLedgers(PreflightFixture):
     """Governance ledgers reach the preflight; only generated records stay out (TASK-E00-015, EPIC-E03-F13)."""
 
-    SCHEMA = {"smart5-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
+    SCHEMA = {"acme-backend": {"app/modules/cycles/schemas.py": "x = 1\n"}}
     GENERATED = ("audits", "reviews", "plans", "epic-audits", "evidence")
 
     @staticmethod
@@ -1429,14 +1447,14 @@ class TestGovernanceLedgers(PreflightFixture):
         git(docs, "commit", "-m", "review")
 
     def docs_only_ledger_task(self) -> dict:
-        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:README.md"))
+        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="acme-docs:README.md"))
         self.docs_branch(info["docs"], {"agent-work/DECISIONS.md": "### DEC-AW-002 — Approval of Gate C\n- **Decision**: APPROVED.\n"}, append=True)
         return info
 
     def test_generated_records_stay_excluded(self):
-        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:README.md"))
+        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="acme-docs:README.md"))
         self.docs_branch(info["docs"], {f"agent-work/{folder}/sample/record.md": "record\n" for folder in self.GENERATED})
-        diff = pf.read_task_diff(self.ws, pf.PlanHeader(), [pf.REPO_DOCS])
+        diff = pf.read_task_diff(self.ws, pf.PlanHeader(), ["acme-docs"], docs_repo="acme-docs")
         self.assertEqual(diff.changes, [])
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "SKIP", self.message_of(report, "REVIEW_PRESENT"))
@@ -1451,7 +1469,7 @@ class TestGovernanceLedgers(PreflightFixture):
         # The review the reviewer now writes lists the ledger outside its bound files.
         docs = info["docs"]
         empty = workspace_state_module.content_fingerprint(docs, [], rev="HEAD")
-        self.write_review(docs, {pf.REPO_DOCS: {"files": [], "ledger_files": ["agent-work/DECISIONS.md"], "content_fingerprint": empty, "head": "x", "merge_base": "y"}})
+        self.write_review(docs, {"acme-docs": {"files": [], "ledger_files": ["agent-work/DECISIONS.md"], "content_fingerprint": empty, "head": "x", "merge_base": "y"}})
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "PASS", self.message_of(report, "REVIEW_PRESENT"))
 
@@ -1465,11 +1483,11 @@ class TestGovernanceLedgers(PreflightFixture):
 
     def test_ledger_edits_after_review_keep_it_valid(self):
         """The checkpoint edits TASKS.md and DECISIONS.md after the review; an older sidecar never listed them."""
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
-        backend = self.ws / "smart5-backend"
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
+        backend = self.ws / "acme-backend"
         paths = ["app/modules/cycles/schemas.py"]
         actual = workspace_state_module.content_fingerprint(backend, paths, rev="HEAD")
-        self.write_review(info["docs"], {"smart5-backend": {"files": paths, "content_fingerprint": actual, "head": "x", "merge_base": "y"}})
+        self.write_review(info["docs"], {"acme-backend": {"files": paths, "content_fingerprint": actual, "head": "x", "merge_base": "y"}})
         self.docs_branch(
             info["docs"],
             {"agent-work/TASKS.md": "\nCheckpoint note.\n", "agent-work/DECISIONS.md": "### DEC-AW-002 — Gate C\n- **Decision**: APPROVED.\n"},
@@ -1479,7 +1497,7 @@ class TestGovernanceLedgers(PreflightFixture):
         self.assertEqual(self.status_of(report, "REVIEW_PRESENT"), "PASS", self.message_of(report, "REVIEW_PRESENT"))
 
     def test_governance_ledgers_need_no_declaration(self):
-        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="smart5-backend:app/**"), branch_work=self.SCHEMA)
+        info = self.build(repo_cell="Backend", plan_text=plan_header(classification="MEDIUM", declared_files="acme-backend:app/**"), branch_work=self.SCHEMA)
         self.docs_branch(
             info["docs"],
             {
@@ -1495,7 +1513,7 @@ class TestGovernanceLedgers(PreflightFixture):
 
     def test_a_goal_md_pin_is_caught(self):
         """EPIC-E03-F13: KB-CORE-003 pins GOAL.md, which the old agent-work filter hid from KB_PINS."""
-        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="smart5-docs:agent-work/GOAL.md", kb_impact="NONE"))
+        info = self.build(repo_cell="Primary repo", plan_text=plan_header(classification="LIGHT", declared_files="acme-docs:agent-work/GOAL.md", kb_impact="NONE"))
         docs = info["docs"]
         (docs / "agent-work" / "GOAL.md").write_text("goal v1\n", encoding="utf-8")
         git(docs, "add", "-A")
@@ -1503,11 +1521,11 @@ class TestGovernanceLedgers(PreflightFixture):
         pin = {
             "kb_id": "KB-CORE-003",
             "source_refs": [
-                {"repo": "smart5-docs", "path": "agent-work/GOAL.md", "commit_sha": "a" * 40, "content_sha256": sha256_text("goal v1\n"),
+                {"repo": "acme-docs", "path": "agent-work/GOAL.md", "commit_sha": "a" * 40, "content_sha256": sha256_text("goal v1\n"),
                  "working_tree_state": "clean", "verified_at": "2026-11-25T00:00:00Z"}
             ],
         }
-        make_repo(self.ws / "smart5-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": [pin]})})
+        make_repo(self.ws / "acme-kb", {"KNOWLEDGE_MAP.json": json.dumps({"entries": [pin]})})
         self.docs_branch(docs, {"agent-work/GOAL.md": "goal v2\n"})
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "KB_PINS"), "FAIL", self.message_of(report, "KB_PINS"))
@@ -1516,7 +1534,7 @@ class TestGovernanceLedgers(PreflightFixture):
 
 class TestSwarmRoutingModuleIsAdvisory(unittest.TestCase):
     def test_a_change_under_the_routing_rules_does_not_select_a_module_that_reads_the_home_directory(self):
-        modules = pf._skill_test_modules([pf.Change(pf.REPO_SKILL, "antigravity-global-final/config/rules/swarm-model-routing.md", "M")])
+        modules = pf._skill_test_modules([pf.Change("Billy-Skill", "antigravity-global-final/config/rules/swarm-model-routing.md", "M")], tooling_repo="Billy-Skill")
         self.assertNotIn("tests.test_swarm_model_routing", modules)
         self.assertIn("test_swarm_model_routing", pf.SKILL_FULL_SUITE_ONLY)
 

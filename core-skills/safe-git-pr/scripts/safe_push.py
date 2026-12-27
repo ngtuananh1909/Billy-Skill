@@ -155,7 +155,7 @@ def check_ledger(root, remote, base, base_sha):
     if not report.ok:
         dropped = '; '.join(f'{f.record.dec_id} (merge {f.merge[:7]}, parent {f.parent[:7]})' for f in report.dropped)
         raise GuardError(f'LEDGER_RECORD_DROPPED: a merge on this branch dropped {LEDGER_FILE} record(s) {dropped}; '
-                         'restore them with an append-only commit and tell Billy')
+                         'restore them with an append-only commit and tell the Project Lead')
 
 
 def receipt_dir_path(value):

@@ -145,7 +145,7 @@ def capture_command(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-path", type=Path, required=True, help="Path to repository")
-    parser.add_argument("--repo-name", type=str, required=True, help="Repository name (e.g. smart5-backend)")
+    parser.add_argument("--repo-name", type=str, required=True, help="Repository name (e.g. backend)")
     parser.add_argument("--command", type=str, required=True, help="Shell command to execute")
     parser.add_argument("--command-id", type=str, default="CMD-001", help="Command identifier")
     parser.add_argument("--output", type=Path, default=None, help="Path to evidence.jsonl")

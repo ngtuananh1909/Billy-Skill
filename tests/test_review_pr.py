@@ -50,7 +50,7 @@ def _sample_metadata(
         "baseRefName": "main",
         "headRefName": f"feat/pr-{number}",
         "headRefOid": head_sha,
-        "url": f"https://github.com/acme/smart5/pull/{number}",
+        "url": f"https://github.com/acme/demo-app/pull/{number}",
         "files": file_list,
         "additions": additions,
         "deletions": deletions,
@@ -66,8 +66,8 @@ def _sample_metadata(
 class TestFetchPRUrls(unittest.TestCase):
     def test_valid_urls(self):
         self.assertEqual(
-            fetch_pr.parse_pr_url("https://github.com/acme/smart5-backend/pull/123"),
-            ("acme", "smart5-backend", 123, "https://github.com/acme/smart5-backend/pull/123"),
+            fetch_pr.parse_pr_url("https://github.com/acme/demo-backend/pull/123"),
+            ("acme", "demo-backend", 123, "https://github.com/acme/demo-backend/pull/123"),
         )
         self.assertEqual(
             fetch_pr.parse_pr_url("https://GITHUB.COM/org_1/repo.name/pull/7/files/"),
@@ -185,13 +185,13 @@ class TestFetchPRExecutionAndLocalMatch(unittest.TestCase):
     def test_local_repo_matching_ssh_and_https_readonly(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
-            repo_dir = ws / "smart5"
+            repo_dir = ws / "demo-app"
             (repo_dir / ".git").mkdir(parents=True)
             sha = "b" * 40
             for remote_url in (
-                "git@github.com:acme/smart5.git",
-                "https://github.com/acme/smart5.git",
-                "ssh://git@github.com/ACME/SMART5",
+                "git@github.com:acme/demo-app.git",
+                "https://github.com/acme/demo-app.git",
+                "ssh://git@github.com/ACME/DEMO-APP",
             ):
                 calls: list[list[str]] = []
 
@@ -207,7 +207,7 @@ class TestFetchPRExecutionAndLocalMatch(unittest.TestCase):
 
                 with self.subTest(remote_url=remote_url):
                     with mock.patch.object(subprocess, "run", side_effect=fake_run):
-                        info = fetch_pr.match_local_repo(ws, "acme", "smart5", sha)
+                        info = fetch_pr.match_local_repo(ws, "acme", "demo-app", sha)
                     self.assertEqual(info["local_repo_path"], str(repo_dir))
                     self.assertEqual(info["local_branch"], "feat/local")
                     self.assertEqual(info["local_head_sha"], sha)
@@ -248,13 +248,13 @@ class TestFetchPRExecutionAndLocalMatch(unittest.TestCase):
                         "--output-dir",
                         str(out_dir),
                         "--json",
-                        "https://github.com/acme/smart5/pull/10",
-                        "https://github.com/acme/smart5/pull/11",
+                        "https://github.com/acme/demo-app/pull/10",
+                        "https://github.com/acme/demo-app/pull/11",
                     ]
                 )
             self.assertEqual(code, 0)
-            pr10 = out_dir / "acme-smart5-pr-10"
-            pr11 = out_dir / "acme-smart5-pr-11"
+            pr10 = out_dir / "acme-demo-app-pr-10"
+            pr11 = out_dir / "acme-demo-app-pr-11"
             for pr_dir in (pr10, pr11):
                 for fname in ("metadata.json", "diff.patch", "ci.json", "comments.json", "receipt.json"):
                     self.assertTrue((pr_dir / fname).is_file(), f"missing {pr_dir / fname}")
@@ -282,7 +282,7 @@ class TestFetchPRExecutionAndLocalMatch(unittest.TestCase):
                 raise AssertionError(cmd)
 
             with mock.patch.object(subprocess, "run", side_effect=fake_run):
-                code = fetch_pr.main(["--output-dir", str(out_dir), "https://github.com/acme/smart5/pull/5"])
+                code = fetch_pr.main(["--output-dir", str(out_dir), "https://github.com/acme/demo-app/pull/5"])
             self.assertEqual(code, 0)
             self.assertFalse((out_dir / "cross-pr-index.json").exists())
 
@@ -298,9 +298,9 @@ class TestPostPRReview(unittest.TestCase):
             json.dumps(
                 {
                     "owner": "acme",
-                    "repo": "smart5",
+                    "repo": "demo-app",
                     "pr_number": 42,
-                    "url": "https://github.com/acme/smart5/pull/42",
+                    "url": "https://github.com/acme/demo-app/pull/42",
                     "head_sha": self.sha,
                 }
             ),
@@ -316,7 +316,7 @@ class TestPostPRReview(unittest.TestCase):
                 {
                     "state": state,
                     "headRefOid": live_sha,
-                    "url": "https://github.com/acme/smart5/pull/42",
+                    "url": "https://github.com/acme/demo-app/pull/42",
                 }
             )
         )

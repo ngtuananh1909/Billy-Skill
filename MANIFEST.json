@@ -1,15 +1,15 @@
 {
-  "name": "Smart5-Skill",
+  "name": "Billy-Skill",
   "version": "2.0.0",
-  "description": "Standardized multi-agent skills package for Project Smart5 (NCKH-Ethostech), featuring docs-first Jira mirror workflow, quality gates, SemVer version checks, conflict-free hash IDs, selective BMAD pairing, and cross-platform installation.",
-  "author": "Smart5 Team (NCKH-Ethostech)",
+  "description": "Standardized multi-agent skills toolkit featuring docs-first Jira mirror workflow, quality gates, SemVer version checks, conflict-free hash IDs, selective BMAD pairing, and cross-platform installation.",
+  "author": "ngtuananh1909",
   "license": "MIT",
   "skills": [
     {
       "name": "pick-task",
       "version": "2.1.0",
       "path": "core-skills/pick-task",
-      "description": "Claim, specify, plan, implement or resume a Smart5 task with scoped reading and human approval gates."
+      "description": "Claim, specify, plan, implement or resume a project task with scoped reading and human approval gates."
     },
     {
       "name": "audit-task",
@@ -107,8 +107,8 @@
     "resources/references/bmad-pairing.md"
   ],
   "configuration": [
-    "config/smart5-docs-jira-status-map.json",
-    "config/smart5-jira.example.yaml",
+    "config/docs-jira-status-map.json",
+    "config/jira-sync.example.yaml",
     "config/rules/swarm-model-routing.md"
   ]
 }

@@ -1,22 +1,22 @@
-# Smart5 Jira Configuration Example
+# Billy-Skill Jira Configuration Example
 # This template is credential-free. Real authentication is handled via
 # Agent Runtime OAuth (Atlassian MCP) or user CLI profile (Antigravity TWG).
-# All state originates from smart5-docs; Jira is an idempotent mirror.
+# All state originates from <docs-repo>; Jira is an idempotent mirror.
 
 jira:
-  site_url: "https://billy-workspace-123.atlassian.net"
-  project_key: "SMART5"
+  site_url: "https://<YOUR_SITE>.atlassian.net"
+  project_key: "<PROJECT_KEY>"
   project_id: "10001"
-  project_name: "Smart5"
+  project_name: "<PROJECT_NAME>"
   project_type: "software"
   management_type: "classic" # Company-managed
   access: "private"
 
 administration_constraints:
-  workflow: "Dedicated SMART5 Workflow (Do not alter shared system workflows)"
-  workflow_scheme: "Dedicated SMART5 Workflow Scheme"
-  custom_field_contexts: "Restricted strictly to Project SMART5"
-  screens_and_schemes: "Dedicated SMART5 Screen Scheme"
+  workflow: "Dedicated Project Workflow (Do not alter shared system workflows)"
+  workflow_scheme: "Dedicated Project Workflow Scheme"
+  custom_field_contexts: "Restricted strictly to Project <PROJECT_KEY>"
+  screens_and_schemes: "Dedicated Project Screen Scheme"
   shared_schemes_policy: "NEVER modify shared or default Jira schemes without explicit approval"
 
 kanban_board:
@@ -60,7 +60,7 @@ custom_fields:
     options: ["XS", "S", "M", "L", "XL"]
   - name: "Planned Owner"
     type: "single_select"
-    options: ["Billy", "DuyTan", "TanPhat"]
+    options: ["<owner-1>", "<owner-2>"]
   - name: "SPEC Reference"
     type: "short_text"
   - name: "Plan Reference"
@@ -80,19 +80,15 @@ custom_fields:
 owner_mapping:
   # Planned Owner mirrors docs directly.
   # Jira Assignee resolution rules:
-  # - Billy may map to Nguyen Tuan Anh after verified lookup
-  # - DuyTan and TanPhat remain Unassigned until verified identities exist
+  # - Map docs leads to Jira accounts only after verified lookup
+  # - Leave Unassigned until verified identities exist
   # - Never create fake users or infer identities
   planned_owners:
-    billy:
-      docs_lead: "Billy"
-      jira_planned_owner: "Billy"
-      jira_assignee_lookup: "Nguyễn Tuấn Anh"
-    duytan:
-      docs_lead: "DuyTan"
-      jira_planned_owner: "DuyTan"
+    owner_1:
+      docs_lead: "<owner-1>"
+      jira_planned_owner: "<owner-1>"
       jira_assignee_lookup: null
-    tanphat:
-      docs_lead: "TanPhat"
-      jira_planned_owner: "TanPhat"
+    owner_2:
+      docs_lead: "<owner-2>"
+      jira_planned_owner: "<owner-2>"
       jira_assignee_lookup: null

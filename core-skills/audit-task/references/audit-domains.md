@@ -1,4 +1,4 @@
-# 22 Expanded Audit Domains Checklist for Smart5
+# 22 Expanded Audit Domains Checklist
 
 This document details the 22 required audit domains.
 During `audit-task <TASK-ID>`, evaluate every domain against the exact local commit SHA.
@@ -9,7 +9,7 @@ The manifest's `domain_applicability` already says which domains the diff touche
 ---
 
 ### 1. Requirements, Traceability & KB Drift
-- **Minimum Checks**: Task alignment with approved requirements in `smart5-docs/requirements/`, governing `SPEC-<EPIC>.md`, approved task plan in `smart5-docs/agent-work/plans/<TASK-ID>.md`, and `KB Impact` declaration against `smart5-kb/`.
+- **Minimum Checks**: Task alignment with approved requirements in `<docs-repo>/requirements/`, governing `SPEC-<EPIC>.md`, approved task plan in `<docs-repo>/agent-work/plans/<TASK-ID>.md`, and `KB Impact` declaration against `<kb-repo>/`.
 - **Invariants**: All acceptance criteria addressed. Declared `KB Impact: UPDATE_REQUIRED` updates verified (`validate_kb.py`). Zero unauthorized feature creep or KB drift.
 - **Severity**: Missing acceptance criteria coverage or unresolved `UPDATE_REQUIRED` KB drift = `P1`. Unapproved scope expansion = `P2`.
 
@@ -74,7 +74,7 @@ The manifest's `domain_applicability` already says which domains the diff touche
 - **Severity**: Silent unhandled crash on API error = `P1`. Missing loading/empty state = `P2`. Loose `any` type = `P3`.
 
 ### 14. Accessibility (WCAG 2.1 AA) & UX
-- **Minimum Checks**: Semantic HTML (`<main>`, `<nav>`, `<button>`, `<section>`). Tab key focus order. Visible focus rings. Screen reader `aria-label` / `aria-expanded`. Academic Trust palette (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`). No decorative emojis on action buttons.
+- **Minimum Checks**: Semantic HTML (`<main>`, `<nav>`, `<button>`, `<section>`). Tab key focus order. Visible focus rings. Screen reader `aria-label` / `aria-expanded`. Project design tokens (`<docs-repo>/DESIGN.md`). No decorative emojis on action buttons.
 - **Invariants**: Actionable Vietnamese error copy.
 - **Severity**: Interactive element unreachable via keyboard = `P1`. Low contrast / missing label = `P2`. Decorative emoji clutter = `P3`.
 
@@ -100,7 +100,7 @@ The manifest's `domain_applicability` already says which domains the diff touche
 
 ### 19. Dependencies & Licenses
 - **Minimum Checks**: Inventory of direct and transitive dependencies. Verification against known CVEs. License compatibility (MIT, Apache 2.0, BSD permitted; viral GPL/AGPL restricted in proprietary modules).
-- **Invariants**: Any new dependency must be explicitly approved by Billy (Tech Lead).
+- **Invariants**: Any new dependency must be explicitly approved by the Tech Lead (`<tech-lead>`).
 - **Severity**: Critical unpatched CVE = `P0`. Incompatible copyleft license = `P1`. Unapproved dependency = `P2`.
 
 ### 20. Testing Quality

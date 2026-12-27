@@ -1,6 +1,6 @@
 # Atlassian Connectors & Integration Guide
 
-Smart5 integrates with Atlassian Jira using a **capability-based abstraction** that eliminates third-party library dependencies, prevents credential leakage, and maintains strict docs-first boundaries.
+Billy-Skill integrates with Atlassian Jira using a **capability-based abstraction** that eliminates third-party library dependencies, prevents credential leakage, and maintains strict docs-first boundaries.
 
 ---
 
@@ -36,6 +36,6 @@ flowchart TD
 
 ## 3. Strict Security Boundaries
 
-- **Zero Stored Credentials**: No OAuth tokens, client secrets, API tokens, or passwords are ever stored in `Smart5-Skill`, `smart5-docs`, or logs.
+- **Zero Stored Credentials**: No OAuth tokens, client secrets, API tokens, or passwords are ever stored in `<skill-repo>`, `<docs-repo>`, or logs.
 - **Read-After-Write Verification**: Every write operation is immediately read back from Jira to verify state before updating documentation indexes.
 - **Stop on First Error**: On any failure, the apply process halts immediately without auto-rollback, recording partial progress in `audit.log`.

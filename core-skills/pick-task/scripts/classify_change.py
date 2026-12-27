@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Classify a Smart5 change as LIGHT, MEDIUM, HEAVY or CRITICAL and derive the audit depth.
+"""Classify a change as LIGHT, MEDIUM, HEAVY or CRITICAL and derive the audit depth.
 
 The classification is computed from the changed paths and the changed lines, never chosen by
 hand. It can only be raised: `effective_classification(declared, computed)` returns the higher
@@ -7,8 +7,8 @@ of the plan's declared class and the computed one. Rules live in risk_rules.json
 script. Python 3.10+, standard library only. Byte-identical copies live in audit-task and pick-task.
 
 Usage:
-  classify_change.py --paths smart5-backend:alembic/versions/0010_x.py smart5-docs:README.md
-  classify_change.py --workspace . --repos smart5-backend smart5-frontend [--base SHA] [--head SHA] [--include-worktree]
+  classify_change.py --paths backend:alembic/versions/0010_x.py docs:README.md
+  classify_change.py --workspace . --repos <backend-repo> <frontend-repo> [--base SHA] [--head SHA] [--include-worktree]
 Exit codes: 0 printed a classification, 2 usage error.
 """
 
@@ -25,7 +25,23 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workspace_state import Change, committed_changes, merge_base, worktree_changes  # noqa: E402
+from workspace_state import Change, committed_changes, load_project_config, merge_base, worktree_changes  # noqa: E402
+
+
+def _role_map_from_workspace(workspace: Path | None) -> dict[str, str]:
+    if workspace is None:
+        return {}
+    cfg = load_project_config(workspace)
+    return {r.name: r.role.lower() for r in cfg.repositories if r.name and r.role}
+
+
+def _repo_matches(rule_repo: str | None, change_repo: str, role_map: dict[str, str] | None = None) -> bool:
+    if rule_repo in (change_repo, "*"):
+        return True
+    if not rule_repo:
+        return False
+    role = (role_map or {}).get(change_repo, change_repo).lower()
+    return rule_repo.lower() == role
 
 RULES_PATH = Path(__file__).resolve().parent / "risk_rules.json"
 CLASS_ORDER = ["LIGHT", "MEDIUM", "HEAVY", "CRITICAL"]
@@ -98,8 +114,8 @@ def _matches_any(patterns: list[str], path: str) -> bool:
     return any(glob_match(pattern, path) for pattern in patterns)
 
 
-def _rule_matches_path(rule: dict, repo: str, path: str) -> bool:
-    if rule.get("repo") not in (repo, "*"):
+def _rule_matches_path(rule: dict, repo: str, path: str, role_map: dict[str, str] | None = None) -> bool:
+    if not _repo_matches(rule.get("repo"), repo, role_map):
         return False
     if not _matches_any(rule["patterns"], path):
         return False
@@ -140,30 +156,30 @@ def _is_code(path: str, rules: dict) -> bool:
     return not any(path.lower().endswith(ext) for ext in rules["non_code_extensions"])
 
 
-def _is_light(change: Change, rules: dict) -> bool:
+def _is_light(change: Change, rules: dict, role_map: dict[str, str] | None = None) -> bool:
     paths = [change.path] + ([change.old_path] if change.old_path else [])
-    return all(any(_rule_matches_path(rule, change.repo, p) for rule in rules["light"]) for p in paths)
+    return all(any(_rule_matches_path(rule, change.repo, p, role_map) for rule in rules["light"]) for p in paths)
 
 
-def _path_signals(section: str, changes: list[Change], rules: dict) -> list[dict]:
+def _path_signals(section: str, changes: list[Change], rules: dict, role_map: dict[str, str] | None = None) -> list[dict]:
     signals = []
     for change in changes:
         for rule in rules[section]:
             for candidate in [change.path] + ([change.old_path] if change.old_path else []):
-                if _rule_matches_path(rule, change.repo, candidate):
+                if _rule_matches_path(rule, change.repo, candidate, role_map):
                     signals.append(_signal(rule["id"], change.repo, candidate, rule["reason"]))
                     break
     return signals
 
 
-def _line_signals(section: str, changes: list[Change], lines: dict, rules: dict) -> list[dict]:
+def _line_signals(section: str, changes: list[Change], lines: dict, rules: dict, role_map: dict[str, str] | None = None) -> list[dict]:
     signals = []
     for change in changes:
         file_lines = lines.get((change.repo, change.path), [])
         if not file_lines:
             continue
         for rule in rules[section]:
-            if rule["repo"] != change.repo or not _matches_any(rule["paths"], change.path):
+            if not _repo_matches(rule["repo"], change.repo, role_map) or not _matches_any(rule["paths"], change.path):
                 continue
             pattern = re.compile(rule["regex"])
             hit = next((text for text in file_lines if pattern.search(text)), None)
@@ -176,6 +192,7 @@ def classify(
     changes: list[Change],
     changed_lines: dict | None = None,
     rules: dict | None = None,
+    role_map: dict[str, str] | None = None,
 ) -> ClassificationResult:
     """Classify a change set. `changed_lines` maps (repo, path) to its added and removed lines."""
     rules = rules or load_rules()
@@ -185,19 +202,25 @@ def classify(
             "LIGHT", audit_depth_for("LIGHT", rules), False, [_signal("NO_CHANGES", "", "", "no changed files")]
         )
 
-    critical = _path_signals("critical_paths", changes, rules) + _line_signals("critical_lines", changes, lines, rules)
-    pg = _path_signals("pg_paths", changes, rules) + _line_signals("pg_lines", changes, lines, rules)
+    critical = _path_signals("critical_paths", changes, rules, role_map) + _line_signals("critical_lines", changes, lines, rules, role_map)
+    pg = _path_signals("pg_paths", changes, rules, role_map) + _line_signals("pg_lines", changes, lines, rules, role_map)
 
     heavy_rules = rules["heavy"]
     heavy: list[dict] = []
     gate = heavy_rules["gate_tooling"]
     for change in changes:
         for candidate in [change.path] + ([change.old_path] if change.old_path else []):
-            if _rule_matches_path(gate, change.repo, candidate):
+            if _rule_matches_path(gate, change.repo, candidate, role_map):
                 heavy.append(_signal(gate["id"], change.repo, candidate, gate["reason"]))
                 break
+    app_repos = {r.lower() for r in rules["application_repos"]}
     code_repos = sorted(
-        {c.repo for c in changes if c.repo in rules["application_repos"] and _is_code(c.path, rules)}
+        {
+            c.repo
+            for c in changes
+            if _is_code(c.path, rules)
+            and (c.repo.lower() in app_repos or (role_map or {}).get(c.repo, "").lower() in app_repos)
+        }
     )
     multi = heavy_rules["multi_repo"]
     if len(code_repos) >= multi["min_repos"]:
@@ -211,7 +234,7 @@ def classify(
         classification = "CRITICAL"
     elif pg or heavy:
         classification = "HEAVY"
-    elif all(_is_light(change, rules) for change in changes):
+    elif all(_is_light(change, rules, role_map) for change in changes):
         classification = "LIGHT"
     else:
         classification = "MEDIUM"
@@ -238,6 +261,7 @@ def domain_applicability(
     changed_lines: dict | None = None,
     rules: dict | None = None,
     related: list[Change] | None = None,
+    role_map: dict[str, str] | None = None,
 ) -> list[dict]:
     """For each of the 22 audit domains: does the change touch it, and why (or why not).
 
@@ -261,7 +285,7 @@ def domain_applicability(
             for change in changes:
                 for candidate in [change.path] + ([change.old_path] if change.old_path else []):
                     for path_rule in entry["paths"]:
-                        if path_rule["repo"] in (change.repo, "*") and _matches_any(path_rule["patterns"], candidate):
+                        if _repo_matches(path_rule["repo"], change.repo, role_map) and _matches_any(path_rule["patterns"], candidate):
                             trigger = f"{change.repo}:{candidate} matches"
                             break
                     if trigger:
@@ -271,7 +295,7 @@ def domain_applicability(
         if not trigger:
             for neighbour in related or []:
                 for path_rule in entry["paths"]:
-                    if path_rule["repo"] in (neighbour.repo, "*") and _matches_any(path_rule["patterns"], neighbour.path):
+                    if _repo_matches(path_rule["repo"], neighbour.repo, role_map) and _matches_any(path_rule["patterns"], neighbour.path):
                         trigger = f"{neighbour.repo}:{neighbour.path} imports a changed file and matches"
                         break
                 if trigger:
@@ -279,7 +303,7 @@ def domain_applicability(
         if not trigger:
             for change in changes:
                 for line_rule in entry["lines"]:
-                    if line_rule["repo"] not in (change.repo, "*") or not _matches_any(line_rule["paths"], change.path):
+                    if not _repo_matches(line_rule["repo"], change.repo, role_map) or not _matches_any(line_rule["paths"], change.path):
                         continue
                     pattern = re.compile(line_rule["regex"])
                     if any(pattern.search(text) for text in lines.get((change.repo, change.path), [])):
@@ -300,10 +324,10 @@ _PY_IMPORT_RE = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\s+([\w, *()]+)|impo
 _TS_IMPORT_RE = re.compile(r"""(?:from|import)\s+['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)""")
 _SOURCE_EXTENSIONS = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs")
 _CONTRACT_PATTERNS = {
-    "smart5-backend": ["app/api/**", "app/modules/*/schemas.py", "contracts/**"],
-    "smart5-AI": ["app/api/**", "app/contracts/**", "contracts/**"],
-    "smart5-frontend": ["src/**/api*.ts", "src/**/*-api.ts", "src/types/**", "src/lib/api-client.ts"],
-    "Smart5-Skill": ["core-skills/audit-task/scripts/**", "core-skills/audit-epic/scripts/**"],
+    "backend": ["app/api/**", "app/modules/*/schemas.py", "contracts/**"],
+    "ai": ["app/api/**", "app/contracts/**", "contracts/**"],
+    "frontend": ["src/**/api*.ts", "src/**/*-api.ts", "src/types/**", "src/lib/api-client.ts"],
+    "tooling": ["core-skills/audit-task/scripts/**", "core-skills/audit-epic/scripts/**"],
 }
 _SKIP_DIRECTORIES = {".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".mypy_cache", ".ruff_cache"}
 
@@ -382,6 +406,7 @@ def dependency_cone(workspace: Path, changes: list[Change], rules: dict | None =
             seen[key].add(label)
             cone[key].append(label)
 
+    role_map = _role_map_from_workspace(workspace)
     targets: dict[str, dict[str, set[str]]] = {}
     for change in changes:
         for candidate in [change.path] + ([change.old_path] if change.old_path else []):
@@ -391,7 +416,7 @@ def dependency_cone(workspace: Path, changes: list[Change], rules: dict | None =
                 add("schemas", change.repo, candidate)
             if candidate.startswith("alembic/versions/") and change.path == candidate:
                 add("migrations", change.repo, candidate)
-            if _matches_any(_CONTRACT_PATTERNS.get(change.repo, []), candidate) and change.path == candidate:
+            if _matches_any(_CONTRACT_PATTERNS.get(role_map.get(change.repo, change.repo), []), candidate) and change.path == candidate:
                 add("contracts", change.repo, candidate)
             bucket = targets.setdefault(change.repo, {"py": set(), "ts": set(), "paths": set()})
             bucket["paths"].add(candidate)
@@ -499,7 +524,7 @@ def collect_changes(
     lines: dict[tuple[str, str], list[str]] = {}
     warnings: list[str] = []
     for given in repo_names:
-        name = Path(given).name or given  # "smart5-backend/" and "./smart5-backend" are the same repository
+        name = Path(given).name or given  # "backend/" and "./backend" are the same repository
         repo = workspace / given
         if not (repo / ".git").exists():
             warnings.append(f"{name}: repository not found at {repo}")
@@ -580,7 +605,8 @@ def main() -> int:
         return 2
 
     rules = load_rules()
-    result = classify(changes, lines, rules)
+    role_map = _role_map_from_workspace(args.workspace.resolve()) if args.repos else {}
+    result = classify(changes, lines, rules, role_map=role_map)
     computed = result.classification
     effective = effective_classification(declared, computed)
     payload = result.to_dict()
@@ -600,7 +626,7 @@ def main() -> int:
         if args.repos:
             consumers = dependency_cone(args.workspace.resolve(), changes, rules)["consumers"]
             related = [Change(*label.split(":", 1), "M") for label in consumers]
-        payload["domains"] = domain_applicability(changes, lines, rules, related=related)
+        payload["domains"] = domain_applicability(changes, lines, rules, related=related, role_map=role_map)
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0
 

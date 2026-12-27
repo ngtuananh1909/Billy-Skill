@@ -14,5 +14,5 @@
 - [ ] Story 2:
 
 ## Canonical Traceability References
-- Requirements Reference: `smart5-docs/requirements/...`
-- Architecture Reference: `smart5-docs/architecture/...`
+- Requirements Reference: `<docs-repo>/requirements/...`
+- Architecture Reference: `<docs-repo>/architecture/...`

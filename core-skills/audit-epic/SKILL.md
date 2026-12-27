@@ -38,14 +38,14 @@ The command `/audit-epic <EPIC-ID>` executes an independent, cross-repository, e
 ## Step 0: Skill Version Gate (Mandatory)
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill audit-epic --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill audit-epic --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose the warning.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
 - **Selective BMAD Pairing**: Consult [`resources/references/bmad-pairing.md`](../../resources/references/bmad-pairing.md) — pair with `bmad-retrospective` and `bmad-testarch-trace` for Epic retrospective synthesis and AC traceability checks.
 
 ## Project Config Gate (Before Phase 0)
-Ensure `<workspace-root>/.agent/team.yaml` exists before running Epic audit scripts. If missing, **do NOT silently fall back to Smart5**: run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user to confirm project/repo/team metadata, and write `.agent/team.yaml` first.
+Ensure `<workspace-root>/.agent/team.yaml` exists before running Epic audit scripts. If missing, **do NOT silently fall back to hardcoded project defaults**: run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user to confirm project/repo/team metadata, and write `.agent/team.yaml` first.
 
 ## Authority Governance Notice
 
@@ -97,7 +97,7 @@ flowchart TD
    - Validates gateway network isolation (`gateway_net` vs `internal_net`), port exposures, and `compose.yaml` syntax (`G1`, `G2`).
    - Validates Alembic database migration linearity and downgrade reversibility (`D2`).
    - Scans for banned AI attribution strings across all 7 manifest repositories since the epic's earliest task commit date (`H1`, overridable via `--since`).
-   - Runs real subprocess quality gates sequentially (`B1..B4` including `pg_test_run.py`, `F1..F4`, `G1`, `A1..A3` for `smart5-AI`), failing closed (`BLOCKED`) when any gate is `NOT_RUN` or `BLOCKED` (including `--skip-gates`).
+   - Runs real subprocess quality gates sequentially (`B1..B4` including `pg_test_run.py`, `F1..F4`, `G1`, `A1..A3` for `<ai-repo>`), failing closed (`BLOCKED`) when any gate is `NOT_RUN` or `BLOCKED` (including `--skip-gates`).
 5. **Phase 5 — 8-Axis Developer Craftsmanship Gate**:
    - Reads the structured `--craftsmanship <json>` input and `--findings <json>` input; fails closed (`BLOCKED`) if craftsmanship input is missing or invalid, rendering `UNKNOWN` when absent.
    - Axis 1: Cross-Task Architectural Layering
@@ -112,7 +112,7 @@ flowchart TD
    - Categorizes findings (P0, P1, P2, P3).
    - Generates deterministic verdict: `PASS`, `PASS_WITH_WARNINGS`, `EPIC_FAIL`, `INCOMPLETE`, `PRE_INTEGRATION_PASSED`, `BLOCKED`, `INVALID_EPIC`, `STALE`.
 7. **Phase 7 — Report Rendering & Proposal**:
-   - Writes immutable `report.md` to `smart5-docs/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
+   - Writes immutable `report.md` to `<docs-repo>/agent-work/epic-audits/<EPIC-ID>/attempt-<NNN>/`.
    - Outputs CLI summary with authority notice.
 
 ---
@@ -139,25 +139,25 @@ flowchart TD
 
 ```bash
 # Run Epic audit for Epic E01 with craftsmanship and findings inputs
-python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --craftsmanship craftsmanship.json --findings findings.json
+python3 <skill-repo>/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --craftsmanship craftsmanship.json --findings findings.json
 
 # Dry-run audit without writing report files (still runs Phase 4 gates unless --skip-gates is passed)
-python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --dry-run
+python3 <skill-repo>/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --dry-run
 
 # Output structured JSON result
-python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --json
+python3 <skill-repo>/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --json
 
 # Skip Phase 4 subprocess gates (records NOT_RUN and yields BLOCKED)
-python3 Smart5-Skill/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --skip-gates --since 2026-11-19
+python3 <skill-repo>/core-skills/audit-epic/scripts/epic_audit_runner.py E01 --workspace . --skip-gates --since 2026-11-19
 ```
 
 ---
 
 ## References
 
-- [`references/epic-audit-rubric.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/epic-audit-rubric.md): 8-axis Craftsmanship rubric with observable criteria.
-- [`references/integration-checklist.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/integration-checklist.md): Cross-repo verification checklist.
-- [`references/epic-evidence-contract.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/epic-evidence-contract.md): JSON schemas for attempt artifacts.
-- [`references/epic-report-template.md`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/Smart5-Skill/core-skills/audit-epic/references/epic-report-template.md): Report markdown template.
-- [`smart5-docs/governance/APPROVAL_GATES.yaml`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/smart5-docs/governance/APPROVAL_GATES.yaml): Authoritative Gate D definition.
-- [`smart5-docs/schemas/epic-audit-report.schema.json`](file:///mnt/data/Documents/NCKH/NCKH-Ethostech/smart5-docs/schemas/epic-audit-report.schema.json): Formal JSON schema for audit reports.
+- [`references/epic-audit-rubric.md`](references/epic-audit-rubric.md): 8-axis Craftsmanship rubric with observable criteria.
+- [`references/integration-checklist.md`](references/integration-checklist.md): Cross-repo verification checklist.
+- [`references/epic-evidence-contract.md`](references/epic-evidence-contract.md): JSON schemas for attempt artifacts.
+- [`references/epic-report-template.md`](references/epic-report-template.md): Report markdown template.
+- [`<docs-repo>/governance/APPROVAL_GATES.yaml`](../../../<docs-repo>/governance/APPROVAL_GATES.yaml): Authoritative Gate D definition.
+- [`<docs-repo>/schemas/epic-audit-report.schema.json`](../../../<docs-repo>/schemas/epic-audit-report.schema.json): Formal JSON schema for audit reports.

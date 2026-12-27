@@ -1,4 +1,4 @@
-"""Comprehensive unit test suite for Smart5 audit-epic engine.
+"""Comprehensive unit test suite for Acme audit-epic engine.
 
 Covers:
 1. Normalization & validation of Epic IDs.
@@ -53,6 +53,28 @@ from run_integration_checks import (
 from trace_epic_requirements import parse_acceptance_criteria, trace_requirements
 from validate_epic_evidence import validate_attempt_directory
 from verify_task_ledger import inspect_task_audit, verify_task_ledger
+
+
+TEST_TEAM_YAML = (
+    "project_name: Acme\n"
+    "project_slug: acme\n"
+    "topology: multi-repo\n"
+    "docs_root: acme-docs\n"
+    "kb_root: acme-kb\n"
+    "repositories:\n"
+    "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+    "  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n"
+    "  - name: acme-gateway\n    path: acme-gateway\n    role: gateway\n"
+    "  - name: acme-ai\n    path: acme-ai\n    role: ai\n"
+    "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+    "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+    "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n"
+)
+
+
+def _write_team_yaml(ws: Path) -> None:
+    (ws / ".agent").mkdir(parents=True, exist_ok=True)
+    (ws / ".agent" / "team.yaml").write_text(TEST_TEAM_YAML, encoding="utf-8")
 
 
 def _make_git_repo(repo_dir: Path, files: dict[str, str], message: str = "init", commit_date: str | None = None) -> str:
@@ -112,7 +134,8 @@ class TestEpicScopeResolution(unittest.TestCase):
     def test_missing_spec_returns_invalid_epic(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             docs.mkdir(parents=True)
             res = resolve_epic_scope(ws, "E99")
             self.assertIn("error", res)
@@ -184,7 +207,8 @@ class TestEpicScopeResolution(unittest.TestCase):
     def test_missing_spec_named_by_a_task_row_is_invalid_epic(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work").mkdir(parents=True)
             (docs / "specs" / "SPEC-E97.md").write_text("# SPEC-E97\n", encoding="utf-8")
@@ -203,7 +227,8 @@ class TestEpicScopeResolution(unittest.TestCase):
         import subprocess
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work").mkdir(parents=True)
             (docs / "specs" / "SPEC-E97.md").write_text("# SPEC-E97\n", encoding="utf-8")
@@ -214,7 +239,7 @@ class TestEpicScopeResolution(unittest.TestCase):
                 "| TASK-E97-001 | Backend | Task 1 | None | SPEC-E97 | B | DONE | Billy | billy | — | main | PASS | abc1234 | 2026-11-20 |\n",
                 encoding="utf-8",
             )
-            for rname in ("smart5-backend", "smart5-frontend", "smart5-gateway", "smart5-docs", "smart5-kb", "Smart5-Skill"):
+            for rname in ("acme-backend", "acme-frontend", "acme-gateway", "acme-docs", "acme-kb", "Billy-Skill"):
                 rdir = ws / rname
                 rdir.mkdir(parents=True, exist_ok=True)
                 subprocess.run(["git", "-C", str(rdir), "init"], check=True, capture_output=True)
@@ -226,8 +251,8 @@ class TestEpicScopeResolution(unittest.TestCase):
 
             manifest = resolve_epic_scope(ws, "E97")
             repo_names = {r["name"] for r in manifest["repositories"]}
-            self.assertIn("smart5-kb", repo_names)
-            self.assertIn("Smart5-Skill", repo_names)
+            self.assertIn("acme-kb", repo_names)
+            self.assertIn("Billy-Skill", repo_names)
             self.assertEqual(len(repo_names), 6)
 
 
@@ -243,7 +268,7 @@ class TestTaskLedgerAndTraceability(unittest.TestCase):
                         "schema_version": 2,
                         "task_id": "TASK-E01-002",
                         "repositories": [
-                            {"name": "smart5-backend", "target_commit_sha": "db75edd12345"}
+                            {"name": "acme-backend", "target_commit_sha": "db75edd12345"}
                         ],
                     }
                 )
@@ -371,8 +396,8 @@ class TestVerdictDerivation(unittest.TestCase):
             "epic_id": "E01",
             "snapshot_type": "INTEGRATED_MAIN",
             "repositories": [
-                {"name": "smart5-backend", "clean": True},
-                {"name": "smart5-frontend", "clean": True},
+                {"name": "acme-backend", "clean": True},
+                {"name": "acme-frontend", "clean": True},
             ],
             "task_ids": ["TASK-E01-001", "TASK-E01-002"],
         }
@@ -443,7 +468,7 @@ class TestVerdictDerivation(unittest.TestCase):
         )
         self.assertEqual(res["verdict"], "PASS")
         self.assertEqual(res["proposed_status"], "EPIC_READY")
-        self.assertIn("Billy", res["authority_rule"])
+        self.assertIn("Project Lead", res["authority_rule"])
 
     def test_pass_with_warnings_when_only_p3(self):
         p3_findings = [
@@ -480,7 +505,7 @@ class TestVerdictDerivation(unittest.TestCase):
 
     def test_dirty_repo_yields_blocked(self):
         manifest = dict(self.valid_manifest)
-        manifest["repositories"] = [{"name": "smart5-backend", "clean": False}]
+        manifest["repositories"] = [{"name": "acme-backend", "clean": False}]
         res = derive_epic_verdict(
             manifest=manifest,
             ledger=self.valid_ledger,
@@ -580,7 +605,7 @@ class TestArtifactRenderingAndRunner(unittest.TestCase):
             "spec_id": "SPEC-E01",
             "attempt": 1,
             "snapshot_type": "INTEGRATED_MAIN",
-            "repositories": [{"name": "smart5-backend", "clean": True}],
+            "repositories": [{"name": "acme-backend", "clean": True}],
         }
         ledger = {"tasks_summary": {"total": 1, "completed": 1}, "tasks": []}
         traceability = {"items": []}
@@ -595,7 +620,7 @@ class TestArtifactRenderingAndRunner(unittest.TestCase):
         md = render_report_markdown(manifest, ledger, traceability, evidence, verdict_data)
         self.assertIn("# Epic Audit Report: E01 — Attempt 1", md)
         self.assertIn("AUTHORITY GOVERNANCE NOTICE", md)
-        self.assertIn("only the human Project Lead (Billy)", md)
+        self.assertIn("only the human Project Lead", md)
         self.assertIn("Final Verdict: `PASS`", md)
         self.assertIn("`EPIC_READY`", md)
 
@@ -604,7 +629,8 @@ class TestArtifactRenderingAndRunner(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             ws_root = Path(tmpdir)
-            docs_dir = ws_root / "smart5-docs"
+            _write_team_yaml(ws_root)
+            docs_dir = ws_root / "acme-docs"
             (docs_dir / "specs").mkdir(parents=True)
             (docs_dir / "agent-work").mkdir(parents=True)
 
@@ -715,7 +741,8 @@ class TestAcSources(unittest.TestCase):
     def test_every_spec_named_in_the_epic_rows_is_traced(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work").mkdir(parents=True)
             (docs / "specs" / "SPEC-E97.md").write_text(
@@ -748,7 +775,8 @@ class TestAcSources(unittest.TestCase):
     def test_mapping_uses_traceability_then_the_spec_cell(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001").mkdir(parents=True)
             (docs / "agent-work" / "audits" / "TASK-E97-002" / "attempt-001").mkdir(parents=True)
@@ -796,7 +824,7 @@ class TestVerdictFailsClosed(unittest.TestCase):
                 "schema_version": 2,
                 "epic_id": "E97",
                 "snapshot_type": "INTEGRATED_MAIN",
-                "repositories": [{"name": "smart5-docs", "clean": True}],
+                "repositories": [{"name": "acme-docs", "clean": True}],
                 "task_ids": ["TASK-E97-001"],
             },
             ledger={
@@ -860,7 +888,7 @@ class TestCraftsmanshipInput(unittest.TestCase):
             bad_craft.write_text('{"schema_version": 1, "axes": {}}', encoding="utf-8")
             res = run_epic_audit("E97", workspace_root=ws, craftsmanship_path=bad_craft)
             self.assertEqual(res["verdict"], "BLOCKED")
-            self.assertFalse((ws / "smart5-docs" / "agent-work" / "epic-audits" / "E97").exists())
+            self.assertFalse((ws / "acme-docs" / "agent-work" / "epic-audits" / "E97").exists())
 
             bad_findings = Path(tmpdir) / "bad_findings.json"
             bad_findings.write_text(
@@ -878,7 +906,8 @@ class TestRunnerFindingsInput(unittest.TestCase):
     def test_findings_feed_the_verdict_and_the_bundle(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001").mkdir(parents=True)
             (docs / "specs" / "SPEC-E97.md").write_text(
@@ -897,7 +926,7 @@ class TestRunnerFindingsInput(unittest.TestCase):
                 json.dumps({
                     "schema_version": 2,
                     "changed_files": ["tests/test_doc.py"],
-                    "repositories": {"smart5-docs": {"base_sha": sha, "target_sha": sha}},
+                    "repositories": {"acme-docs": {"base_sha": sha, "target_sha": sha}},
                 }),
                 encoding="utf-8",
             )
@@ -948,11 +977,12 @@ class TestPhase4Gates(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            (ws / "smart5-backend").mkdir()
-            (ws / "smart5-frontend").mkdir()
-            (ws / "smart5-gateway").mkdir()
-            (ws / "smart5-gateway" / "compose.yaml").write_text("services:\n  gw:\n    ports: ['8080:80']\n", encoding="utf-8")
-            skills_root = ws / "Smart5-Skill" / "core-skills"
+            _write_team_yaml(ws)
+            (ws / "acme-backend").mkdir()
+            (ws / "acme-frontend").mkdir()
+            (ws / "acme-gateway").mkdir()
+            (ws / "acme-gateway" / "compose.yaml").write_text("services:\n  gw:\n    ports: ['8080:80']\n", encoding="utf-8")
+            skills_root = ws / "Billy-Skill" / "core-skills"
             pg_script = skills_root / "audit-task" / "scripts" / "pg_test_run.py"
             pg_script.parent.mkdir(parents=True)
             pg_script.write_text("# pg\n", encoding="utf-8")
@@ -984,8 +1014,9 @@ class TestPhase4Gates(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            (ws / "smart5-backend").mkdir()
-            skills_root = ws / "Smart5-Skill" / "core-skills"
+            _write_team_yaml(ws)
+            (ws / "acme-backend").mkdir()
+            skills_root = ws / "Billy-Skill" / "core-skills"
             pg_script = skills_root / "audit-task" / "scripts" / "pg_test_run.py"
             pg_script.parent.mkdir(parents=True)
             pg_script.write_text("# pg\n", encoding="utf-8")
@@ -1031,7 +1062,8 @@ class TestPhase4Gates(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            (ws / "smart5-backend").mkdir()
+            _write_team_yaml(ws)
+            (ws / "acme-backend").mkdir()
             results = run_all_integration_checks(
                 ws,
                 {"epic_id": "E97", "repositories": []},
@@ -1055,7 +1087,8 @@ class TestAttributionRange(unittest.TestCase):
     def test_scan_covers_the_epic_range_not_20_commits(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            repo = ws / "smart5-backend"
+            _write_team_yaml(ws)
+            repo = ws / "acme-backend"
             # Commit before range with banned attribution (should NOT be flagged when since=2026-11-19)
             _init_git_repo(repo, {"f.txt": "0\n"}, commit_date="2026-11-10T10:00:00Z", message="Generated " + "by AI old")
             # Commit inside range with banned attribution, followed by 25 clean commits
@@ -1077,14 +1110,15 @@ class TestAttributionRange(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            repo = ws / "smart5-backend"
+            _write_team_yaml(ws)
+            repo = ws / "acme-backend"
             base = _init_git_repo(repo, {"a.txt": "0\n"}, commit_date="2026-11-15T08:00:00Z", message="base")
             _init_git_repo(repo, {"a.txt": "1\n"}, commit_date="2026-11-19T08:00:00Z", message="first")
             sha2 = _init_git_repo(repo, {"a.txt": "2\n"}, commit_date="2026-11-21T08:00:00Z", message="second")
-            t_dir = ws / "smart5-docs" / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001"
+            t_dir = ws / "acme-docs" / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001"
             t_dir.mkdir(parents=True)
             (t_dir / "manifest.json").write_text(
-                json.dumps({"schema_version": 2, "repositories": {"smart5-backend": {"base_sha": base, "target_sha": sha2}}}),
+                json.dumps({"schema_version": 2, "repositories": {"acme-backend": {"base_sha": base, "target_sha": sha2}}}),
                 encoding="utf-8",
             )
             self.assertEqual(resolve_attribution_since(ws, ["TASK-E97-001"]), "2026-11-19")
@@ -1098,8 +1132,9 @@ class TestAncestryEveryRepository(unittest.TestCase):
     def test_every_manifest_repository_is_checked(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            be_sha = _init_git_repo(ws / "smart5-backend", {"a.py": "1\n"})
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            be_sha = _init_git_repo(ws / "acme-backend", {"a.py": "1\n"})
+            docs = ws / "acme-docs"
             docs_sha = _init_git_repo(docs, {"README.md": "1\n"})
             (docs / "agent-work").mkdir(parents=True, exist_ok=True)
             (docs / "agent-work" / "TASKS.md").write_text(
@@ -1114,9 +1149,9 @@ class TestAncestryEveryRepository(unittest.TestCase):
                 json.dumps({
                     "schema_version": 2,
                     "repositories": [
-                        {"name": "smart5-backend", "base_sha": be_sha, "target_sha": be_sha},
-                        {"name": "smart5-frontend", "target_sha": "deadbeef" * 5},
-                        {"name": "smart5-docs", "target_sha": docs_sha},
+                        {"name": "acme-backend", "base_sha": be_sha, "target_sha": be_sha},
+                        {"name": "acme-frontend", "target_sha": "deadbeef" * 5},
+                        {"name": "acme-docs", "target_sha": docs_sha},
                     ],
                 }),
                 encoding="utf-8",
@@ -1138,7 +1173,8 @@ class TestDryRunWritesNothing(unittest.TestCase):
     def test_dry_run_on_a_new_epic_creates_nothing(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work").mkdir(parents=True)
             (docs / "specs" / "SPEC-E97.md").write_text("| **Linked Acceptance Criteria** | AC-E97-01 |\n", encoding="utf-8")
@@ -1158,7 +1194,8 @@ class TestRunnerEndToEnd(unittest.TestCase):
     def test_fixture_epic_reports_counts(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ws = Path(tmpdir)
-            docs = ws / "smart5-docs"
+            _write_team_yaml(ws)
+            docs = ws / "acme-docs"
             (docs / "specs").mkdir(parents=True)
             (docs / "agent-work" / "audits" / "TASK-E97-001" / "attempt-001").mkdir(parents=True)
             (docs / "specs" / "SPEC-E97.md").write_text(
@@ -1177,7 +1214,7 @@ class TestRunnerEndToEnd(unittest.TestCase):
                 json.dumps({
                     "schema_version": 2,
                     "changed_files": ["tests/test_e97.py"],
-                    "repositories": {"smart5-docs": {"base_sha": sha, "target_sha": sha}},
+                    "repositories": {"acme-docs": {"base_sha": sha, "target_sha": sha}},
                 }),
                 encoding="utf-8",
             )

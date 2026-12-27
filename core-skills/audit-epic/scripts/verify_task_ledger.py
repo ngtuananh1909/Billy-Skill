@@ -4,7 +4,7 @@
 Phase 2 of /audit-epic:
 - Iterates over all tasks in the Epic declared in manifest.json.
 - Checks status in TASKS.md.
-- Inspects smart5-docs/agent-work/audits/<TASK-ID>/ for v2 structured artifacts or legacy v1 reports.
+- Inspects <docs_root>/agent-work/audits/<TASK-ID>/ for v2 structured artifacts or legacy v1 reports.
 - Checks if task target commit SHA is an ancestor in the current target branch history.
 - Produces task_ledger.json.
 """
@@ -155,7 +155,7 @@ def inspect_task_audit(
     task_id: str,
     legacy_registry_file: Path | None = None,
 ) -> dict:
-    """Inspect smart5-docs/agent-work/audits/<TASK-ID>/ to determine audit status."""
+    """Inspect <docs_root>/agent-work/audits/<TASK-ID>/ to determine audit status."""
     task_audit_dir = audits_dir / task_id
 
     # Check legacy registry first if present
@@ -267,21 +267,21 @@ def map_repo_name(repo_column: str, workspace_root: Path | None = None) -> str:
             if mapped:
                 return mapped[0]
     col = repo_column.strip().lower()
-    if "smart5-skill" in col or "tooling" in col:
-        return "Smart5-Skill"
-    if "smart5-kb" in col or re.search(r"\bkb\b", col):
-        return "smart5-kb"
-    if re.search(r"\bai\b", col) or "smart5-ai" in col:
-        return "smart5-AI"
+    if "tooling" in col or "skill" in col:
+        return "tooling"
+    if re.search(r"\bkb\b", col):
+        return "kb"
+    if re.search(r"\bai\b", col):
+        return "ai"
     if "backend" in col:
-        return "smart5-backend"
+        return "backend"
     if "frontend" in col:
-        return "smart5-frontend"
+        return "frontend"
     if "gateway" in col:
-        return "smart5-gateway"
+        return "gateway"
     if "doc" in col or "primary" in col:
-        return "smart5-docs"
-    return "smart5-backend"
+        return "docs"
+    return col or "backend"
 
 
 def _incomplete_reason(task_status: str, audit_status: str, audit_info: dict, in_target: bool, commit_sha: str) -> str:
@@ -306,7 +306,7 @@ def verify_task_ledger(
     manifest: dict,
 ) -> dict:
     cfg = load_project_config(workspace_root)
-    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "docs")
     tasks_file = docs_dir / "agent-work" / "TASKS.md"
     audits_dir = docs_dir / "agent-work" / "audits"
     legacy_reg = audits_dir / "LEGACY_AUDITS_REGISTRY.md"

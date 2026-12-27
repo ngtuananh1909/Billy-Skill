@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Smart5 change classification rules (TASK-E00-013, DEC-AW-047). Vocabulary follows swarm-model-routing.md section 3: classes LIGHT, MEDIUM, HEAVY, CRITICAL and audit depth LOW, MEDIUM, HIGH. The word 'Tier' is not used, it names the AI pipeline.",
+  "description": "Generic change classification rules. Vocabulary follows swarm-model-routing.md section 3: classes LIGHT, MEDIUM, HEAVY, CRITICAL and audit depth LOW, MEDIUM, HIGH. The word 'Tier' is not used, it names the AI pipeline.",
   "classes": [
     "LIGHT",
     "MEDIUM",
@@ -14,10 +14,10 @@
     "CRITICAL": "HIGH"
   },
   "application_repos": [
-    "smart5-backend",
-    "smart5-frontend",
-    "smart5-gateway",
-    "smart5-AI"
+    "backend",
+    "frontend",
+    "gateway",
+    "ai"
   ],
   "non_code_extensions": [
     ".md",
@@ -33,7 +33,7 @@
   "critical_paths": [
     {
       "id": "CRIT-MIGRATION",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "alembic/**"
       ],
@@ -41,7 +41,7 @@
     },
     {
       "id": "CRIT-SENSITIVE-MODULE",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/modules/auth/**",
         "app/modules/users/**",
@@ -53,7 +53,7 @@
     },
     {
       "id": "CRIT-MODEL-OR-POLICY",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/modules/*/models.py",
         "app/modules/*/policy.py"
@@ -62,7 +62,7 @@
     },
     {
       "id": "CRIT-DB-LAYER",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/db/**"
       ],
@@ -70,7 +70,7 @@
     },
     {
       "id": "CRIT-OPERATOR-CLI",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/cli/**"
       ],
@@ -78,7 +78,7 @@
     },
     {
       "id": "CRIT-CORE-RUNTIME",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/core/config.py",
         "app/core/database.py",
@@ -90,7 +90,7 @@
     },
     {
       "id": "CRIT-AUTHZ-ENDPOINT",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/api/v1/endpoints/auth.py",
         "app/api/v1/endpoints/users.py",
@@ -102,7 +102,7 @@
     },
     {
       "id": "CRIT-BE-SUPPLY-CHAIN",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "pyproject.toml",
         "uv.lock",
@@ -114,7 +114,7 @@
     },
     {
       "id": "CRIT-FE-SENSITIVE",
-      "repo": "smart5-frontend",
+      "repo": "frontend",
       "patterns": [
         "src/features/auth/**",
         "src/features/rbac/**",
@@ -128,7 +128,7 @@
     },
     {
       "id": "CRIT-FE-SUPPLY-CHAIN",
-      "repo": "smart5-frontend",
+      "repo": "frontend",
       "patterns": [
         "package.json",
         "package-lock.json",
@@ -140,7 +140,7 @@
     },
     {
       "id": "CRIT-GATEWAY",
-      "repo": "smart5-gateway",
+      "repo": "gateway",
       "patterns": [
         "**"
       ],
@@ -151,7 +151,7 @@
     },
     {
       "id": "CRIT-AI-RUNTIME",
-      "repo": "smart5-AI",
+      "repo": "ai",
       "patterns": [
         "app/core/**",
         "app/main.py",
@@ -163,7 +163,7 @@
     },
     {
       "id": "CRIT-AI-SUPPLY-CHAIN",
-      "repo": "smart5-AI",
+      "repo": "ai",
       "patterns": [
         "pyproject.toml",
         "uv.lock",
@@ -177,7 +177,7 @@
   "critical_lines": [
     {
       "id": "CRIT-LINE-ROUTE",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "paths": [
         "app/api/**"
       ],
@@ -186,7 +186,7 @@
     },
     {
       "id": "CRIT-LINE-PRINCIPAL",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "paths": [
         "app/api/**"
       ],
@@ -195,7 +195,7 @@
     },
     {
       "id": "CRIT-LINE-AUDIT-TARGET",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "paths": [
         "app/**"
       ],
@@ -204,7 +204,7 @@
     },
     {
       "id": "CRIT-LINE-FE-STORAGE",
-      "repo": "smart5-frontend",
+      "repo": "frontend",
       "paths": [
         "src/**"
       ],
@@ -215,7 +215,7 @@
   "pg_paths": [
     {
       "id": "PG-MIGRATION",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "alembic/**"
       ],
@@ -223,7 +223,7 @@
     },
     {
       "id": "PG-MODELS",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "app/modules/*/models.py",
         "app/db/**"
@@ -232,7 +232,7 @@
     },
     {
       "id": "PG-TEST-FILES",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "patterns": [
         "tests/test_migrations.py",
         "tests/test_sec_rbac_matrix_http.py",
@@ -248,7 +248,7 @@
   "pg_lines": [
     {
       "id": "PG-LINE-ROW-LOCK",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "paths": [
         "app/**"
       ],
@@ -257,7 +257,7 @@
     },
     {
       "id": "PG-LINE-DIALECT",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "paths": [
         "app/**"
       ],
@@ -266,7 +266,7 @@
     },
     {
       "id": "PG-LINE-ISOLATION",
-      "repo": "smart5-backend",
+      "repo": "backend",
       "paths": [
         "app/**"
       ],
@@ -277,7 +277,7 @@
   "heavy": {
     "gate_tooling": {
       "id": "HEAVY-GATE-TOOLING",
-      "repo": "Smart5-Skill",
+      "repo": "tooling",
       "patterns": [
         "core-skills/audit-task/**",
         "core-skills/audit-epic/**",
@@ -304,7 +304,7 @@
   "light": [
     {
       "id": "LIGHT-DOCS",
-      "repo": "smart5-docs",
+      "repo": "docs",
       "patterns": [
         "**/*.md"
       ],
@@ -322,7 +322,7 @@
     },
     {
       "id": "LIGHT-KB",
-      "repo": "smart5-kb",
+      "repo": "kb",
       "patterns": [
         "**/*.md"
       ],
@@ -335,7 +335,7 @@
     },
     {
       "id": "LIGHT-SKILL-DOCS",
-      "repo": "Smart5-Skill",
+      "repo": "tooling",
       "patterns": [
         "README.md",
         "CHANGELOG.md"
@@ -344,7 +344,7 @@
     },
     {
       "id": "LIGHT-AI-DOCS",
-      "repo": "smart5-AI",
+      "repo": "ai",
       "patterns": [
         "README.md",
         "docs/**/*.md"
@@ -389,7 +389,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/auth/**",
             "app/api/v1/endpoints/auth.py",
@@ -399,14 +399,14 @@
           ]
         },
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/features/auth/**",
             "src/lib/api-client.ts"
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/core/config.py",
             "app/core/security.py",
@@ -425,7 +425,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/*/policy.py",
             "app/modules/auth/dependencies.py",
@@ -439,7 +439,7 @@
           ]
         },
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/features/rbac/**",
             "src/components/auth/**",
@@ -450,7 +450,7 @@
       ],
       "lines": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "paths": [
             "app/api/**"
           ],
@@ -466,20 +466,20 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/api/**",
             "app/modules/*/schemas.py"
           ]
         },
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/features/**/*.tsx"
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/api/**",
             "app/contracts/**"
@@ -496,14 +496,14 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/evidence/**",
             "app/modules/auth/import_service.py"
           ]
         },
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/components/ui/file-upload.tsx"
           ]
@@ -511,7 +511,7 @@
       ],
       "lines": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "paths": [
             "app/**"
           ],
@@ -527,7 +527,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/users/**",
             "app/modules/auth/**",
@@ -537,7 +537,7 @@
           ]
         },
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/features/auth/**",
             "src/features/users/**",
@@ -546,7 +546,7 @@
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/modules/**",
             "tests/fixtures/**"
@@ -563,7 +563,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/jobs/**",
             "app/modules/ai*/**",
@@ -572,7 +572,7 @@
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/**"
           ]
@@ -588,7 +588,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/jobs/**",
             "app/modules/ai*/**",
@@ -597,7 +597,7 @@
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/**"
           ]
@@ -613,7 +613,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/jobs/**",
             "app/modules/ai*/**",
@@ -622,7 +622,7 @@
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/**"
           ]
@@ -638,7 +638,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/api/**",
             "app/modules/*/schemas.py",
@@ -648,7 +648,7 @@
           ]
         },
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/**/api*.ts",
             "src/types/**",
@@ -656,7 +656,7 @@
           ]
         },
         {
-          "repo": "Smart5-Skill",
+          "repo": "tooling",
           "patterns": [
             "core-skills/audit-task/scripts/**",
             "core-skills/audit-epic/scripts/**",
@@ -665,7 +665,7 @@
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/api/**",
             "app/contracts/**",
@@ -685,7 +685,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "alembic/**",
             "app/modules/*/models.py",
@@ -694,7 +694,7 @@
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "alembic/**",
             "app/db/**",
@@ -705,7 +705,7 @@
       ],
       "lines": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "paths": [
             "app/**"
           ],
@@ -721,7 +721,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/**/*.tsx"
           ]
@@ -737,7 +737,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-frontend",
+          "repo": "frontend",
           "patterns": [
             "src/**/*.tsx",
             "src/styles/**",
@@ -755,20 +755,20 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/*/service.py",
             "app/core/database.py"
           ]
         },
         {
-          "repo": "smart5-gateway",
+          "repo": "gateway",
           "patterns": [
             "traefik/**"
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/modules/*/service.py",
             "app/core/database.py"
@@ -777,7 +777,7 @@
       ],
       "lines": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "paths": [
             "app/**"
           ],
@@ -793,14 +793,14 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "app/modules/audit/**",
             "app/core/errors.py"
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "app/core/errors.py"
           ]
@@ -808,14 +808,14 @@
       ],
       "lines": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "paths": [
             "app/**"
           ],
           "regex": "logging\\.|logger\\."
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "paths": [
             "app/**"
           ],
@@ -839,19 +839,19 @@
           ]
         },
         {
-          "repo": "smart5-gateway",
+          "repo": "gateway",
           "patterns": [
             "**"
           ]
         },
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             ".env.example"
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             ".env.example"
           ]
@@ -928,7 +928,7 @@
       "any_code": false,
       "paths": [
         {
-          "repo": "smart5-backend",
+          "repo": "backend",
           "patterns": [
             "alembic/**",
             "app/modules/users/purge_service.py",
@@ -936,14 +936,14 @@
           ]
         },
         {
-          "repo": "smart5-gateway",
+          "repo": "gateway",
           "patterns": [
             "compose.yaml",
             "scripts/**"
           ]
         },
         {
-          "repo": "smart5-AI",
+          "repo": "ai",
           "patterns": [
             "alembic/**"
           ]

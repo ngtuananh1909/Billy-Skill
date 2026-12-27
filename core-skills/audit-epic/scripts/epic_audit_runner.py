@@ -307,7 +307,7 @@ def run_epic_audit(
 
 def print_cli_summary(res: dict):
     print("=" * 60)
-    print(f" SMART5 EPIC AUDIT: {res.get('epic_id')} — Attempt {res.get('attempt')}")
+    print(f" EPIC AUDIT: {res.get('epic_id')} — Attempt {res.get('attempt')}")
     print("=" * 60)
     print(f"  Snapshot Type:    {res.get('snapshot_type')}")
     print(f"  Verdict:          {res.get('verdict')}")

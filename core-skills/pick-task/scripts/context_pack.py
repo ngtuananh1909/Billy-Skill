@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a bounded reading pack for one Smart5 task instead of reading whole ledger files.
+"""Build a bounded reading pack for one task instead of reading whole ledger files.
 
 Reading TASKS.md (89 KB), DECISIONS.md (76 KB) and KNOWLEDGE_MAP.json (70 KB) in full cost roughly
 60 000 tokens before the first line of code. This script prints only what the task needs:
@@ -33,13 +33,6 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workspace_state import (  # noqa: E402
-    REPO_BACKEND,
-    REPO_DOCS,
-    REPO_FRONTEND,
-    REPO_AI,
-    REPO_GATEWAY,
-    REPO_KB,
-    REPO_SKILL,
     TaskRow,
     config_repos_for,
     dec_sections,
@@ -58,13 +51,13 @@ ENTRY_CAP_BYTES = 1800
 EPIC_DESCRIPTION_CHARS = 90
 OMITTED_LISTED = 12
 
-# Task type of the KNOWLEDGE_MAP routes that each repository implies.
-REPO_TASK_TYPE = {
-    REPO_BACKEND: "backend",
-    REPO_FRONTEND: "frontend",
-    REPO_GATEWAY: "gateway",
-    REPO_AI: "ai",
-    REPO_SKILL: "operations",
+# Task type of the KNOWLEDGE_MAP routes that each repository role implies.
+ROLE_TASK_TYPE = {
+    "backend": "backend",
+    "frontend": "frontend",
+    "gateway": "gateway",
+    "ai": "ai",
+    "tooling": "operations",
 }
 _AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+")
 _BLOCKING_RE = re.compile(r"Blocking\*{0,2}\s*:\s*\**\s*(yes|true)\b|Status\*{0,2}\s*:\s*\**\s*(BLOCKING|BLOCKED)\b", re.IGNORECASE)
@@ -214,7 +207,7 @@ def _spec_section(row: TaskRow, docs: Path, decisions: str) -> tuple[str, str, l
             continue
         state, dec = spec_approval_state(decisions, spec_id, sha256_file(path))
         status = f"{state} ({dec})" if dec else state
-        core.append(f"- {spec_id}: binding {status}; file `smart5-docs/specs/{spec_id}.md`")
+        core.append(f"- {spec_id}: binding {status}; file `specs/{spec_id}.md`")
         if state in ("CHANGED_AFTER_APPROVAL", "NOT_APPROVED", "UNBOUND_AFTER_BINDING") and not writes_the_spec:
             conflicts.append(f"{spec_id} is {state}")
         text = path.read_text(encoding="utf-8")
@@ -235,7 +228,7 @@ def _kb_section(
     row: TaskRow,
     extra_domains: list[str],
     today: str,
-    kb_root: str = REPO_KB,
+    kb_root: str = "",
     repo_names: list[str] | None = None,
 ) -> tuple[str, list[str], list[str], list[str], list[str]]:
     """(markdown, kb files, stale notes, core files, entry summaries)."""
@@ -251,8 +244,14 @@ def _kb_section(
     entries = {e.get("path"): e for e in knowledge.get("entries", [])}
     core = list(knowledge.get("core_pack", []))
     paths = list(core)
-    resolved_repos = repo_names if repo_names is not None else repos_for(row.repo)
-    task_types = [REPO_TASK_TYPE[r] for r in resolved_repos if r in REPO_TASK_TYPE] + list(extra_domains)
+    cfg = load_project_config(workspace)
+    resolved_repos = repo_names if repo_names is not None else config_repos_for(row.repo, cfg)
+    role_by_name = {r.name: r.role.lower() for r in cfg.repositories if r.name and r.role}
+    task_types = [
+        ROLE_TASK_TYPE[role_by_name.get(r, r.lower())]
+        for r in resolved_repos
+        if role_by_name.get(r, r.lower()) in ROLE_TASK_TYPE
+    ] + list(extra_domains)
     for repo in resolved_repos:
         paths.extend(knowledge.get("repository_routes", {}).get(repo, []))
     for task_type in task_types:
@@ -294,8 +293,8 @@ def _receipt(
     omitted_count: int,
 ) -> str:
     domain_files = [f for f in kb_files if f not in core]
-    sources = ["smart5-docs/agent-work/TASKS.md"]
-    sources += [f"smart5-docs/specs/{s}.md" for s in spec_list]
+    sources = ["agent-work/TASKS.md"]
+    sources += [f"specs/{s}.md" for s in spec_list]
     if decisions:
         sources.append("agent-work/DECISIONS.md (" + ", ".join(decisions) + ")")
     if questions:
@@ -402,7 +401,7 @@ def build_pack(
     if spec_outline:
         add("outline", "0", spec_outline, "section: SPEC outline")
 
-    header = f"# Context pack for {task_id}\nGenerated {today}. Sources are read-only slices of smart5-docs and smart5-kb; open the source file when a slice is cut."
+    header = f"# Context pack for {task_id}\nGenerated {today}. Sources are read-only slices of the docs and knowledge base repos; open the source file when a slice is cut."
     if missing:
         header += "\nSources not found: " + ", ".join(f"agent-work/{name}" for name in missing) + "."
     task_text = _task_section(row)

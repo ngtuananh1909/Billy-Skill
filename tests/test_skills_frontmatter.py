@@ -23,7 +23,7 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
         with open(self.manifest_file, "r", encoding="utf-8") as f:
             manifest = json.load(f)
 
-        self.assertEqual(manifest["name"], "Smart5-Skill")
+        self.assertEqual(manifest["name"], "Billy-Skill")
         self.assertRegex(manifest.get("version", ""), SEMVER_RE, "MANIFEST.json top-level version must be valid SemVer")
         skill_names = [s["name"] for s in manifest["skills"]]
         expected_skills = [
@@ -150,26 +150,14 @@ class TestSkillsFrontmatterAndSafety(unittest.TestCase):
             self.assertEqual(version_text, "4.3.0")
             self.assertTrue((v4_2_dir / "skills").is_dir())
 
-    def test_core_skills_and_skills_in_sync(self):
-        """Ensure authoring source core-skills/ and mirrored skills/ stay byte-for-byte identical."""
+    def test_no_core_skills_mirror_directory_required(self):
+        """After deduplication, core-skills/ is the single authoring source (no stale skills/ mirror)."""
+        self.assertTrue(self.skills_dir.is_dir())
         skills_mirror = REPO_ROOT / "skills"
-        self.assertTrue(skills_mirror.is_dir(), "Missing mirrored skills/ directory")
+        self.assertFalse(skills_mirror.exists(), "Duplicate skills/ mirror should not exist")
 
-        def collect_files(root: Path) -> dict[str, bytes]:
-            return {
-                p.relative_to(root).as_posix(): p.read_bytes()
-                for p in root.rglob("*")
-                if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
-            }
-
-        core_files = collect_files(self.skills_dir)
-        mirror_files = collect_files(skills_mirror)
-        self.assertEqual(set(core_files.keys()), set(mirror_files.keys()), "core-skills/ and skills/ file sets differ")
-        for rel, content in core_files.items():
-            self.assertEqual(content, mirror_files[rel], f"core-skills/{rel} differs from skills/{rel}")
-
-    def test_no_drifted_smart5_rules_in_core_skills(self):
-        """Ensure Smart5 skills reflect canonical smart5-docs rules (20 MB, p95 < 2s, Academic Trust)."""
+    def test_no_drifted_project_rules_in_core_skills(self):
+        """Ensure core skills reflect generic docs-first rules without drifted hardcoded limits."""
         targets = [
             self.skills_dir / "audit-task/SKILL.md",
             self.skills_dir / "audit-task/references/audit-domains.md",

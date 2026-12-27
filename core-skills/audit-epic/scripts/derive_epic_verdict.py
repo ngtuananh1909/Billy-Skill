@@ -45,7 +45,7 @@ def derive_epic_verdict(
                 "verdict": "BLOCKED",
                 "proposed_status": "BLOCKED",
                 "rationale": f"Working tree in repository '{repo.get('name')}' is dirty. Audit requires clean working trees across all repositories.",
-                "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+                "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
                 "findings": findings,
             }
 
@@ -128,7 +128,7 @@ def derive_epic_verdict(
             "verdict": "INCOMPLETE",
             "proposed_status": "EPIC_INCOMPLETE",
             "rationale": f"Epic has unfinished tasks: {'; '.join(details)}. All tasks must be completed with valid v2 evidence before an Epic can be closed.",
-            "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+            "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
             "findings": findings,
         }
 
@@ -144,7 +144,7 @@ def derive_epic_verdict(
             "verdict": "EPIC_FAIL",
             "proposed_status": "EPIC_FAIL",
             "rationale": f"Epic audit failed with blocking findings: {p0_count} P0, {p1_count} P1, {p2_count} P2. Remediation is required before re-audit.",
-            "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+            "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
             "findings": findings,
         }
 
@@ -167,7 +167,7 @@ def derive_epic_verdict(
             "verdict": "BLOCKED",
             "proposed_status": "BLOCKED",
             "rationale": f"Epic audit blocked (fail-closed): {'; '.join(block_reasons)}.",
-            "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+            "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
             "findings": findings,
         }
 
@@ -178,7 +178,7 @@ def derive_epic_verdict(
             "verdict": "PRE_INTEGRATION_PASSED",
             "proposed_status": "PRE_INTEGRATION_PASSED",
             "rationale": "All tasks and cross-repo checks passed on feature branches. Epic is ready for integration into main, but final PASS requires an integrated snapshot on main.",
-            "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+            "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
             "findings": findings,
         }
 
@@ -188,7 +188,7 @@ def derive_epic_verdict(
             "verdict": "PASS_WITH_WARNINGS",
             "proposed_status": "EPIC_READY",
             "rationale": f"All tasks and integration checks passed on main. {p3_count} non-blocking P3 suggestion(s) recorded. Proposing EPIC_READY.",
-            "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+            "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
             "findings": findings,
         }
 
@@ -196,7 +196,7 @@ def derive_epic_verdict(
         "verdict": "PASS",
         "proposed_status": "EPIC_READY",
         "rationale": "100% of tasks verified with v2 evidence on main. All integration checks passed with zero findings. Proposing EPIC_READY.",
-        "authority_rule": "The audit verdict proposes next state. Only human Project Lead (Billy) marks an Epic DONE.",
+        "authority_rule": "The audit verdict proposes next state. Only the human Project Lead marks an Epic DONE.",
         "findings": findings,
     }
 

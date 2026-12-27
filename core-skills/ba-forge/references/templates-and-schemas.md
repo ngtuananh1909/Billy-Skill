@@ -23,8 +23,8 @@ repositories:
     gates: []
 
 members:
-  - member_id: "billy"
-    display_name: "Billy"
+  - member_id: "<owner>"
+    display_name: "<Owner Name>"
     role: "Backend"
     project_role: "Tech Lead"
     ai_agents: ["antigravity", "codex"]
@@ -54,8 +54,8 @@ Every Epic MUST begin with `TASK-E[XX]-001` (`Gate: A`, Spec drafting & approval
 
 | Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit status | Test evidence | Updated | Details |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| TASK-E01-001 | docs | Draft and approve SPEC-E01 | — | SPEC-E01 | A | 📥 BACKLOG | billy | billy | — | — | — | — | YYYY-MM-DD | [brief](tasks/TASK-E01-001.md) |
-| TASK-E01-002 | backend | Implement auth endpoints | TASK-E01-001 | SPEC-E01 | B | 📥 BACKLOG | billy | billy | — | — | — | — | YYYY-MM-DD | [brief](tasks/TASK-E01-002.md) |
+| TASK-E01-001 | docs | Draft and approve SPEC-E01 | — | SPEC-E01 | A | 📥 BACKLOG | <owner> | <lead> | — | — | — | — | YYYY-MM-DD | [brief](tasks/TASK-E01-001.md) |
+| TASK-E01-002 | backend | Implement auth endpoints | TASK-E01-001 | SPEC-E01 | B | 📥 BACKLOG | <owner> | <lead> | — | — | — | — | YYYY-MM-DD | [brief](tasks/TASK-E01-002.md) |
 ```
 
 ## 4. `docs/ba/agent-work/tasks/TASK-E[XX]-[NNN].md` (Per-Task Developer Brief)
@@ -66,7 +66,7 @@ Every Epic MUST begin with `TASK-E[XX]-001` (`Gate: A`, Spec drafting & approval
 - **Epic:** E01
 - **Spec:** `docs/ba/specs/SPEC-E01.md`
 - **Repository:** `backend`
-- **Assignee:** `billy` | **Lead:** `billy`
+- **Assignee:** `<owner>` | **Lead:** `<lead>`
 - **Depends On:** `TASK-E01-001`
 - **Linked Requirements:** `BR-001`, `FR-001`, `FR-002`, `NFR-001`
 - **Linked Acceptance Criteria:** `AC-001`, `AC-002`, `AC-003`

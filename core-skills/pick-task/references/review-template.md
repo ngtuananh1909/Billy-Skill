@@ -1,6 +1,6 @@
 # Developer Code Review & Risk Audit Report Template
 
-Path: `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`, with a JSON sidecar `review-attempt-<NNN>.json` next to it.
+Path: `<docs-repo>/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`, with a JSON sidecar `review-attempt-<NNN>.json` next to it.
 
 `task_reviewer.py evaluate` writes both files; this template documents the layout. The report lists committed and uncommitted files, the classification and audit depth, the plan and content fingerprints, an independent-semantic-review section (required for `HEAVY` and `CRITICAL`), and a domain table whose treatment is `SEMANTIC_REVIEW`, `MECHANICAL_ONLY` or `NOT_APPLICABLE`. It has no unconditional `PREFLIGHT_PASS` rows.
 
@@ -14,7 +14,7 @@ Path: `smart5-docs/agent-work/reviews/<TASK-ID>/review-attempt-<NNN>.md`, with a
 | **Review Mode** | `TASK_SCOPED_DEV_REVIEW` (Scoped Diff & Targeted Preflight) |
 | **Reviewer Identity** | `[member_id / Lead Developer / Autonomous Reviewer]` |
 | **Timestamp (UTC)** | `[YYYY-MM-DDTHH:MM:SSZ]` |
-| **Affected Repositories** | `[smart5-backend, smart5-frontend, ...]` |
+| **Affected Repositories** | `[<backend-repo>, <frontend-repo>, ...]` |
 | **Pre-Commit Verdict** | **`[APPROVED_TO_COMMIT | REMEDIATION_REQUIRED]`** |
 | **Commit Permission** | **`[PERMITTED | BLOCKED (Must resolve P0-P2 findings)]`** |
 

@@ -10,7 +10,7 @@ After the quality gates pass and before the commit, on the uncommitted or commit
 
 ## Reviewer
 
-- A fresh subagent or a separate session with read-only access. It never edits code, plans, the ledger or `smart5-kb`.
+- A fresh subagent or a separate session with read-only access. It never edits code, plans, the ledger or `<kb-repo>`.
 - Prefer a model different from the implementer's. When only the same or a weaker model is available, set `degraded: true` and `degraded_reason`; the review still counts, `audit_preflight.py` warns `DEGRADED_VERIFICATION`, and the report says so.
 
 ## Input pack (give it exactly this, nothing else)
@@ -44,7 +44,7 @@ One JSON object, passed as `--semantic-review-json`:
       "severity": "P1",
       "status": "OPEN",
       "domain": "Database & Migrations",
-      "location": "smart5-backend:alembic/versions/0010_x.py:42",
+      "location": "<backend-repo>:alembic/versions/0010_x.py:42",
       "description": "downgrade deletes organizations that existed before the migration",
       "scope_classification": "INTRODUCED_BY_TASK"
     }
@@ -64,4 +64,4 @@ python3 <skill-root>/scripts/task_reviewer.py --task-id <TASK-ID> --repos <repos
   --classification-json classification.json --semantic-review-json semantic.json [--findings-json extra.json]
 ```
 
-The command writes `review-attempt-NNN.md` and `review-attempt-NNN.json` under `smart5-docs/agent-work/reviews/<TASK-ID>/`. `audit-task` still performs its own independent audit afterwards.
+The command writes `review-attempt-NNN.md` and `review-attempt-NNN.json` under `<docs-repo>/agent-work/reviews/<TASK-ID>/`. `audit-task` still performs its own independent audit afterwards.

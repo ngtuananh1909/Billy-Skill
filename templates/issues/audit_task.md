@@ -13,5 +13,5 @@
 ## Verdict & Evidence
 - Audit Result: PASS / FAIL
 - Maximum Severity: None / P0 / P1 / P2 / P3
-- Audit Report Reference: `smart5-docs/agent-work/audits/SMART5-xxx/attempt-001.md`
+- Audit Report Reference: `<docs-repo>/agent-work/audits/<TASK-ID>/attempt-001.md`
 - Quality Confirmation: All required tests and quality gates pass.

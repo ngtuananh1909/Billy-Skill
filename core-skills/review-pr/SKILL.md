@@ -18,7 +18,7 @@ This skill reviews one or more GitHub Pull Requests without mutating local repos
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py \
+python3 <skill-repo>/resources/scripts/check_skill_version.py \
   --skill review-pr \
   --installed-skill-md <skill-root>/SKILL.md
 ```
@@ -78,7 +78,7 @@ If `fetch_pr.py` exits non-zero (invalid URL, missing `gh` auth, network failure
 ### 2. Optional Read-Only Local Workspace Inspection
 
 Inspect `local_repo` inside each `receipt.json`:
-- If a matching local checkout exists (`local_repo_path`), you may read relevant `AGENTS.md`, `smart5-kb/` domain packs, referenced SPECs/plans, and caller/callee files **strictly read-only**.
+- If a matching local checkout exists (`local_repo_path`), you may read relevant `AGENTS.md`, `<kb-repo>/` domain packs, referenced SPECs/plans, and caller/callee files **strictly read-only**.
 - **NEVER** checkout, switch branches, pull, fetch, stash, or modify any file in the local repository.
 - Compare `local_branch`, `local_head_sha`, and `matches_pr_head`. If `matches_pr_head` is `false`, explicitly disclose that local context was inspected from a different commit and verify changed behavior strictly against `diff.patch`.
 

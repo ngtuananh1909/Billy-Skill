@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smart5 Agent Skills Cross-Platform Updater (Linux / macOS / Git Bash / WSL)
+# Billy-Skill Cross-Platform Updater (Linux / macOS / Git Bash / WSL)
 # Never contacts Git or alters checkout history. Updates strictly from current checkout.
 # Refuses modified installed files unless explicitly approved with --force.
 set -euo pipefail
@@ -58,8 +58,16 @@ if [[ -n "${USERPROFILE:-}" && "${OSTYPE:-}" == "msys" ]]; then
   USER_HOME="$(cygpath -u "$USERPROFILE" 2>/dev/null || echo "$HOME")"
 fi
 
-STATE_DIR="$USER_HOME/.local/state/smart5-skills"
+STATE_DIR="$USER_HOME/.local/state/billy-skill"
 STATE_FILE="$STATE_DIR/install-state.json"
+LEGACY_STATE_DIR="$USER_HOME/.local/state/smart5-skills"
+LEGACY_STATE_FILE="$LEGACY_STATE_DIR/install-state.json"
+
+if [[ ! -f "$STATE_FILE" && -f "$LEGACY_STATE_FILE" ]]; then
+  echo "[INFO] No state found at $STATE_FILE; falling back to legacy state: $LEGACY_STATE_FILE" >&2
+  STATE_DIR="$LEGACY_STATE_DIR"
+  STATE_FILE="$LEGACY_STATE_FILE"
+fi
 
 if [[ ! -f "$STATE_FILE" ]]; then
   echo "Error: No install-state.json found at $STATE_FILE." >&2
@@ -68,7 +76,7 @@ if [[ ! -f "$STATE_FILE" ]]; then
 fi
 
 echo "=========================================================="
-echo "   Smart5 Multi-Agent Skills Updater                      "
+echo "   Billy-Skill Multi-Agent Skills Updater                 "
 echo "=========================================================="
 echo "Dry Run: $([[ $DRY_RUN -eq 1 ]] && echo 'YES (zero writes)' || echo 'NO')"
 echo "Source:  $SCRIPT_DIR (Offline local checkout only)"

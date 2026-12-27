@@ -2,7 +2,7 @@
 <!-- Specific goal for specifications, ADRs, user guides, or governance updates -->
 
 ## Target Documents
-- Affected files in `smart5-docs`:
+- Affected files in `<docs-repo>`:
 
 ## Verification & Integrity
 - [ ] Referential integrity of links and citations verified.

@@ -39,7 +39,7 @@ TASKS = (
     + row("TASK-E02-002", desc="Role models", depends="SPEC-E02", spec="SPEC-E02")
     + row("TASK-E02-003", desc="Policy layer", depends="TASK-E02-002, TASK-E01-002", spec="SPEC-E02")
     + row("TASK-E02-004", desc="Role admin", depends="TASK-E02-003 (Gate C PASS)", spec="SPEC-E02")
-    + row("TASK-E02-005", repo="Tooling (Smart5-Skill)", desc="A tooling task", spec="—")
+    + row("TASK-E02-005", repo="Tooling (Billy-Skill)", desc="A tooling task", spec="—")
 )
 
 DECISIONS = (
@@ -88,7 +88,7 @@ def kb_map() -> dict:
             "security": {"required_domains": ["domains/security/DOMAIN_PACK.md"], "optional_reading": [], "quality_gates": []},
             "operations": {"required_domains": ["domains/operations/DOMAIN_PACK.md"], "optional_reading": [], "quality_gates": []},
         },
-        "repository_routes": {"smart5-backend": ["domains/architecture/DOMAIN_PACK.md", "domains/backend/DOMAIN_PACK.md"], "Smart5-Skill": ["domains/operations/DOMAIN_PACK.md"], "smart5-docs": ["domains/product/DOMAIN_PACK.md"]},
+        "repository_routes": {"acme-backend": ["domains/architecture/DOMAIN_PACK.md", "domains/backend/DOMAIN_PACK.md"], "Billy-Skill": ["domains/operations/DOMAIN_PACK.md"], "acme-docs": ["domains/product/DOMAIN_PACK.md"]},
         "entries": [
             entry("KB-CORE-000", "START_HERE.md"),
             entry("KB-CORE-001", "SOURCE_OF_TRUTH.md"),
@@ -112,7 +112,21 @@ class PackFixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ws = Path(self.tmp.name)
-        self.docs = self.ws / "smart5-docs"
+        (self.ws / ".agent").mkdir()
+        (self.ws / ".agent" / "team.yaml").write_text(
+            "project_name: Acme\n"
+            "project_slug: acme\n"
+            "topology: multi-repo\n"
+            "docs_root: acme-docs\n"
+            "kb_root: acme-kb\n"
+            "repositories:\n"
+            "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+            "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+            "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+            "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n",
+            encoding="utf-8",
+        )
+        self.docs = self.ws / "acme-docs"
         (self.docs / "agent-work").mkdir(parents=True)
         (self.docs / "specs").mkdir()
         (self.docs / "agent-work" / "TASKS.md").write_text(TASKS, encoding="utf-8")
@@ -120,8 +134,8 @@ class PackFixture(unittest.TestCase):
         (self.docs / "agent-work" / "QUESTIONS.md").write_text(QUESTIONS, encoding="utf-8")
         (self.docs / "agent-work" / "HANDOFF.md").write_text(HANDOFF, encoding="utf-8")
         (self.docs / "specs" / "SPEC-E02.md").write_text(SPEC, encoding="utf-8")
-        (self.ws / "smart5-kb").mkdir()
-        (self.ws / "smart5-kb" / "KNOWLEDGE_MAP.json").write_text(json.dumps(kb_map()), encoding="utf-8")
+        (self.ws / "acme-kb").mkdir()
+        (self.ws / "acme-kb" / "KNOWLEDGE_MAP.json").write_text(json.dumps(kb_map()), encoding="utf-8")
 
     def pack(self, task="TASK-E02-004", **kwargs):
         return cp.build_pack(self.ws, task, **kwargs)
@@ -277,7 +291,7 @@ class TestKnowledgeBase(PackFixture):
         self.assertNotIn("schema_version", text)
 
     def test_missing_map_is_reported_without_failing(self):
-        (self.ws / "smart5-kb" / "KNOWLEDGE_MAP.json").unlink()
+        (self.ws / "acme-kb" / "KNOWLEDGE_MAP.json").unlink()
         self.assertIn("KNOWLEDGE_MAP.json not found", self.pack().markdown)
 
 
