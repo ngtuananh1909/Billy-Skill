@@ -21,7 +21,7 @@ compatibility: "Python 3.9+, Git. Requires read access to workspace; writes only
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill project-init --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill project-init --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
@@ -51,7 +51,7 @@ python3 <skill-root>/scripts/personal_context.py --status
    ```
 
 2. Read the returned JSON. `discovery_warnings` and `inventory_truncated` mean coverage is uncertain; expand limits or mark gaps. Inventory is **filenames and Git metadata**, not an architectural analysis.
-3. Identify workspace-level and per-repo knowledge-base sources. When `smart5-kb/` exists, treat `smart5-kb/START_HERE.md` and `smart5-kb/KNOWLEDGE_MAP.json` as the canonical cross-repo KB entrypoint; keep any existing `.agent-context/` as a secondary historical inventory and never let `.agent-context/` override `smart5-kb/` or `smart5-docs/`. Where a standalone `*-knowledge-base` repository covers multiple services, map its ownership and service links from evidence, not name similarity.
+3. Identify workspace-level and per-repo knowledge-base sources. When `<kb-repo>/` exists, treat `<kb-repo>/START_HERE.md` and `<kb-repo>/KNOWLEDGE_MAP.json` as the canonical cross-repo KB entrypoint; keep any existing `.agent-context/` as a secondary historical inventory and never let `.agent-context/` override `<kb-repo>/` or `<docs-repo>/`. Where a standalone `*-knowledge-base` repository covers multiple services, map its ownership and service links from evidence, not name similarity.
 
 ## Phase 2 — verify project intelligence
 

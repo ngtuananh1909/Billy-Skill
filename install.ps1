@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Smart5 Multi-Agent Skills Cross-Platform Installer for Windows (PowerShell 5.1+)
+  Billy-Skill Multi-Agent Skills Cross-Platform Installer for Windows (PowerShell 5.1+)
   Zero third-party dependencies. No execution-policy modification or Administrator requirement.
 #>
 
@@ -69,7 +69,7 @@ foreach ($d in $CandidateDests) {
 }
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   Smart5 Multi-Agent Skills Installer (Windows)          " -ForegroundColor Cyan
+Write-Host "   Billy-Skill Multi-Agent Skills Installer (Windows)     " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Scope:         $Scope"
 Write-Host "Target Agents: $TargetAgent"
@@ -79,7 +79,7 @@ Write-Host "Destinations ($($DedupedDests.Count) unique):"
 foreach ($d in $DedupedDests) { Write-Host "  - $d" }
 
 $Timestamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
-$StateDir = Join-Path $UserHome ".local\state\smart5-skills"
+$StateDir = Join-Path $UserHome ".local\state\billy-skill"
 $BackupDir = Join-Path $StateDir "backups\$Timestamp"
 $StateFile = Join-Path $StateDir "install-state.json"
 
@@ -130,9 +130,17 @@ foreach ($dest in $DedupedDests) {
 }
 
 # Write install-state.json
+$PkgVersion = "unknown"
+$ManifestPath = Join-Path $ScriptDir "MANIFEST.json"
+if (Test-Path $ManifestPath) {
+    try {
+        $ManifestObj = Get-Content -Path $ManifestPath -Raw | ConvertFrom-Json
+        if ($ManifestObj.version) { $PkgVersion = $ManifestObj.version }
+    } catch { }
+}
 $StateObj = @{
     installed_at_utc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    version = "1.0.0"
+    version = $PkgVersion
     source_directory = $ScriptDir
     scope = $Scope
     target_agent = $TargetAgent

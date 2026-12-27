@@ -3,7 +3,7 @@
 
 Phase 7 of /audit-epic:
 Reads attempt artifacts and formats a standardized markdown report conforming
-to smart5-docs/schemas/epic-audit-report.schema.json and Gate D requirements.
+to <docs_root>/schemas/epic-audit-report.schema.json and Gate D requirements.
 """
 
 import argparse
@@ -19,7 +19,7 @@ AXIS_ROWS = (
     ("error_handling", "**4. Error Handling & States**", "Standard error envelopes & Frontend 5 UI states"),
     ("type_safety", "**5. Type Safety & Validation**", "Strict types, ConfigDict extra=forbid, zero `any`"),
     ("test_quality", "**6. Test Oracle Quality**", "Real assertions, edge-case & failure path coverage"),
-    ("docs_sync", "**7. Spec & KB Sync**", "SPEC AC alignment, smart5-kb sync, no docs drift"),
+    ("docs_sync", "**7. Spec & KB Sync**", "SPEC AC alignment, KB sync, no docs drift"),
     ("security", "**8. Security & Privacy**", "Auth guards, zero secrets, zero banned AI attribution"),
 )
 
@@ -39,7 +39,7 @@ def render_report_markdown(
     auditor = manifest.get("auditor", {})
     auditor_name = auditor.get("name", "AuditEpicEngine")
     auditor_ver = auditor.get("version", "2.0.0")
-    auditor_mem = auditor.get("member_id", "Billy")
+    auditor_mem = auditor.get("member_id", "project-lead")
     timestamp_utc = manifest.get("timestamp_utc", "")
 
     verdict = verdict_data.get("verdict", "INCOMPLETE")
@@ -72,7 +72,7 @@ def render_report_markdown(
         "",
         "> **AUTHORITY GOVERNANCE NOTICE**:",
         "> The audit verdict of `PASS` or `PASS_WITH_WARNINGS` proposes `EPIC_READY`.",
-        "> In accordance with Smart5 Governance Gate D, **only the human Project Lead (Billy)** has the authority to transition this Epic to `status: DONE` in `smart5-docs/agent-work/TASKS.md`.",
+        "> In accordance with Governance Gate D, **only the human Project Lead** has the authority to transition this Epic to `status: DONE` in `<docs_root>/agent-work/TASKS.md`.",
         "",
         f"{rationale}",
         "",
@@ -248,7 +248,7 @@ def render_report_markdown(
 
     if verdict == "PASS":
         lines.append(
-            "1. **Notify Tech Lead**: Epic audit passed cleanly on `main`. Notify Billy to review and update status to `DONE` in `TASKS.md`."
+            "1. **Notify Tech Lead**: Epic audit passed cleanly on `main`. Notify the Project Lead to review and update status to `DONE` in `TASKS.md`."
         )
     elif verdict == "PASS_WITH_WARNINGS":
         lines.append(

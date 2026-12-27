@@ -34,14 +34,14 @@ def finding(index: int, severity="P2", **overrides) -> dict:
         "status": "CONFIRMED",
         "confidence": "HIGH",
         "scope_classification": "INTRODUCED_BY_TASK",
-        "location": f"smart5-backend:app/modules/users/service.py:{100 + index}",
+        "location": f"acme-backend:app/modules/users/service.py:{100 + index}",
         "rule_or_requirement": "NFR-SEC-002 backend-enforced RBAC " + LONG[:60],
         "summary": f"Finding {index} short title",
         "trigger": LONG,
         "observed": LONG,
         "expected": LONG,
         "impact": LONG,
-        "evidence_refs": ["smart5-backend:app/modules/users/service.py:100-140", "CMD-BE-001"],
+        "evidence_refs": ["acme-backend:app/modules/users/service.py:100-140", "CMD-BE-001"],
         "remediation": LONG,
         "required_regression_test": LONG,
         "is_preexisting": False,
@@ -54,7 +54,7 @@ def coverage(auto=False) -> list[dict]:
     records = []
     for index, domain in enumerate(ALL_22_DOMAINS):
         if index % 3 == 0:
-            records.append({"type": "domain_coverage", "domain": domain, "status": "COVERED", "evidence_refs": [f"smart5-backend:app/modules/users/service.py:{n}-{n + 40}" for n in range(1, 8)] + ["CMD-BE-001"], "notes": LONG[:200]})
+            records.append({"type": "domain_coverage", "domain": domain, "status": "COVERED", "evidence_refs": [f"acme-backend:app/modules/users/service.py:{n}-{n + 40}" for n in range(1, 8)] + ["CMD-BE-001"], "notes": LONG[:200]})
         else:
             records.append(
                 {"type": "domain_coverage", "domain": domain, "status": "N/A", "applicability_reason": ("AUTO: no frontend component changed [DOM-UI]" if auto else "Not touched by this task, verified by reading the diff " + LONG[:120]), "auto_generated": auto}
@@ -64,7 +64,7 @@ def coverage(auto=False) -> list[dict]:
 
 def commands(count=25) -> list[dict]:
     return [
-        {"type": "command_evidence", "command_id": f"CMD-{n:03d}", "repository": "smart5-backend", "command": "uv run --frozen pytest -p no:cacheprovider -q tests/test_very_long_module_name_for_the_task.py::TestClass::test_case " + "x" * 80, "exit_code": 0, "passed": 36, "failed": 0, "skipped": 0}
+        {"type": "command_evidence", "command_id": f"CMD-{n:03d}", "repository": "acme-backend", "command": "uv run --frozen pytest -p no:cacheprovider -q tests/test_very_long_module_name_for_the_task.py::TestClass::test_case " + "x" * 80, "exit_code": 0, "passed": 36, "failed": 0, "skipped": 0}
         for n in range(1, count + 1)
     ]
 
@@ -75,7 +75,7 @@ def render(findings=None, evidence=None, verdict="AUDIT_FAIL", summary="", manif
         1,
         verdict,
         "AUDIT_FAIL",
-        manifest or {"repositories": {"smart5-backend": {"target_sha": "abcdef1234567890"}}},
+        manifest or {"repositories": {"acme-backend": {"target_sha": "abcdef1234567890"}}},
         evidence if evidence is not None else coverage() + commands(),
         findings if findings is not None else [],
         summary=summary,
@@ -123,7 +123,7 @@ class TestSizeAndShape(unittest.TestCase):
     def test_original_assertions_still_hold(self):
         report = render_report(
             "TASK-E01-002", 2, "PASS", "READY_TO_PUBLISH", {"repositories": {}},
-            coverage() + [{"type": "command_evidence", "command_id": "CMD-BE-TEST", "repository": "smart5-backend", "command": "uv run pytest tests/auth", "exit_code": 0, "passed": 36, "failed": 0, "skipped": 0}], [],
+            coverage() + [{"type": "command_evidence", "command_id": "CMD-BE-TEST", "repository": "acme-backend", "command": "uv run pytest tests/auth", "exit_code": 0, "passed": 36, "failed": 0, "skipped": 0}], [],
         )
         self.assertIn("Attempt 002", report)
         self.assertIn("CMD-BE-TEST", report)
@@ -169,7 +169,7 @@ class TestPreExistingAndCommands(unittest.TestCase):
             self.assertLessEqual(len(row), 190)
 
     def test_a_failed_command_is_marked_fail(self):
-        failed = {"type": "command_evidence", "command_id": "CMD-FAIL", "repository": "smart5-frontend", "command": "npm run lint", "exit_code": 2, "passed": 0, "failed": 0, "skipped": 0}
+        failed = {"type": "command_evidence", "command_id": "CMD-FAIL", "repository": "acme-frontend", "command": "npm run lint", "exit_code": 2, "passed": 0, "failed": 0, "skipped": 0}
         row = next(line for line in render(evidence=coverage() + [failed]).splitlines() if "CMD-FAIL" in line)
         self.assertIn("FAIL", row)
         self.assertIn("| 2 |", row)
@@ -203,7 +203,7 @@ class TestDomainsAndSections(unittest.TestCase):
     def test_covered_rows_show_one_evidence_reference_and_count_the_rest(self):
         report = render(evidence=coverage() + commands(1))
         row = next(line for line in report.splitlines() if re.match(r"^\| 1 \|", line))
-        self.assertLessEqual(row.count("smart5-backend:app"), 1)
+        self.assertLessEqual(row.count("acme-backend:app"), 1)
         self.assertIn("+", row)
 
     def test_the_security_and_publishing_notices_are_short(self):
@@ -250,7 +250,7 @@ class TestPlanTemplates(unittest.TestCase):
 
     def test_the_cli_prints_the_template_and_budget(self):
         out = subprocess.run(
-            [sys.executable, str(AUDIT_SCRIPTS / "classify_change.py"), "--paths", "smart5-docs:README.md"],
+            [sys.executable, str(AUDIT_SCRIPTS / "classify_change.py"), "--paths", "docs:README.md"],
             capture_output=True, text=True, check=False,
         )
         data = json.loads(out.stdout)

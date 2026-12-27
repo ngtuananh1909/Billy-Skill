@@ -14,7 +14,7 @@ When no operational Jira connector is detected during a `jira-sync` invocation, 
    - In apply mode (`jira-sync apply <run-id>`): refuse to execute without a verified live connector; report `APPLY_HALTED_NO_CONNECTOR`.
 2. **Normal development is NEVER blocked**:
    - `pick-task`, `audit-task`, `safe-git-pr`, `code-audit`, `code-review`, `project-orchestrator`, `project-init`, and `project-skill-creator` do NOT depend on Jira.
-   - All development continues uninterrupted using `smart5-docs` as the single canonical source of truth.
+   - All development continues uninterrupted using `<docs-repo>` as the single canonical source of truth.
 3. **No synthetic Jira states**:
    - Never invent mock Jira issue keys, fake user accounts, or claim sync succeeded when offline.
 
@@ -26,8 +26,8 @@ When `jira-sync` is executed without an active connector, emit:
 
 ```markdown
 ### [INFO] Jira Connector Offline / Unavailable
-- Target Site: https://billy-workspace-123.atlassian.net (SMART5)
+- Target Site: https://<YOUR_SITE>.atlassian.net (<PROJECT_KEY>)
 - Connector Status: Neither Atlassian MCP nor Antigravity TWG CLI detected.
 - Effect: jira-sync dry-run / sync cannot inspect remote Jira state.
-- Note: smart5-docs remains the single canonical source of truth. All local task workflows (pick-task, audit-task, safe-git-pr) remain fully operational.
+- Note: <docs-repo> remains the single canonical source of truth. All local task workflows (pick-task, audit-task, safe-git-pr) remain fully operational.
 ```

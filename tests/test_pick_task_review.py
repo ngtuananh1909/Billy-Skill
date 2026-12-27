@@ -25,13 +25,26 @@ class TestPickTaskReviewAndSync(unittest.TestCase):
         self.ws = Path(self.temp_dir.name) / "workspace"
         self.ws.mkdir()
 
-        # Create mock smart5-docs
-        self.docs_dir = self.ws / "smart5-docs"
+        # Create mock docs repo and .agent/team.yaml
+        (self.ws / ".agent").mkdir()
+        (self.ws / ".agent" / "team.yaml").write_text(
+            "project_name: Acme\n"
+            "project_slug: acme\n"
+            "topology: multi-repo\n"
+            "docs_root: acme-docs\n"
+            "repositories:\n"
+            "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+            "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+            "members:\n"
+            "  - member_id: alice\n    display_name: Alice\n    role: backend\n",
+            encoding="utf-8",
+        )
+        self.docs_dir = self.ws / "acme-docs"
         self.docs_dir.mkdir()
         (self.docs_dir / "agent-work" / "reviews").mkdir(parents=True)
 
         # Create mock backend repo
-        self.backend = self.ws / "smart5-backend"
+        self.backend = self.ws / "acme-backend"
         self.backend.mkdir()
         git("init", "-b", "main", cwd=self.backend)
         git("config", "user.name", "Tester", cwd=self.backend)
@@ -55,7 +68,7 @@ class TestPickTaskReviewAndSync(unittest.TestCase):
                 "--task-id", "TASK-E00-099",
                 "--workspace", str(self.ws),
                 "--action", "preflight",
-                "--repos", "smart5-backend",
+                "--repos", "acme-backend",
             ],
             capture_output=True,
             text=True,
@@ -78,7 +91,7 @@ class TestPickTaskReviewAndSync(unittest.TestCase):
                 "--task-id", "TASK-E00-099",
                 "--workspace", str(self.ws),
                 "--action", "preflight",
-                "--repos", "smart5-backend",
+                "--repos", "acme-backend",
             ],
             capture_output=True,
             text=True,
@@ -105,7 +118,7 @@ class TestPickTaskReviewAndSync(unittest.TestCase):
                 "--task-id", "TASK-E00-099",
                 "--workspace", str(self.ws),
                 "--reviews-dir", str(reviews_dir),
-                "--repos", "smart5-backend",
+                "--repos", "acme-backend",
                 "--classification-json", str(classification),
                 "--action", "evaluate",
             ],
@@ -133,7 +146,7 @@ class TestPickTaskReviewAndSync(unittest.TestCase):
                 "python3",
                 str(SYNC_MAIN),
                 "--workspace", str(self.ws),
-                "--repos", "smart5-backend",
+                "--repos", "acme-backend",
                 "--check-only",
             ],
             capture_output=True,

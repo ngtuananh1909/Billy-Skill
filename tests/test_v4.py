@@ -8,15 +8,15 @@ import tempfile
 import unittest
 
 BASE = Path(__file__).resolve().parents[1]
-PROBE = BASE / 'skills/project-init/scripts/project_probe.py'
-WRITER = BASE / 'skills/project-init/scripts/context_writer.py'
-DISCOVER = BASE / 'skills/project-skill-creator/scripts/discover_workflows.py'
-CREATE = BASE / 'skills/project-skill-creator/scripts/create_skill.py'
-ADAPT = BASE / 'skills/project-skill-creator/scripts/link_project_skills.py'
-PUSH = BASE / 'skills/safe-git-pr/scripts/safe_push.py'
-ATOMIC_CLAIM = BASE / 'skills/pick-task/scripts/atomic_claim.py'
-TASK_VALIDATOR = BASE / 'skills/pick-task/scripts/task_validator.py'
-AUDIT_RUNNER = BASE / 'skills/audit-task/scripts/audit_runner.py'
+PROBE = BASE / 'core-skills/project-init/scripts/project_probe.py'
+WRITER = BASE / 'core-skills/project-init/scripts/context_writer.py'
+DISCOVER = BASE / 'core-skills/project-skill-creator/scripts/discover_workflows.py'
+CREATE = BASE / 'core-skills/project-skill-creator/scripts/create_skill.py'
+ADAPT = BASE / 'core-skills/project-skill-creator/scripts/link_project_skills.py'
+PUSH = BASE / 'core-skills/safe-git-pr/scripts/safe_push.py'
+ATOMIC_CLAIM = BASE / 'core-skills/pick-task/scripts/atomic_claim.py'
+TASK_VALIDATOR = BASE / 'core-skills/pick-task/scripts/task_validator.py'
+AUDIT_RUNNER = BASE / 'core-skills/audit-task/scripts/audit_runner.py'
 
 
 def call(*args, cwd=None, env=None):
@@ -213,35 +213,35 @@ class ProjectV4Tests(unittest.TestCase):
                 self.assertTrue((path/'SKILL.md').is_file())
         change = call(*args, '--force', env=env)
         self.assertEqual(change.returncode, 0, change.stderr)
-        self.assertTrue((home/'.local/state/smart5-skills').exists())
+        self.assertTrue((home/'.local/state/billy-skill').exists())
 
     def test_atomic_claim_concurrency(self):
         claims_dir = self.ws / 'claims'
-        # 1. Member Billy claims task
+        # 1. Member alice claims task
         res1 = call(sys.executable, str(ATOMIC_CLAIM), '--claims-dir', str(claims_dir),
-                    '--task-id', 'TASK-TEST-001', '--member-id', 'billy', '--action', 'claim')
+                    '--task-id', 'TASK-TEST-001', '--member-id', 'alice', '--action', 'claim')
         self.assertEqual(res1.returncode, 0, res1.stderr)
         data1 = json.loads(res1.stdout)
         self.assertTrue(data1['success'])
         self.assertEqual(data1['status'], 'CLAIMED')
 
-        # 2. Member TanPhat attempts to claim same task -> conflict
+        # 2. Member carol attempts to claim same task -> conflict
         res2 = call(sys.executable, str(ATOMIC_CLAIM), '--claims-dir', str(claims_dir),
-                    '--task-id', 'TASK-TEST-001', '--member-id', 'tanphat', '--action', 'claim')
+                    '--task-id', 'TASK-TEST-001', '--member-id', 'carol', '--action', 'claim')
         self.assertEqual(res2.returncode, 1)
         data2 = json.loads(res2.stdout)
         self.assertFalse(data2['success'])
         self.assertEqual(data2['status'], 'CLAIM_CONFLICT')
 
-        # 3. Billy reclaims idempotently
+        # 3. alice reclaims idempotently
         res3 = call(sys.executable, str(ATOMIC_CLAIM), '--claims-dir', str(claims_dir),
-                    '--task-id', 'TASK-TEST-001', '--member-id', 'billy', '--action', 'claim')
+                    '--task-id', 'TASK-TEST-001', '--member-id', 'alice', '--action', 'claim')
         self.assertEqual(res3.returncode, 0)
         self.assertEqual(json.loads(res3.stdout)['status'], 'RECLAIMED_BY_SELF')
 
-        # 4. Release by Billy
+        # 4. Release by alice
         res4 = call(sys.executable, str(ATOMIC_CLAIM), '--claims-dir', str(claims_dir),
-                    '--task-id', 'TASK-TEST-001', '--member-id', 'billy', '--action', 'release')
+                    '--task-id', 'TASK-TEST-001', '--member-id', 'alice', '--action', 'release')
         self.assertEqual(res4.returncode, 0)
         self.assertEqual(json.loads(res4.stdout)['status'], 'RELEASED')
 
@@ -250,32 +250,32 @@ class ProjectV4Tests(unittest.TestCase):
         tasks_file.write_text("""# TASKS
 | Task | Status | Owner | Description |
 |---|---|---|---|
-| TASK-E01-001 | DONE | billy | Initial spec |
-| TASK-E01-002 | IN_PROGRESS | duytan | Active model |
-| TASK-E01-003 | PAUSED | tanphat | Paused frontend |
-| TASK-E01-004 | BLOCKED | billy | Blocked task |
+| TASK-E01-001 | DONE | alice | Initial spec |
+| TASK-E01-002 | IN_PROGRESS | bob | Active model |
+| TASK-E01-003 | PAUSED | carol | Paused frontend |
+| TASK-E01-004 | BLOCKED | alice | Blocked task |
 """)
         # 1. DONE -> rejected
         r1 = call(sys.executable, str(TASK_VALIDATOR), '--tasks-file', str(tasks_file),
-                  '--task-id', 'TASK-E01-001', '--member-id', 'tanphat')
+                  '--task-id', 'TASK-E01-001', '--member-id', 'carol')
         self.assertEqual(r1.returncode, 1)
         self.assertEqual(json.loads(r1.stdout)['verdict'], 'ALREADY_DONE')
 
         # 2. IN_PROGRESS by someone else -> rejected
         r2 = call(sys.executable, str(TASK_VALIDATOR), '--tasks-file', str(tasks_file),
-                  '--task-id', 'TASK-E01-002', '--member-id', 'tanphat')
+                  '--task-id', 'TASK-E01-002', '--member-id', 'carol')
         self.assertEqual(r2.returncode, 1)
         self.assertEqual(json.loads(r2.stdout)['verdict'], 'ACTIVE_CLAIM_EXISTS')
 
         # 3. PAUSED -> eligible
         r3 = call(sys.executable, str(TASK_VALIDATOR), '--tasks-file', str(tasks_file),
-                  '--task-id', 'TASK-E01-003', '--member-id', 'tanphat')
+                  '--task-id', 'TASK-E01-003', '--member-id', 'carol')
         self.assertEqual(r3.returncode, 0)
         self.assertEqual(json.loads(r3.stdout)['verdict'], 'ELIGIBLE')
 
         # 4. Nonexistent -> rejected
         r4 = call(sys.executable, str(TASK_VALIDATOR), '--tasks-file', str(tasks_file),
-                  '--task-id', 'TASK-MISSING-999', '--member-id', 'tanphat')
+                  '--task-id', 'TASK-MISSING-999', '--member-id', 'carol')
         self.assertEqual(r4.returncode, 1)
         self.assertEqual(json.loads(r4.stdout)['verdict'], 'NOT_FOUND')
 
@@ -297,7 +297,7 @@ class ProjectV4Tests(unittest.TestCase):
                     'type': 'domain_coverage',
                     'domain': d,
                     'status': 'COVERED' if idx == 0 else 'N/A',
-                    'evidence_refs': ['smart5-backend:file.py:1'] if idx == 0 else [],
+                    'evidence_refs': ['acme-backend:file.py:1'] if idx == 0 else [],
                     'applicability_reason': 'Out of scope' if idx > 0 else '',
                 }) + '\n')
 
@@ -306,7 +306,7 @@ class ProjectV4Tests(unittest.TestCase):
             'schema_version': 2,
             'task_id': 'TASK-TEST-002',
             'is_eligible': True,
-            'repositories': {'smart5-backend': {'path': '../smart5-backend', 'target_sha': 'fedcba987654', 'dirty': False}},
+            'repositories': {'acme-backend': {'path': '../acme-backend', 'target_sha': 'fedcba987654', 'dirty': False}},
         }))
 
         # 1. Clean audit with validated evidence -> PASS
@@ -337,11 +337,11 @@ class ProjectV4Tests(unittest.TestCase):
         # Place workspace.yaml at workspace root
         ws_yaml = self.ws / 'workspace.yaml'
         ws_yaml.write_text("""documentation:
-  canonical_repo: smart5-docs
-  task_ledger: smart5-docs/agent-work/TASKS.md
+  canonical_repo: acme-docs
+  task_ledger: acme-docs/agent-work/TASKS.md
 """)
         val = self.probe()
-        self.assertEqual(val.get('canonical_docs_repo'), 'smart5-docs')
+        self.assertEqual(val.get('canonical_docs_repo'), 'acme-docs')
         self.assertEqual(val.get('workspace_manifest'), 'workspace.yaml')
 
 

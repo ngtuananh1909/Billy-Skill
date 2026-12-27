@@ -3,8 +3,8 @@
 
 Enforces:
 1. Resolving the active task ID from arguments, CURRENT.md, or git branch.
-2. Updating smart5-docs/agent-work/TASKS.md to status '✅ DONE'.
-3. Updating smart5-docs/agent-work/CURRENT.md to status 'DONE'.
+2. Updating <docs_root>/agent-work/TASKS.md to status '✅ DONE'.
+3. Updating <docs_root>/agent-work/CURRENT.md to status 'DONE'.
 4. Allowing the updated status to be committed and pushed as part of the publish turn.
 """
 
@@ -40,9 +40,6 @@ def find_workspace_root(start_dir: Path | None = None) -> Path:
     for p in [current, *current.parents]:
         if (p / "docs" / "ba" / "agent-work" / "TASKS.md").is_file():
             return p
-    for p in [current, *current.parents]:
-        if (p / "smart5-docs").is_dir():
-            return p
     return current
 
 
@@ -54,9 +51,9 @@ def resolve_docs_root(workspace_root: Path) -> Path | None:
             candidate = workspace_root / match.group(1).strip()
             if candidate.is_dir():
                 return candidate
-    for rel in ("docs/ba", "docs", "smart5-docs"):
+    for rel in ("docs/ba", "docs"):
         candidate = workspace_root / rel
-        if (candidate / "agent-work" / "TASKS.md").is_file() or (rel == "smart5-docs" and candidate.is_dir()):
+        if (candidate / "agent-work" / "TASKS.md").is_file():
             return candidate
     return None
 

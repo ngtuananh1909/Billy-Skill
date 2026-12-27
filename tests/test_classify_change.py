@@ -21,12 +21,12 @@ import validate_audit_evidence  # noqa: E402,F401
 from workspace_state import Change  # noqa: E402
 
 BE, FE, GW, DOCS, KB, SKILL = (
-    "smart5-backend",
-    "smart5-frontend",
-    "smart5-gateway",
-    "smart5-docs",
-    "smart5-kb",
-    "Smart5-Skill",
+    "backend",
+    "frontend",
+    "gateway",
+    "docs",
+    "kb",
+    "tooling",
 )
 
 
@@ -273,7 +273,7 @@ class TestLightAndMedium(unittest.TestCase):
             f"{DOCS}:README.md",
             f"{DOCS}:agent-work/TASKS.md",
             f"{DOCS}:agent-work/DECISIONS.md",
-            f"{DOCS}:requirements/03_Smart5_Foo.md",
+            f"{DOCS}:requirements/03_Project_Foo.md",
             f"{KB}:domains/backend/DOMAIN_PACK.md",
             f"{KB}:GLOSSARY.md",
             f"{SKILL}:README.md",
@@ -293,7 +293,7 @@ class TestLightAndMedium(unittest.TestCase):
             f"{DOCS}:agent-work/audits/TASK-E04-001/attempt-001/report.md",
             f"{DOCS}:agent-work/reviews/TASK-E04-001/review-attempt-001.md",
             f"{DOCS}:agent-work/epic-audits/E01/attempt-001/report.md",
-            f"{DOCS}:requirements/06_Smart5_Role_Permission_Matrix.md",
+            f"{DOCS}:requirements/06_Project_Role_Permission_Matrix.md",
             f"{KB}:core/SECURITY_AND_PRIVACY.md",
             f"{KB}:domains/security/DOMAIN_PACK.md",
             f"{KB}:governance/CONFLICT_RESOLUTION.md",
@@ -539,7 +539,7 @@ class TestChangedLines(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.repo = Path(self.tmp.name) / "smart5-backend"
+        self.repo = Path(self.tmp.name) / "backend"
         self.repo.mkdir()
         git(self.repo, "init", "-b", "main")
         git(self.repo, "config", "user.name", "T")
@@ -625,7 +625,7 @@ class TestCollectChangesFixes(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.repo = self.root / "smart5-backend"
+        self.repo = self.root / "backend"
         (self.repo / "app" / "modules" / "auth").mkdir(parents=True)
         git(self.repo, "init", "-b", "main")
         git(self.repo, "config", "user.name", "T")
@@ -641,19 +641,19 @@ class TestCollectChangesFixes(unittest.TestCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-m", "work")
         results = []
-        for name in ("smart5-backend", "smart5-backend/", "./smart5-backend"):
+        for name in ("backend", "backend/", "./backend"):
             found, lines, _warnings = cc.collect_changes(self.root, [name])
             results.append((sorted((c.repo, c.path) for c in found), sorted(lines)))
         self.assertEqual(results[0], results[1])
         self.assertEqual(results[0], results[2])
-        self.assertIn(("smart5-backend", "app/modules/cycles/service.py"), results[0][1])
+        self.assertIn(("backend", "app/modules/cycles/service.py"), results[0][1])
 
     def test_an_uncommitted_edit_of_a_moved_file_keeps_the_old_path(self):
         (self.repo / "app" / "utils").mkdir()
         git(self.repo, "mv", "app/modules/auth/service.py", "app/utils/service.py")
         git(self.repo, "commit", "-m", "move")
         (self.repo / "app" / "utils" / "service.py").write_text("x = 2\n" * 30, encoding="utf-8")
-        found, _lines, _warnings = cc.collect_changes(self.root, ["smart5-backend"], include_worktree=True)
+        found, _lines, _warnings = cc.collect_changes(self.root, ["backend"], include_worktree=True)
         moved = next(c for c in found if c.path == "app/utils/service.py")
         self.assertEqual(moved.old_path, "app/modules/auth/service.py")
         self.assertEqual(cc.classify(found, {}).classification, "CRITICAL")
@@ -681,7 +681,7 @@ class TestCommandLine(unittest.TestCase):
 
     def test_git_mode_reads_a_real_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "smart5-backend"
+            repo = Path(tmp) / "backend"
             repo.mkdir()
             git(repo, "init", "-b", "main")
             git(repo, "config", "user.name", "T")
@@ -695,13 +695,13 @@ class TestCommandLine(unittest.TestCase):
             (repo / "alembic" / "versions" / "0010_x.py").write_text("x = 1\n", encoding="utf-8")
             git(repo, "add", "-A")
             git(repo, "commit", "-m", "work")
-            result = self.run_cli("--workspace", tmp, "--repos", "smart5-backend", "--base", base)
+            result = self.run_cli("--workspace", tmp, "--repos", "backend", "--base", base)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["classification"], "CRITICAL")
 
     def test_head_option_classifies_an_older_range_instead_of_the_current_head(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "smart5-backend"
+            repo = Path(tmp) / "backend"
             repo.mkdir()
             git(repo, "init", "-b", "main")
             git(repo, "config", "user.name", "T")
@@ -718,8 +718,8 @@ class TestCommandLine(unittest.TestCase):
             (repo / "README.md").write_text("y\n", encoding="utf-8")
             git(repo, "add", "-A")
             git(repo, "commit", "-m", "readme")
-            only_first = json.loads(self.run_cli("--workspace", tmp, "--repos", "smart5-backend", "--base", base, "--head", first).stdout)
-            only_second = json.loads(self.run_cli("--workspace", tmp, "--repos", "smart5-backend", "--base", first).stdout)
+            only_first = json.loads(self.run_cli("--workspace", tmp, "--repos", "backend", "--base", base, "--head", first).stdout)
+            only_second = json.loads(self.run_cli("--workspace", tmp, "--repos", "backend", "--base", first).stdout)
             self.assertEqual(only_first["classification"], "CRITICAL")
             self.assertEqual(only_first["changed_files"], 1)
             self.assertEqual(only_second["classification"], "MEDIUM")
@@ -727,7 +727,7 @@ class TestCommandLine(unittest.TestCase):
 
     def test_unknown_head_is_reported_as_a_warning(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "smart5-backend"
+            repo = Path(tmp) / "backend"
             repo.mkdir()
             git(repo, "init", "-b", "main")
             git(repo, "config", "user.name", "T")
@@ -735,7 +735,7 @@ class TestCommandLine(unittest.TestCase):
             (repo / "a.txt").write_text("x\n", encoding="utf-8")
             git(repo, "add", "-A")
             git(repo, "commit", "-m", "base")
-            data = json.loads(self.run_cli("--workspace", tmp, "--repos", "smart5-backend", "--head", "deadbeef").stdout)
+            data = json.loads(self.run_cli("--workspace", tmp, "--repos", "backend", "--head", "deadbeef").stdout)
             self.assertTrue(any("deadbeef" in w for w in data["warnings"]), data["warnings"])
 
     def test_missing_input_exits_two(self):
@@ -798,7 +798,7 @@ class TestCriticalFilesReachASecurityDomain(unittest.TestCase):
 class TestWithDomainsSeesImporters(unittest.TestCase):
     def test_the_command_line_marks_a_domain_reached_through_an_importer(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "smart5-backend"
+            repo = Path(tmp) / "backend"
             (repo / "app" / "api" / "v1" / "endpoints").mkdir(parents=True)
             (repo / "app" / "modules" / "cycles").mkdir(parents=True)
             git(repo, "init", "-b", "main")
@@ -813,7 +813,7 @@ class TestWithDomainsSeesImporters(unittest.TestCase):
             git(repo, "add", "-A")
             git(repo, "commit", "-m", "work")
             out = subprocess.run(
-                [sys.executable, str(SCRIPTS_DIR / "classify_change.py"), "--workspace", tmp, "--repos", "smart5-backend", "--with-domains"],
+                [sys.executable, str(SCRIPTS_DIR / "classify_change.py"), "--workspace", tmp, "--repos", "backend", "--with-domains"],
                 capture_output=True, text=True, check=False,
             )
         self.assertEqual(out.returncode, 0, out.stderr)

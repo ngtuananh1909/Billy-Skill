@@ -2,7 +2,7 @@
 """Trace Epic Acceptance Criteria to tasks, code files, and automated tests.
 
 Phase 3 of /audit-epic:
-- Reads smart5-docs/specs/SPEC-<EPIC-ID>.md
+- Reads <docs_root>/specs/SPEC-<EPIC-ID>.md
 - Extracts all Acceptance Criteria (AC-xxx)
 - Maps each criterion to implementing tasks in TASKS.md and audit manifests
 - Checks for associated test files and execution records
@@ -139,7 +139,7 @@ def discover_task_tests(
     """Find test files associated with a task from audit directory or codebase."""
     tests = []
     cfg = load_project_config(workspace_root)
-    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "docs")
     audits_dir = docs_dir / "agent-work" / "audits" / task_id
 
     # Check attempt manifests and evidence
@@ -188,8 +188,8 @@ def trace_requirements(
 ) -> dict:
     epic_id = manifest.get("epic_id", "")
     cfg = load_project_config(workspace_root)
-    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
-    docs_rel = cfg.docs_root if cfg.source != "missing" and cfg.docs_root else "smart5-docs"
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "docs")
+    docs_rel = cfg.docs_root if cfg.source != "missing" and cfg.docs_root else "docs"
     task_ids = manifest.get("task_ids", [])
 
     spec_entries = manifest.get("spec_files") or [
@@ -255,7 +255,7 @@ def trace_requirements(
         if not test_cases:
             candidate_repos = [
                 r.path for r in cfg.repositories if r.role not in ("docs", "kb")
-            ] if cfg.source in ("team_yaml", "on_disk_ba") else ["smart5-backend", "smart5-AI"]
+            ] if cfg.source in ("team_yaml", "on_disk_ba") else []
             for repo in candidate_repos:
                 repo_base = workspace_root if repo in ("", ".") else (workspace_root / repo)
                 repo_tests = repo_base / "tests"

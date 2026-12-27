@@ -3,8 +3,8 @@
 
 Phase 0-1 of /audit-epic:
 - Normalizes Epic ID (e.g. e01 -> E01)
-- Verifies governing SPEC exists in smart5-docs/specs/SPEC-<EPIC-ID>.md
-- Parses all tasks declared under ## <EPIC-ID> in smart5-docs/agent-work/TASKS.md
+- Verifies governing SPEC exists in <docs_root>/specs/SPEC-<EPIC-ID>.md
+- Parses all tasks declared under ## <EPIC-ID> in <docs_root>/agent-work/TASKS.md
 - Inspects affected git repositories for branch, commit SHA, and cleanliness
 - Determines snapshot type (INTEGRATED_MAIN vs FEATURE_BRANCH)
 - Emits manifest.json
@@ -132,15 +132,7 @@ def inspect_git_repo(repo_path: Path) -> dict:
     }
 
 
-STANDARD_REPOS = (
-    "smart5-backend",
-    "smart5-frontend",
-    "smart5-gateway",
-    "smart5-AI",
-    "smart5-docs",
-    "smart5-kb",
-    "Smart5-Skill",
-)
+STANDARD_REPOS: tuple[str, ...] = ()
 SPEC_ID_RE = re.compile(r"\b(SPEC-E\d{2}(?:-[A-Z0-9-]+)?)\b")
 
 
@@ -266,7 +258,7 @@ def resolve_epic_scope(
         "auditor": {
             "name": "AuditEpicEngine",
             "version": "2.0.0",
-            "member_id": "Billy",
+            "member_id": "project-lead",
         },
         "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "snapshot_type": snapshot_type,

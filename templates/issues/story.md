@@ -6,8 +6,8 @@
 - [ ] AC-2:
 
 ## Evidence References
-- SPEC Reference: `smart5-docs/specs/SPEC-xxx.md`
-- Plan Reference: `smart5-docs/agent-work/plans/SMART5-xxx.md`
+- SPEC Reference: `<docs-repo>/specs/SPEC-xxx.md`
+- Plan Reference: `<docs-repo>/agent-work/plans/<TASK-ID>.md`
 
 ## Required Workstreams
 - [ ] Backend

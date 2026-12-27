@@ -1,4 +1,4 @@
-"""Smart5 status normalization and formatting helper.
+"""Status normalization and formatting helper.
 
 Maintains bidirectional compatibility between canonical text lifecycle states
 (e.g. 'DONE', 'IN_PROGRESS', 'READY_TO_PUBLISH') and icon-prefixed display states

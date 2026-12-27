@@ -35,95 +35,95 @@ REDACTION_PATTERNS = [
 
 GATE_TIMEOUT_SECONDS = 1800
 MANIFEST_REPOS = (
-    "smart5-backend",
-    "smart5-frontend",
-    "smart5-gateway",
-    "smart5-AI",
-    "smart5-docs",
-    "smart5-kb",
-    "Smart5-Skill",
+    "backend",
+    "frontend",
+    "gateway",
+    "ai",
+    "docs",
+    "kb",
+    "tooling",
 )
 PHASE4_GATES: tuple[dict[str, object], ...] = (
     {
         "check_id": "B1",
-        "repo": "smart5-backend",
+        "repo": "backend",
         "tool": "uv",
         "cmd": ["uv", "run", "--frozen", "ruff", "check", "."],
         "description": "Backend Ruff lint check",
     },
     {
         "check_id": "B2",
-        "repo": "smart5-backend",
+        "repo": "backend",
         "tool": "uv",
         "cmd": ["uv", "run", "--frozen", "ruff", "format", "--check", "."],
         "description": "Backend Ruff format check",
     },
     {
         "check_id": "B3",
-        "repo": "smart5-backend",
+        "repo": "backend",
         "tool": "uv",
         "cmd": ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"],
         "description": "Backend pytest suite",
     },
     {
         "check_id": "B4",
-        "repo": "smart5-backend",
+        "repo": "backend",
         "tool": "python",
         "cmd": ["__PG_TEST_RUN__"],
         "description": "Backend PostgreSQL test suite",
     },
     {
         "check_id": "F1",
-        "repo": "smart5-frontend",
+        "repo": "frontend",
         "tool": "npm",
         "cmd": ["npm", "run", "lint"],
         "description": "Frontend ESLint check",
     },
     {
         "check_id": "F2",
-        "repo": "smart5-frontend",
+        "repo": "frontend",
         "tool": "npm",
         "cmd": ["npm", "run", "typecheck"],
         "description": "Frontend TypeScript typecheck",
     },
     {
         "check_id": "F3",
-        "repo": "smart5-frontend",
+        "repo": "frontend",
         "tool": "npm",
         "cmd": ["npm", "test"],
         "description": "Frontend Vitest suite",
     },
     {
         "check_id": "F4",
-        "repo": "smart5-frontend",
+        "repo": "frontend",
         "tool": "npm",
         "cmd": ["npm", "run", "build"],
         "description": "Frontend production build",
     },
     {
         "check_id": "G1",
-        "repo": "smart5-gateway",
+        "repo": "gateway",
         "tool": "docker",
         "cmd": ["docker", "compose", "config", "--quiet"],
         "description": "Gateway Compose config validation",
     },
     {
         "check_id": "A1",
-        "repo": "smart5-AI",
+        "repo": "ai",
         "tool": "uv",
         "cmd": ["uv", "run", "--frozen", "ruff", "check", "."],
         "description": "AI service Ruff lint check",
     },
     {
         "check_id": "A2",
-        "repo": "smart5-AI",
+        "repo": "ai",
         "tool": "uv",
         "cmd": ["uv", "run", "--frozen", "ruff", "format", "--check", "."],
         "description": "AI service Ruff format check",
     },
     {
         "check_id": "A3",
-        "repo": "smart5-AI",
+        "repo": "ai",
         "tool": "uv",
         "cmd": ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"],
         "description": "AI service pytest suite",
@@ -342,7 +342,7 @@ def check_alembic_reversibility(backend_path: Path) -> dict:
 def _iter_task_manifest_repos(workspace_root: Path, task_ids: list[str]) -> list[tuple[str, str, str]]:
     """Return (repo_name, base_sha, target_sha) tuples from latest attempt manifests."""
     cfg = load_project_config(workspace_root)
-    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "smart5-docs")
+    docs_dir = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "docs")
     audits_dir = docs_dir / "agent-work" / "audits"
     entries: list[tuple[str, str, str]] = []
     for tid in task_ids:
@@ -536,13 +536,13 @@ def run_all_integration_checks(
             if (be_dir / "alembic").is_dir() or (be_dir / "alembic.ini").is_file():
                 results.append(check_alembic_reversibility(be_dir))
     else:
-        gateway_dir = workspace_root / "smart5-gateway"
+        gateway_dir = workspace_root / "gateway"
         if gateway_dir.is_dir():
             gw_compose = gateway_dir / "compose.yaml"
             if not gw_compose.is_file():
                 gw_compose = gateway_dir / "docker-compose.yml"
             results.append(check_gateway_isolation(gw_compose))
-        elif "smart5-gateway" in named_repos:
+        elif "gateway" in named_repos:
             results.append(
                 _make_record(
                     check_id="G2",
@@ -551,13 +551,14 @@ def run_all_integration_checks(
                     cwd=gateway_dir,
                     exit_code=None,
                     duration_ms=0,
-                    output_redacted="smart5-gateway repository missing from workspace",
+                    output_redacted="gateway repository missing from workspace",
                     status="NOT_RUN",
-                    reason="smart5-gateway repository missing from workspace",
+                    reason="gateway repository missing from workspace",
                 )
             )
-        backend_p = workspace_root / "smart5-backend"
-        results.append(check_alembic_reversibility(backend_p))
+        backend_p = workspace_root / "backend"
+        if backend_p.is_dir():
+            results.append(check_alembic_reversibility(backend_p))
 
     # 3. AI Attribution Check (H1)
     effective_since = resolve_attribution_since(workspace_root, task_ids, override_since=since)
@@ -574,23 +575,40 @@ def run_all_integration_checks(
                 dynamic_gates.append({
                     "check_id": f"G-{idx_repo + 1}-{idx_gate}",
                     "repo": rcfg.path,
+                    "repo_name": rcfg.name,
                     "tool": parts[0],
                     "cmd": parts,
                     "description": f"{rcfg.name}: {cmd_str}",
                 })
-        gates_to_run: tuple[dict[str, object], ...] = tuple(dynamic_gates)
+        if dynamic_gates:
+            gates_to_run: tuple[dict[str, object], ...] = tuple(dynamic_gates)
+        else:
+            role_gates: list[dict[str, object]] = []
+            for gate in PHASE4_GATES:
+                role = str(gate["repo"])
+                matched = cfg.repos_for_role(role)
+                if not matched:
+                    continue
+                for rcfg in matched:
+                    role_gates.append({
+                        **gate,
+                        "repo": rcfg.path,
+                        "repo_name": rcfg.name,
+                    })
+            gates_to_run = tuple(role_gates)
     else:
         gates_to_run = PHASE4_GATES
 
     for gate in gates_to_run:
         check_id = str(gate["check_id"])
-        repo_name = str(gate["repo"])
+        repo_path_str = str(gate["repo"])
+        repo_name = str(gate.get("repo_name") or repo_path_str)
         tool = str(gate["tool"])
         desc = str(gate["description"])
-        repo_dir = workspace_root if repo_name in ("", ".") else (workspace_root / repo_name)
+        repo_dir = workspace_root if repo_path_str in ("", ".") else (workspace_root / repo_path_str)
 
         if not repo_dir.is_dir():
-            if repo_name in named_repos:
+            if repo_name in named_repos or repo_path_str in named_repos:
                 results.append(
                     _make_record(
                         check_id=check_id,

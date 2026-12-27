@@ -52,10 +52,26 @@ class ReviewFixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ws = Path(self.tmp.name) / "workspace"
-        self.reviews = self.ws / "smart5-docs" / "agent-work" / "reviews"
+        (self.ws / ".agent").mkdir(parents=True)
+        (self.ws / ".agent" / "team.yaml").write_text(
+            "project_name: Acme\n"
+            "project_slug: acme\n"
+            "topology: multi-repo\n"
+            "docs_root: acme-docs\n"
+            "kb_root: acme-kb\n"
+            "repositories:\n"
+            "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+            "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+            "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+            "  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n"
+            "  - name: acme-ai\n    path: acme-ai\n    role: ai\n"
+            "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n",
+            encoding="utf-8",
+        )
+        self.reviews = self.ws / "acme-docs" / "agent-work" / "reviews"
         self.reviews.mkdir(parents=True)
-        (self.ws / "smart5-docs" / "agent-work" / "plans").mkdir(parents=True)
-        self.backend = self.ws / "smart5-backend"
+        (self.ws / "acme-docs" / "agent-work" / "plans").mkdir(parents=True)
+        self.backend = self.ws / "acme-backend"
         init_repo(self.backend)
         self.out = Path(self.tmp.name) / "out"
         self.out.mkdir()
@@ -84,9 +100,9 @@ class ReviewFixture(unittest.TestCase):
     def classification(self, value="MEDIUM") -> str:
         return self.json_file("classification.json", {"classification": value, "audit_depth": "MEDIUM", "requires_pg_evidence": False, "risk_signals": []})
 
-    def current_fingerprint(self, repos=("smart5-backend",)) -> str:
+    def current_fingerprint(self, repos=("acme-backend",)) -> str:
         changes, _lines, _warnings = tr.collect_review_changes(self.ws, list(repos))
-        return tr.combined_fingerprint(self.ws, tr.files_by_repo(changes))
+        return tr.combined_fingerprint(self.ws, tr.files_by_repo(changes, docs_repo="acme-docs"))
 
     def semantic(self, **overrides) -> str:
         payload = {
@@ -103,7 +119,7 @@ class ReviewFixture(unittest.TestCase):
         return self.json_file("semantic.json", payload)
 
     def evaluate(self, *extra: str, classification="MEDIUM", with_classification=True):
-        args = ["--action", "evaluate", "--repos", "smart5-backend", "--plan-sha256", PLAN_SHA]
+        args = ["--action", "evaluate", "--repos", "acme-backend", "--plan-sha256", PLAN_SHA]
         if with_classification:
             args += ["--classification-json", self.classification(classification)]
         return self.run_cli(*args, *extra)
@@ -116,27 +132,27 @@ class TestChangeCollection(ReviewFixture):
     def test_committed_work_is_reviewed_not_ignored(self):
         """The E03-008 review listed '(No uncommitted changes detected)' after the work was committed."""
         self.commit_work({"app/modules/cycles/service.py": "def add(a: int, b: int) -> int:\n    return a + b\n"})
-        files, _diff = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
-        self.assertEqual(files["smart5-backend"], ["app/modules/cycles/service.py"])
+        files, _diff = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
+        self.assertEqual(files["acme-backend"], ["app/modules/cycles/service.py"])
 
     def test_committed_and_uncommitted_work_are_both_listed(self):
         self.commit_work({"app/a.py": "a = 1\n"})
         write(self.backend, "app/b.py", "b = 2\n")
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
-        self.assertEqual(sorted(files["smart5-backend"]), ["app/a.py", "app/b.py"])
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
+        self.assertEqual(sorted(files["acme-backend"]), ["app/a.py", "app/b.py"])
 
     def test_deleted_files_are_not_scanned_but_are_listed(self):
         git(self.backend, "switch", "-c", "task")
         git(self.backend, "rm", "-q", "README.md")
         git(self.backend, "commit", "-m", "remove")
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
-        self.assertEqual(files["smart5-backend"], ["README.md"])
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
+        self.assertEqual(files["acme-backend"], ["README.md"])
         self.assertEqual(tr.scan_craftsmanship_violations(self.ws, files), [])
 
     def test_unicode_and_space_paths_survive(self):
         self.commit_work({"app/Tiếng Việt (1).py": "x = 1\n"})
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
-        self.assertEqual(files["smart5-backend"], ["app/Tiếng Việt (1).py"])
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
+        self.assertEqual(files["acme-backend"], ["app/Tiếng Việt (1).py"])
 
     def test_renamed_file_is_one_entry_with_its_new_path(self):
         write(self.backend, "app/old.py", "x = 1\n" * 40)
@@ -145,18 +161,18 @@ class TestChangeCollection(ReviewFixture):
         git(self.backend, "switch", "-c", "task")
         git(self.backend, "mv", "app/old.py", "app/new.py")
         git(self.backend, "commit", "-m", "rename")
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
-        self.assertEqual(files["smart5-backend"], ["app/new.py"])
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
+        self.assertEqual(files["acme-backend"], ["app/new.py"])
 
     def test_committed_violation_is_found_by_the_scan(self):
         self.commit_work({"app/modules/x.py": "def f(a: Any) -> Any:\n    return a\n"})
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
         rules = {f["rule"] for f in tr.scan_craftsmanship_violations(self.ws, files)}
         self.assertIn("STRICT_TYPING_NO_ANY", rules)
 
     def test_repository_that_is_not_a_git_repo_is_skipped(self):
-        (self.ws / "smart5-frontend").mkdir()
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-frontend"])
+        (self.ws / "acme-frontend").mkdir()
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-frontend"])
         self.assertEqual(files, {})
 
 
@@ -164,9 +180,9 @@ class TestAttributionRegex(unittest.TestCase):
     def scan(self, text: str) -> list[dict]:
         with tempfile.TemporaryDirectory() as tmp:
             ws_root = Path(tmp)
-            (ws_root / "smart5-docs").mkdir()
-            (ws_root / "smart5-docs" / "note.md").write_text(text, encoding="utf-8")
-            return tr.scan_craftsmanship_violations(ws_root, {"smart5-docs": ["note.md"]})
+            (ws_root / "acme-docs").mkdir()
+            (ws_root / "acme-docs" / "note.md").write_text(text, encoding="utf-8")
+            return tr.scan_craftsmanship_violations(ws_root, {"acme-docs": ["note.md"]})
 
     def test_attribution_phrases_are_found(self):
         # Built at run time so this file does not itself contain attribution text.
@@ -268,7 +284,7 @@ class TestFailClosed(ReviewFixture):
     def test_classification_json_without_a_valid_class_exits_two(self):
         self.commit_work({"app/modules/clean.py": "x = 1\n"})
         bad = self.json_file("c.json", {"classification": "SUPER"})
-        result = self.run_cli("--action", "evaluate", "--repos", "smart5-backend", "--classification-json", bad)
+        result = self.run_cli("--action", "evaluate", "--repos", "acme-backend", "--classification-json", bad)
         self.assertEqual(result.returncode, 2)
 
     def test_no_changed_files_exits_two(self):
@@ -353,7 +369,7 @@ class TestSidecar(ReviewFixture):
         head = self.commit_work({"app/modules/clean.py": "x = 1\n", "app/modules/other.py": "y = 2\n"})
         self.assertEqual(self.evaluate().returncode, 0)
         data = self.sidecar()
-        repo = data["repositories"]["smart5-backend"]
+        repo = data["repositories"]["acme-backend"]
         self.assertEqual(data["task_id"], TASK)
         self.assertEqual(data["plan_sha256"], PLAN_SHA)
         self.assertEqual(data["classification"], "MEDIUM")
@@ -367,7 +383,7 @@ class TestSidecar(ReviewFixture):
         git(self.backend, "switch", "-c", "task")
         write(self.backend, "app/modules/clean.py", "x = 1\n")
         self.assertEqual(self.evaluate().returncode, 0)
-        before = self.sidecar()["repositories"]["smart5-backend"]
+        before = self.sidecar()["repositories"]["acme-backend"]
         git(self.backend, "add", "-A")
         git(self.backend, "commit", "-m", "work")
         self.assertEqual(before["content_fingerprint"], ws.content_fingerprint(self.backend, before["files"], rev="HEAD"))
@@ -375,7 +391,7 @@ class TestSidecar(ReviewFixture):
     def test_fingerprint_changes_when_the_code_is_edited_after_the_review(self):
         self.commit_work({"app/modules/clean.py": "x = 1\n"})
         self.evaluate()
-        recorded = self.sidecar()["repositories"]["smart5-backend"]
+        recorded = self.sidecar()["repositories"]["acme-backend"]
         write(self.backend, "app/modules/clean.py", "x = 2\n")
         git(self.backend, "add", "-A")
         git(self.backend, "commit", "-m", "late edit")
@@ -420,7 +436,7 @@ class TestSidecar(ReviewFixture):
 
     def test_a_semantic_review_with_the_matching_fingerprint_is_accepted(self):
         self.commit_work({"app/modules/clean.py": "x = 1\n"})
-        files, _ = tr.get_affected_files_and_diff(self.ws, ["smart5-backend"])
+        files, _ = tr.get_affected_files_and_diff(self.ws, ["acme-backend"])
         fingerprint = tr.combined_fingerprint(self.ws, files)
         result = self.evaluate("--semantic-review-json", self.semantic(content_fingerprint=fingerprint), classification="HEAVY")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -429,14 +445,14 @@ class TestSidecar(ReviewFixture):
 class TestOtherActions(ReviewFixture):
     def test_diff_action_lists_committed_files_and_prints_the_diff(self):
         self.commit_work({"app/modules/clean.py": "x = 1\n"})
-        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        result = self.run_cli("--action", "diff", "--repos", "acme-backend")
         self.assertEqual(result.returncode, 0)
         self.assertIn("app/modules/clean.py", result.stdout)
         self.assertIn("+x = 1", result.stdout)
 
     def test_preflight_action_still_exits_one_on_a_violation_and_writes_nothing(self):
         self.commit_work({"app/modules/x.py": "def f(a: Any):\n    return a\n"})
-        result = self.run_cli("--action", "preflight", "--repos", "smart5-backend")
+        result = self.run_cli("--action", "preflight", "--repos", "acme-backend")
         self.assertEqual(result.returncode, 1)
         self.assertIn("STRICT_TYPING_NO_ANY", result.stdout)
         self.assertFalse((self.reviews / TASK).exists())
@@ -471,13 +487,13 @@ class TestReviewHardening(ReviewFixture):
 
     def test_the_diff_action_prints_the_fingerprint_a_reviewer_must_echo(self):
         self.commit_work(self.CODE)
-        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        result = self.run_cli("--action", "diff", "--repos", "acme-backend")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"Content fingerprint: {self.current_fingerprint()}", result.stdout)
 
     def test_the_class_in_the_plan_header_counts_even_when_the_classification_file_is_lower(self):
         self.commit_work(self.CODE)
-        (self.ws / "smart5-docs" / "agent-work" / "plans" / f"{TASK}.md").write_text(
+        (self.ws / "acme-docs" / "agent-work" / "plans" / f"{TASK}.md").write_text(
             f"---\ntask_id: {TASK}\nclassification: HEAVY\n---\n# plan\n", encoding="utf-8"
         )
         result = self.evaluate(classification="MEDIUM")
@@ -488,15 +504,15 @@ class TestReviewHardening(ReviewFixture):
     def test_a_misspelled_repository_exits_two_instead_of_approving_a_subset(self):
         self.commit_work(self.CODE)
         result = self.run_cli(
-            "--action", "evaluate", "--repos", "smart5-backend", "smart5-frntend", "--plan-sha256", PLAN_SHA,
+            "--action", "evaluate", "--repos", "acme-backend", "acme-frntend", "--plan-sha256", PLAN_SHA,
             "--classification-json", self.classification("MEDIUM"),
         )
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("smart5-frntend", result.stderr)
+        self.assertIn("acme-frntend", result.stderr)
         self.assertFalse((self.reviews / TASK).exists())
 
     def test_without_repos_the_repositories_come_from_the_ledger_row(self):
-        docs = self.ws / "smart5-docs"
+        docs = self.ws / "acme-docs"
         (docs / "agent-work" / "TASKS.md").write_text(
             "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
@@ -507,7 +523,7 @@ class TestReviewHardening(ReviewFixture):
         self.commit_work(self.CODE)
         result = self.run_cli("--action", "evaluate", "--plan-sha256", PLAN_SHA, "--classification-json", self.classification("MEDIUM"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("smart5-backend", self.sidecar()["repositories"])
+        self.assertIn("acme-backend", self.sidecar()["repositories"])
 
     def test_without_repos_and_without_a_ledger_row_the_command_asks_for_them(self):
         self.commit_work(self.CODE)
@@ -542,7 +558,7 @@ class TestReviewHardening(ReviewFixture):
         data = self.sidecar()
         for key in ("task_id", "attempt", "target_repositories", "reviewer", "timestamp_utc", "verdict", "findings", "summary"):
             self.assertIn(key, data)
-        self.assertEqual(data["target_repositories"], ["smart5-backend"])
+        self.assertEqual(data["target_repositories"], ["acme-backend"])
         for finding in data["findings"]:
             for key in ("id", "severity", "domain", "location", "description", "status"):
                 self.assertIn(key, finding)
@@ -551,15 +567,15 @@ class TestReviewHardening(ReviewFixture):
         self.commit_work({"app/api/v1/endpoints/x.py": "def f(session):\n    return session.execute('x')\n"})
         self.evaluate()
         finding = next(f for f in self.sidecar()["findings"] if f.get("rule") == "BACKEND_LAYERING")
-        self.assertEqual(finding["location"], "smart5-backend:app/api/v1/endpoints/x.py:2")
+        self.assertEqual(finding["location"], "acme-backend:app/api/v1/endpoints/x.py:2")
 
 
 class TestAttributionInDocuments(unittest.TestCase):
     def scan(self, rel, text):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "smart5-docs"
+            repo = Path(tmp) / "acme-docs"
             write(repo, rel, text)
-            return tr.scan_craftsmanship_violations(Path(tmp), {"smart5-docs": [rel]})
+            return tr.scan_craftsmanship_violations(Path(tmp), {"acme-docs": [rel]})
 
     def phrase(self, *parts):
         return " ".join(parts)
@@ -580,7 +596,7 @@ class TestDiffActionContent(ReviewFixture):
     def test_untracked_files_are_shown_with_their_content(self):
         self.commit_work({"app/a.py": "a = 1\n"})
         write(self.backend, "app/untracked.py", "secret_marker = 42\n")
-        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        result = self.run_cli("--action", "diff", "--repos", "acme-backend")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("secret_marker = 42", result.stdout)
 
@@ -588,7 +604,7 @@ class TestDiffActionContent(ReviewFixture):
         self.commit_work({"app/a.py": "a = 1\n"})
         (self.backend / "app" / "legacy.txt").write_bytes(b"caf\xe9 au lait\n")
         git(self.backend, "add", "app/legacy.txt")
-        result = self.run_cli("--action", "diff", "--repos", "smart5-backend")
+        result = self.run_cli("--action", "diff", "--repos", "acme-backend")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("au lait", result.stdout)
 
@@ -596,8 +612,8 @@ class TestDiffActionContent(ReviewFixture):
 class TestAttributionScannerRound2(unittest.TestCase):
     def scan(self, rel, text):
         with tempfile.TemporaryDirectory() as tmp:
-            write(Path(tmp) / "smart5-docs", rel, text)
-            return tr.scan_craftsmanship_violations(Path(tmp), {"smart5-docs": [rel]})
+            write(Path(tmp) / "acme-docs", rel, text)
+            return tr.scan_craftsmanship_violations(Path(tmp), {"acme-docs": [rel]})
 
     @staticmethod
     def phrase(*parts):
@@ -650,8 +666,8 @@ class TestReviewerInputRound2(ReviewFixture):
 class TestScannerQuotingRound3(unittest.TestCase):
     def scan(self, text):
         with tempfile.TemporaryDirectory() as tmp:
-            write(Path(tmp) / "smart5-docs", "POLICY.md", text)
-            return tr.scan_craftsmanship_violations(Path(tmp), {"smart5-docs": ["POLICY.md"]})
+            write(Path(tmp) / "acme-docs", "POLICY.md", text)
+            return tr.scan_craftsmanship_violations(Path(tmp), {"acme-docs": ["POLICY.md"]})
 
     @staticmethod
     def phrase(*parts):
@@ -781,7 +797,7 @@ class TestWriteFailureRound3(ReviewFixture):
         blocker = self.out / "reviews-is-a-file"
         blocker.write_text("not a directory", encoding="utf-8")
         result = self.run_cli(
-            "--action", "evaluate", "--repos", "smart5-backend", "--plan-sha256", PLAN_SHA,
+            "--action", "evaluate", "--repos", "acme-backend", "--plan-sha256", PLAN_SHA,
             "--classification-json", self.classification("MEDIUM"), "--reviews-dir", str(blocker),
         )
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
@@ -795,8 +811,8 @@ class TestGovernanceLedgers(ReviewFixture):
     NEXT_RECORD = "### DEC-AW-002 — Next\n- **Decision**: next.\n"
 
     def docs_repo(self, main_files: dict[str, str]) -> Path:
-        """smart5-docs with `main_files` on main and a checked-out task branch."""
-        docs = self.ws / "smart5-docs"
+        """acme-docs with `main_files` on main and a checked-out task branch."""
+        docs = self.ws / "acme-docs"
         for rel, content in main_files.items():
             write(docs, rel, content)
         init_repo(docs)
@@ -823,31 +839,31 @@ class TestGovernanceLedgers(ReviewFixture):
         ]
         for path in generated:
             with self.subTest(path=path):
-                self.assertTrue(ws.is_generated_record("smart5-docs", path))
-                self.assertFalse(ws.is_governance_ledger("smart5-docs", path))
+                self.assertTrue(ws.is_generated_record("acme-docs", path, docs_repo="acme-docs"))
+                self.assertFalse(ws.is_governance_ledger("acme-docs", path, docs_repo="acme-docs"))
         for name in ("DECISIONS", "TASKS", "TRACEABILITY", "QUESTIONS"):
             with self.subTest(ledger=name):
-                self.assertTrue(ws.is_governance_ledger("smart5-docs", f"agent-work/{name}.md"))
-                self.assertFalse(ws.is_generated_record("smart5-docs", f"agent-work/{name}.md"))
+                self.assertTrue(ws.is_governance_ledger("acme-docs", f"agent-work/{name}.md", docs_repo="acme-docs"))
+                self.assertFalse(ws.is_generated_record("acme-docs", f"agent-work/{name}.md", docs_repo="acme-docs"))
         for path in ("agent-work/GOAL.md", "agent-work/uat/E03.md", "README.md"):
             with self.subTest(ordinary=path):
-                self.assertFalse(ws.is_generated_record("smart5-docs", path))
-                self.assertFalse(ws.is_governance_ledger("smart5-docs", path))
-        self.assertFalse(ws.is_governance_ledger("smart5-backend", "agent-work/DECISIONS.md"))
-        self.assertFalse(ws.is_generated_record("smart5-backend", "agent-work/audits/x.md"))
+                self.assertFalse(ws.is_generated_record("acme-docs", path, docs_repo="acme-docs"))
+                self.assertFalse(ws.is_governance_ledger("acme-docs", path, docs_repo="acme-docs"))
+        self.assertFalse(ws.is_governance_ledger("acme-backend", "agent-work/DECISIONS.md", docs_repo="acme-docs"))
+        self.assertFalse(ws.is_generated_record("acme-backend", "agent-work/audits/x.md", docs_repo="acme-docs"))
 
     def test_a_docs_only_decisions_change_is_reviewed(self):
         """TASK-E03-011-F02: a change to DECISIONS.md alone exited 2 with 'no changed files'."""
         docs = self.docs_repo({"agent-work/DECISIONS.md": self.BASE_DECISIONS})
         self.commit_docs(docs, {"agent-work/DECISIONS.md": self.BASE_DECISIONS + self.NEXT_RECORD})
-        result = self.evaluate_repos("smart5-docs")
+        result = self.evaluate_repos("acme-docs")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("APPROVED_TO_COMMIT", result.stdout)
-        info = self.sidecar()["repositories"]["smart5-docs"]
+        info = self.sidecar()["repositories"]["acme-docs"]
         self.assertEqual(info["ledger_files"], ["agent-work/DECISIONS.md"])
         self.assertEqual(info["files"], [])
         self.assertIn("agent-work/DECISIONS.md", (self.reviews / TASK / "review-attempt-001.md").read_text(encoding="utf-8"))
-        diff = self.run_cli("--action", "diff", "--repos", "smart5-docs")
+        diff = self.run_cli("--action", "diff", "--repos", "acme-docs")
         self.assertEqual(diff.returncode, 0, diff.stderr)
         self.assertIn("agent-work/DECISIONS.md", diff.stdout)
         self.assertIn("+### DEC-AW-002", diff.stdout)
@@ -857,17 +873,17 @@ class TestGovernanceLedgers(ReviewFixture):
         self.commit_work({"app/modules/clean.py": "x = 1\n"})
         docs = self.docs_repo({"agent-work/DECISIONS.md": self.BASE_DECISIONS, "agent-work/TASKS.md": "| Task |\n"})
         self.commit_docs(docs, {"agent-work/DECISIONS.md": self.BASE_DECISIONS + self.NEXT_RECORD, "agent-work/TASKS.md": "| Task | claimed |\n"})
-        result = self.evaluate_repos("smart5-backend", "smart5-docs", classification="MEDIUM")
+        result = self.evaluate_repos("acme-backend", "acme-docs", classification="MEDIUM")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         data = self.sidecar()
-        docs_info = data["repositories"]["smart5-docs"]
+        docs_info = data["repositories"]["acme-docs"]
         self.assertEqual(docs_info["files"], [])
         self.assertEqual(docs_info["ledger_files"], ["agent-work/DECISIONS.md", "agent-work/TASKS.md"])
-        backend_files = data["repositories"]["smart5-backend"]["files"]
-        self.assertEqual(data["combined_fingerprint"], tr.combined_fingerprint(self.ws, {"smart5-backend": backend_files}))
+        backend_files = data["repositories"]["acme-backend"]["files"]
+        self.assertEqual(data["combined_fingerprint"], tr.combined_fingerprint(self.ws, {"acme-backend": backend_files}))
         self.commit_docs(docs, {"agent-work/TASKS.md": "| Task | IMPLEMENTED_AWAITING_AUDIT |\n"})
         self.assertEqual(docs_info["content_fingerprint"], ws.content_fingerprint(docs, docs_info["files"], rev="HEAD"))
-        self.assertEqual(self.current_fingerprint(("smart5-backend", "smart5-docs")), data["combined_fingerprint"])
+        self.assertEqual(self.current_fingerprint(("acme-backend", "acme-docs")), data["combined_fingerprint"])
 
     def test_only_added_ledger_lines_are_scanned(self):
         """An old ledger line may quote anything; only the lines this task adds are the task's text."""
@@ -876,12 +892,12 @@ class TestGovernanceLedgers(ReviewFixture):
         docs = self.docs_repo({"agent-work/DECISIONS.md": old})
         clean_text = old + self.NEXT_RECORD
         self.commit_docs(docs, {"agent-work/DECISIONS.md": clean_text})
-        clean = self.evaluate_repos("smart5-docs")
+        clean = self.evaluate_repos("acme-docs")
         self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
         self.assertNotIn("NO_AI_ATTRIBUTION", clean.stdout)
         flagged_text = clean_text + "\n### DEC-AW-003 — Claim\n" + claim
         self.commit_docs(docs, {"agent-work/DECISIONS.md": flagged_text})
-        flagged = self.evaluate_repos("smart5-docs")
+        flagged = self.evaluate_repos("acme-docs")
         self.assertEqual(flagged.returncode, 1, flagged.stdout + flagged.stderr)
         findings = [f for f in self.sidecar(2)["findings"] if f.get("rule") == "NO_AI_ATTRIBUTION"]
         self.assertEqual([(f["file"], f["line"]) for f in findings], [("agent-work/DECISIONS.md", len(flagged_text.splitlines()))])
@@ -889,9 +905,9 @@ class TestGovernanceLedgers(ReviewFixture):
     def test_generated_records_stay_excluded(self):
         docs = self.docs_repo({})
         self.commit_docs(docs, {f"agent-work/{folder}/sample/record.md": "record\n" for folder in ("audits", "reviews", "plans", "epic-audits", "evidence")})
-        changes, _lines, _warnings = tr.collect_review_changes(self.ws, ["smart5-docs"])
+        changes, _lines, _warnings = tr.collect_review_changes(self.ws, ["acme-docs"])
         self.assertEqual(changes, [])
-        result = self.evaluate_repos("smart5-docs")
+        result = self.evaluate_repos("acme-docs")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("no changed files", result.stderr)
 

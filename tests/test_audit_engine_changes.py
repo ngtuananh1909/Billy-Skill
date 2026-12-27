@@ -31,7 +31,20 @@ from validate_audit_evidence import ALL_22_DOMAINS, validate_evidence  # noqa: E
 import verify_task_ledger as vtl  # noqa: E402
 from workspace_state import Change, is_preexisting  # noqa: E402
 
-BE, FE = "smart5-backend", "smart5-frontend"
+BE, FE = "acme-backend", "acme-frontend"
+TEST_TEAM_YAML = (
+    "project_name: Acme\n"
+    "project_slug: acme\n"
+    "topology: multi-repo\n"
+    "docs_root: acme-docs\n"
+    "kb_root: acme-kb\n"
+    "repositories:\n"
+    "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+    "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+    "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+    "  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n"
+    "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n"
+)
 
 
 def git(repo: Path, *args: str) -> str:
@@ -72,7 +85,7 @@ def full_coverage(overrides: dict | None = None) -> list[dict]:
     for domain in ALL_22_DOMAINS:
         record = {"type": "domain_coverage", "domain": domain, "status": "N/A", "applicability_reason": f"AUTO: not touched [{domain[:3].upper()}]", "auto_generated": True}
         if domain == "Requirements, Traceability & KB Drift":
-            record = {"type": "domain_coverage", "domain": domain, "status": "COVERED", "evidence_refs": ["smart5-backend:app/x.py:1"]}
+            record = {"type": "domain_coverage", "domain": domain, "status": "COVERED", "evidence_refs": ["acme-backend:app/x.py:1"]}
         record.update((overrides or {}).get(domain, {}))
         records.append(record)
     return records
@@ -83,6 +96,8 @@ class TestDependencyCone(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ws = Path(self.tmp.name)
+        (self.ws / ".agent").mkdir(parents=True, exist_ok=True)
+        (self.ws / ".agent" / "team.yaml").write_text(TEST_TEAM_YAML, encoding="utf-8")
         make_repo(
             self.ws / BE,
             {
@@ -160,7 +175,7 @@ class TestDependencyCone(unittest.TestCase):
         self.assertIn(f"{BE}:app/modules/users/other.py", cone["consumers"])
 
     def test_missing_repository_gives_empty_lists_without_raising(self):
-        cone = cc.dependency_cone(self.ws, [Change("smart5-missing", "app/x.py", "M")])
+        cone = cc.dependency_cone(self.ws, [Change("acme-missing", "app/x.py", "M")])
         self.assertEqual(cone["consumers"], [])
 
     def test_result_is_stable_and_json_serialisable(self):
@@ -178,7 +193,9 @@ class ScopeFixture(unittest.TestCase):
         self.ws = Path(self.tmp.name) / "ws"
 
     def build(self, repo_cell="Backend", plan_header="MEDIUM", branch_files=None, spec_cell="—", base_files=None) -> Path:
-        docs = self.ws / "smart5-docs"
+        (self.ws / ".agent").mkdir(parents=True, exist_ok=True)
+        (self.ws / ".agent" / "team.yaml").write_text(TEST_TEAM_YAML, encoding="utf-8")
+        docs = self.ws / "acme-docs"
         plan = f"---\ntask_id: {self.TASK}\nclassification: {plan_header}\n---\n# plan\n" if plan_header else "# plan\n"
         make_repo(
             docs,
@@ -191,7 +208,7 @@ class ScopeFixture(unittest.TestCase):
                 "agent-work/DECISIONS.md": "# DECISIONS\n",
             },
         )
-        for name in ("smart5-backend", "smart5-frontend", "smart5-kb", "Smart5-Skill"):
+        for name in ("acme-backend", "acme-frontend", "acme-kb", "Billy-Skill"):
             make_repo(self.ws / name, {"README.md": "base\n", **(base_files or {}).get(name, {})})
         if branch_files:
             for name, files in branch_files.items():
@@ -298,8 +315,8 @@ class TestSeedEvidence(ScopeFixture):
         manifest = resolve_scope(self.ws, self.TASK)
         records = [json.loads(line) for line in seed.read_text(encoding="utf-8").splitlines()]
         for domain in (d["domain"] for d in manifest["domain_applicability"] if d["applies"]):
-            records.append({"type": "domain_coverage", "domain": domain, "status": "COVERED", "evidence_refs": ["smart5-backend:alembic/versions/0010_x.py:1"]})
-        manifest["repositories"] = {name: info for name, info in manifest["repositories"].items() if name != "smart5-docs"} or manifest["repositories"]
+            records.append({"type": "domain_coverage", "domain": domain, "status": "COVERED", "evidence_refs": ["acme-backend:alembic/versions/0010_x.py:1"]})
+        manifest["repositories"] = {name: info for name, info in manifest["repositories"].items() if name != "acme-docs"} or manifest["repositories"]
         ok, errors = validate_evidence(manifest, records, [])
         self.assertTrue(ok, errors)
 
@@ -326,7 +343,7 @@ class TestValidatorRules(unittest.TestCase):
         }
 
     def records(self, **overrides):
-        base = full_coverage({d: {"status": "COVERED", "evidence_refs": ["smart5-backend:alembic/versions/x.py:1"], "applicability_reason": ""} for d in ["Database & Migrations"]})
+        base = full_coverage({d: {"status": "COVERED", "evidence_refs": ["acme-backend:alembic/versions/x.py:1"], "applicability_reason": ""} for d in ["Database & Migrations"]})
         for record in base:
             record.update(overrides.get(record["domain"], {}))
         return base
@@ -419,7 +436,7 @@ class RunnerFixture(unittest.TestCase):
             "is_eligible": True,
             "classification": "HEAVY",
             "audit_depth": "HIGH",
-            "repositories": {BE: {"path": "../smart5-backend", "target_sha": "fedcba987654", "dirty": False}},
+            "repositories": {BE: {"path": "../acme-backend", "target_sha": "fedcba987654", "dirty": False}},
             "domain_applicability": [{"domain": d, "applies": d == "Requirements, Traceability & KB Drift", "reason": "x"} for d in ALL_22_DOMAINS],
         }
         manifest.update(extra)
@@ -720,7 +737,9 @@ class LedgerFixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.ws = Path(self.tmp.name)
-        self.docs = self.ws / "smart5-docs"
+        (self.ws / ".agent").mkdir(parents=True, exist_ok=True)
+        (self.ws / ".agent" / "team.yaml").write_text(TEST_TEAM_YAML, encoding="utf-8")
+        self.docs = self.ws / "acme-docs"
         (self.docs / "agent-work" / "audits").mkdir(parents=True)
 
     def ledger_row(self, repo_cell, status="✅ DONE", evidence="—"):
@@ -749,29 +768,29 @@ class LedgerFixture(unittest.TestCase):
 
 class TestLedgerRepository(LedgerFixture):
     def test_a_tooling_task_is_checked_in_the_skill_repository_not_the_backend(self):
-        sha = make_repo(self.ws / "Smart5-Skill", {"README.md": "x\n"})
+        sha = make_repo(self.ws / "Billy-Skill", {"README.md": "x\n"})
         docs_sha = make_repo(self.docs, {"README.md": "docs\n"})
-        self.ledger_row("Tooling (Smart5-Skill)")
-        self.audit({"Smart5-Skill": {"target_sha": sha}, "smart5-docs": {"target_sha": docs_sha}})
+        self.ledger_row("Tooling (Billy-Skill)")
+        self.audit({"Billy-Skill": {"target_sha": sha}, "acme-docs": {"target_sha": docs_sha}})
         self.assertTrue(self.ledger()["commit_in_target_history"])
 
     def test_the_sha_is_checked_in_the_repository_the_audit_manifest_names(self):
-        sha = make_repo(self.ws / "smart5-kb", {"README.md": "x\n"})
-        self.ledger_row("KB (smart5-kb)")
-        self.audit({"smart5-kb": {"target_sha": sha}})
+        sha = make_repo(self.ws / "acme-kb", {"README.md": "x\n"})
+        self.ledger_row("KB (acme-kb)")
+        self.audit({"acme-kb": {"target_sha": sha}})
         self.assertTrue(self.ledger()["commit_in_target_history"])
 
     def test_an_evidence_sha_without_an_audit_is_resolved_through_the_ledger_cell(self):
-        sha = make_repo(self.ws / "Smart5-Skill", {"README.md": "x\n"})
-        self.ledger_row("Tooling (Smart5-Skill)", status="🚀 READY_TO_PUBLISH", evidence=f"skill={sha[:7]}")
+        sha = make_repo(self.ws / "Billy-Skill", {"README.md": "x\n"})
+        self.ledger_row("Tooling (Billy-Skill)", status="🚀 READY_TO_PUBLISH", evidence=f"skill={sha[:7]}")
         self.assertTrue(self.ledger()["commit_in_target_history"])
 
 
 class TestLedgerVerdictCounts(LedgerFixture):
     def completed(self, verdict):
-        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        sha = make_repo(self.ws / "acme-backend", {"README.md": "x\n"})
         self.ledger_row("Backend")
-        self.audit({"smart5-backend": {"target_sha": sha}}, verdict=verdict)
+        self.audit({"acme-backend": {"target_sha": sha}}, verdict=verdict)
         return vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks_summary"]["completed"]
 
     def test_a_done_task_whose_latest_attempt_failed_is_not_completed(self):
@@ -784,22 +803,22 @@ class TestLedgerVerdictCounts(LedgerFixture):
         self.assertEqual(self.completed("PASS_WITH_WARNINGS"), 1)
 
     def test_an_attempt_that_skipped_the_preflight_does_not_count(self):
-        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        sha = make_repo(self.ws / "acme-backend", {"README.md": "x\n"})
         self.ledger_row("Backend")
-        self.audit({"smart5-backend": {"target_sha": sha}}, verdict="PASS", preflight="SKIPPED_NO_WORKSPACE")
+        self.audit({"acme-backend": {"target_sha": sha}}, verdict="PASS", preflight="SKIPPED_NO_WORKSPACE")
         summary = vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks_summary"]
         self.assertEqual((summary["completed"], summary["incomplete"]), (0, 1))
 
     def test_an_attempt_that_passed_the_preflight_counts(self):
-        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        sha = make_repo(self.ws / "acme-backend", {"README.md": "x\n"})
         self.ledger_row("Backend")
-        self.audit({"smart5-backend": {"target_sha": sha}}, verdict="PASS", preflight="PASS")
+        self.audit({"acme-backend": {"target_sha": sha}}, verdict="PASS", preflight="PASS")
         self.assertEqual(vtl.verify_task_ledger(self.ws, {"epic_id": "E00", "task_ids": [self.TASK]})["tasks_summary"]["completed"], 1)
 
     def tearDown_ws(self):
         import shutil
 
-        shutil.rmtree(self.ws / "smart5-backend", ignore_errors=True)
+        shutil.rmtree(self.ws / "acme-backend", ignore_errors=True)
         shutil.rmtree(self.docs / "agent-work" / "audits" / self.TASK, ignore_errors=True)
 
 
@@ -876,9 +895,9 @@ class TestStandaloneCommandsFailClosed(RunnerFixture):
 
 class TestLedgerExplainsIncompleteTasks(LedgerFixture):
     def reason(self, **audit_kwargs):
-        sha = make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        sha = make_repo(self.ws / "acme-backend", {"README.md": "x\n"})
         self.ledger_row("Backend")
-        self.audit({"smart5-backend": {"target_sha": sha}}, **audit_kwargs)
+        self.audit({"acme-backend": {"target_sha": sha}}, **audit_kwargs)
         return self.ledger()
 
     def test_a_failed_latest_attempt_is_named(self):
@@ -919,20 +938,20 @@ class TestRound3Fixes(RunnerFixture):
         argv = [
             "audit_runner.py", "--task-id", "TASK-TEST-009", "--commit-sha", "fedcba987654", "--audits-dir", str(self.audits),
             "--manifest-file", str(self.ws / "manifest.json"), "--evidence-file", str(self.ws / "evidence.jsonl"),
-            "--workspace", str(self.ws), "--accept-undeclared", "smart5-backend:app/zzz/x.py",
+            "--workspace", str(self.ws), "--accept-undeclared", "acme-backend:app/zzz/x.py",
         ]
         passing = PreflightReport("TASK-TEST-009")
         with unittest.mock.patch.object(audit_runner, "run_preflight", return_value=passing) as preflight, \
                 unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
             audit_runner.main()
-        self.assertEqual(preflight.call_args.kwargs["accept_undeclared"], ["smart5-backend:app/zzz/x.py"])
+        self.assertEqual(preflight.call_args.kwargs["accept_undeclared"], ["acme-backend:app/zzz/x.py"])
         verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
         self.assertEqual(verdict["preflight"], "PASS")
-        self.assertEqual(verdict["accepted_undeclared"], ["smart5-backend:app/zzz/x.py"])
+        self.assertEqual(verdict["accepted_undeclared"], ["acme-backend:app/zzz/x.py"])
 
     def test_agreed_paths_are_not_recorded_when_the_preflight_was_skipped(self):
         self.write(self.manifest(), full_coverage())
-        self.run_runner(extra=["--accept-undeclared", "smart5-backend:app/zzz/x.py"])
+        self.run_runner(extra=["--accept-undeclared", "acme-backend:app/zzz/x.py"])
         verdict = json.loads((self.audits / "TASK-TEST-009" / "attempt-001" / "verdict.json").read_text(encoding="utf-8"))
         self.assertEqual(verdict["preflight"], "SKIPPED_NO_WORKSPACE")
         self.assertEqual(verdict["accepted_undeclared"], [])
@@ -951,7 +970,7 @@ class TestLedgerReasonWithoutASha(LedgerFixture):
         self.assertIn("no audited commit SHA", self.ledger()["incomplete_reason"])
 
     def test_a_ledger_sha_that_is_not_in_history_is_named_as_such(self):
-        make_repo(self.ws / "smart5-backend", {"README.md": "x\n"})
+        make_repo(self.ws / "acme-backend", {"README.md": "x\n"})
         self.ledger_row("Backend", evidence="backend=deadbee")
         directory = self.docs / "agent-work" / "audits" / self.TASK / "attempt-001"
         directory.mkdir(parents=True)

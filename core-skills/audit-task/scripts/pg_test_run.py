@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 import uuid
 
 IMAGE = "postgres:16-alpine"
-DB_USER = "smart5"
+DB_USER = "postgres"
 DEFAULT_TIMEOUT_S = 1200
 OUTPUT_TAIL_LINES = 40
 PYTEST_COMMAND = ["uv", "run", "--frozen", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
@@ -278,7 +278,7 @@ def throwaway_postgres(
 
     password = token()
     hidden = [password]
-    name = f"smart5-pgtest-{uuid.uuid4().hex[:8]}"
+    name = f"billy-pgtest-{uuid.uuid4().hex[:8]}"
     started = False
     port = 0
     try:
@@ -345,7 +345,7 @@ def format_result(result: PgRunResult, source: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--backend", type=Path, required=True, help="Path to the smart5-backend repository")
+    parser.add_argument("--backend", type=Path, required=True, help="Path to the backend repository")
     parser.add_argument("--start-container", action="store_true", help="Start a throwaway postgres:16-alpine on 127.0.0.1")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S, help="pytest timeout in seconds")
     parser.add_argument("--json-out", type=Path, default=None, help="Write the result as JSON (secrets redacted)")

@@ -2,8 +2,8 @@
 
 **Version:** 1.0.0  
 **Target Environment:** Antigravity (App, IDE, CLI) with `atlassian-twg-cli`  
-**Site:** `billy-workspace-123.atlassian.net`  
-**Target Project:** `SMART5`
+**Site:** `<YOUR_SITE>.atlassian.net`  
+**Target Project:** `<PROJECT_KEY>`
 
 This document specifies how `jira-sync` maps capability operations through the **Atlassian Teamwork Graph CLI (`twg`)** in Antigravity when native MCP tools are not registered.
 
@@ -22,35 +22,35 @@ This document specifies how `jira-sync` maps capability operations through the *
 ### 2.1 Reading Issues (`jira.read`)
 - **Query task by source label**:
   ```bash
-  twg jira workitem query --jql "project = SMART5 AND labels = 'source-task-<normalized-task-id>'" -o json
+  twg jira workitem query --jql "project = <PROJECT_KEY> AND labels = 'source-task-<normalized-task-id>'" -o json
   ```
 - **Get specific issue**:
   ```bash
-  twg jira workitem get SMART5-101 -o json
+  twg jira workitem get <PROJECT_KEY>-101 -o json
   ```
 
 ### 2.2 Updating Issues (`jira.update`)
 - Execute field update:
   ```bash
-  twg jira workitem update --id SMART5-101 --field "Planned Owner=Billy"
+  twg jira workitem update --id <PROJECT_KEY>-101 --field "Planned Owner=<owner>"
   ```
 - Read-after-write verification:
   ```bash
-  twg jira workitem get SMART5-101 -o json
+  twg jira workitem get <PROJECT_KEY>-101 -o json
   ```
 
 ### 2.3 Transitions (`jira.transition`)
 - Discover transition ID:
   ```bash
-  twg jira workitem transitions list --id SMART5-101 -o json
+  twg jira workitem transitions list --id <PROJECT_KEY>-101 -o json
   ```
 - Execute transition:
   ```bash
-  twg jira workitem transition --id SMART5-101 --transition-id <ID>
+  twg jira workitem transition --id <PROJECT_KEY>-101 --transition-id <ID>
   ```
 - Verify status change:
   ```bash
-  twg jira workitem get SMART5-101 --agent-fields "status"
+  twg jira workitem get <PROJECT_KEY>-101 --agent-fields "status"
   ```
 
 ---

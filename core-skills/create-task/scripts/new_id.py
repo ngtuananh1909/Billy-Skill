@@ -104,7 +104,7 @@ def build_row(
     sprint: str,
     manual_test: str,
 ) -> str:
-    """Build an 18-column markdown table row matching smart5-docs/agent-work/TASKS.md."""
+    """Build an 18-column markdown table row matching <docs_root>/agent-work/TASKS.md."""
     iso_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
     effective_title = title.strip() or f"Ad-hoc {task_type} task"
     short_name = effective_title if len(effective_title) <= 60 else effective_title[:57].rstrip() + "..."

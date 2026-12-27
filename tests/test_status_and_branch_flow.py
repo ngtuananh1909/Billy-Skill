@@ -9,9 +9,9 @@ import tempfile
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "skills" / "common"))
-sys.path.insert(0, str(REPO_ROOT / "skills" / "pick-task" / "scripts"))
-sys.path.insert(0, str(REPO_ROOT / "skills" / "safe-git-pr" / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "core-skills" / "common"))
+sys.path.insert(0, str(REPO_ROOT / "core-skills" / "pick-task" / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "core-skills" / "safe-git-pr" / "scripts"))
 
 from status_helper import format_status, is_done, normalize_status
 from sync_main import resolve_task_metadata, setup_task_branch
@@ -33,8 +33,25 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.ws = Path(self.temp_dir.name) / "workspace"
         self.ws.mkdir()
 
-        # Create mock smart5-docs
-        self.docs_dir = self.ws / "smart5-docs"
+        # Create mock docs repo and .agent/team.yaml
+        (self.ws / ".agent").mkdir()
+        (self.ws / ".agent" / "team.yaml").write_text(
+            "project_name: Acme\n"
+            "project_slug: acme\n"
+            "topology: multi-repo\n"
+            "docs_root: acme-docs\n"
+            "kb_root: acme-kb\n"
+            "repositories:\n"
+            "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+            "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+            "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+            "  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n"
+            "members:\n"
+            "  - member_id: alice\n    display_name: Alice\n    role: backend\n"
+            "  - member_id: carol\n    display_name: Carol\n    role: frontend\n",
+            encoding="utf-8",
+        )
+        self.docs_dir = self.ws / "acme-docs"
         self.docs_dir.mkdir()
         self.agent_work = self.docs_dir / "agent-work"
         self.agent_work.mkdir(parents=True)
@@ -46,7 +63,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
             "| TASK-E01-002 | Backend | Auth models | None | SPEC-E01 | B | ✅ DONE | Billy | billy | — | task/e01-002 | PASS | sha123 | 2026-11-17 |\n"
             "| TASK-E01-004 | Backend | OTP service | None | SPEC-E01 | B | 🚀 READY_TO_PUBLISH | Billy | billy | — | task/e01-004-existing | PASS | sha456 | 2026-11-17 |\n"
-            "| TASK-E01-006 | Frontend | Login screens | None | SPEC-E01 | B | 📥 BACKLOG | TanPhat | TanPhat | Billy | — | — | — | 2026-11-14 |\n"
+            "| TASK-E01-006 | Frontend | Login screens | None | SPEC-E01 | B | 📥 BACKLOG | Carol | Carol | Billy | — | — | — | 2026-11-14 |\n"
             "| TASK-E01-008 | Backend | Blocked item | None | SPEC-E01 | B | ⛔ BLOCKED | Billy | Billy | — | — | — | — | 2026-11-14 |\n",
             encoding="utf-8",
         )
@@ -65,7 +82,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         )
 
         # Create mock backend repo
-        self.backend = self.ws / "smart5-backend"
+        self.backend = self.ws / "acme-backend"
         self.backend.mkdir()
         git("init", "-b", "main", cwd=self.backend)
         git("config", "user.name", "Tester", cwd=self.backend)
@@ -78,7 +95,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         git("branch", "task/e01-004-existing", cwd=self.backend)
 
         # Create mock frontend repo
-        self.frontend = self.ws / "smart5-frontend"
+        self.frontend = self.ws / "acme-frontend"
         self.frontend.mkdir()
         git("init", "-b", "main", cwd=self.frontend)
         git("config", "user.name", "Tester", cwd=self.frontend)
@@ -124,15 +141,15 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.assertEqual(res_blocked["verdict"], "BLOCKED")
 
         # BACKLOG task is eligible
-        res_backlog = validate_task_claim("TASK-E01-006", self.tasks_file, "TanPhat")
+        res_backlog = validate_task_claim("TASK-E01-006", self.tasks_file, "Carol")
         self.assertTrue(res_backlog["valid"])
 
     def test_setup_task_branch_from_main(self):
         """Test setting up a fresh task branch from main when no prior branch exists."""
         today_str = datetime.now().strftime("%Y%m%d")
-        expected_branch = f"tanphat-{today_str}-task-e01-006"
+        expected_branch = f"carol-{today_str}-task-e01-006"
 
-        res = setup_task_branch(self.ws, "TASK-E01-006", "tanphat")
+        res = setup_task_branch(self.ws, "TASK-E01-006", "carol")
         self.assertEqual(res["status"], "SUCCESS")
         self.assertEqual(res["branch"], expected_branch)
 
@@ -180,7 +197,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
             "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
             "| TASK-E03-002 | Backend | Cycle model | SPEC-E03 | SPEC-E03 | B | 🚀 READY_TO_PUBLISH | Billy | billy | — | b-e03-002 | PASS | backend=518c2d9; 336 passed | 2026-11-20 | Mô tả |\n"
-            "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM | C | 📥 BACKLOG | Billy | Billy | TanPhat | — | — | — | 2026-11-22 | Mô tả |\n",
+            "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM | C | 📥 BACKLOG | Billy | Billy | Carol | — | — | — | 2026-11-22 | Mô tả |\n",
             encoding="utf-8",
         )
 
@@ -216,7 +233,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.tasks_file.write_text(
             "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated | Chi tiết & Đầu ra (VI) |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
-            "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM | C | 📥 BACKLOG | Billy | Billy | TanPhat | — | — | — | 2026-11-22 | Mô tả |\n"
+            "| TASK-E03-007 | All | Staff login | TASK-E03-002 | SPEC-E03-ADDENDUM | C | 📥 BACKLOG | Billy | Billy | Carol | — | — | — | 2026-11-22 | Mô tả |\n"
             "| TASK-E03-002 | Backend | Cycle model | SPEC-E03 | SPEC-E03 | B | 📥 BACKLOG | Billy | Billy | — | — | — | — | 2026-11-20 | Mô tả |\n",
             encoding="utf-8",
         )
@@ -246,18 +263,13 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         from sync_main import map_repo_column_to_dirs
 
         self.assertEqual(
-            sorted(map_repo_column_to_dirs("Backend+Frontend")), ["smart5-backend", "smart5-frontend"]
+            sorted(map_repo_column_to_dirs("Backend+Frontend", workspace_root=self.ws)), ["acme-backend", "acme-frontend"]
         )
-        self.assertEqual(map_repo_column_to_dirs("KB (smart5-kb)"), ["smart5-kb"])
-        self.assertEqual(map_repo_column_to_dirs("Tooling (Smart5-Skill)"), ["Smart5-Skill"])
+        self.assertEqual(map_repo_column_to_dirs("KB (acme-kb)", workspace_root=self.ws), ["acme-kb"])
+        self.assertEqual(map_repo_column_to_dirs("Primary repo", workspace_root=self.ws), ["acme-docs"])
         self.assertEqual(
-            sorted(map_repo_column_to_dirs("Tooling (Smart5-Skill) + Docs + KB")),
-            ["Smart5-Skill", "smart5-docs", "smart5-kb"],
-        )
-        self.assertEqual(map_repo_column_to_dirs("Primary repo"), ["smart5-docs"])
-        self.assertEqual(
-            sorted(map_repo_column_to_dirs("All")),
-            ["smart5-AI", "smart5-backend", "smart5-docs", "smart5-frontend", "smart5-gateway"],
+            sorted(map_repo_column_to_dirs("All", workspace_root=self.ws)),
+            ["acme-backend", "acme-docs", "acme-frontend"],
         )
 
     def test_setup_task_branch_switches_every_repository_of_a_combined_cell(self):
@@ -285,7 +297,7 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         before = self.tasks_file.read_text(encoding="utf-8")
         res = setup_task_branch(self.ws, "TASK-E01-022", "billy")
         self.assertEqual(res["status"], "DIRTY_WORKTREE", res)
-        self.assertEqual(res["repo"], "smart5-frontend")
+        self.assertEqual(res["repo"], "acme-frontend")
         self.assertEqual(git("branch", "--show-current", cwd=self.backend), "main")
         self.assertEqual(self.tasks_file.read_text(encoding="utf-8"), before)
 
@@ -319,32 +331,32 @@ class TestStatusAndBranchFlow(unittest.TestCase):
         self.tasks_file.write_text(
             "| Task | Status | Repo | Description | Depends on | Spec | Gate | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
-            "| TASK-E01-021 | ⛔ BLOCKED | Frontend | Reordered | None | SPEC-E01 | B | Billy | TanPhat | — | task/x | — | — | 2026-11-25 |\n",
+            "| TASK-E01-021 | ⛔ BLOCKED | Frontend | Reordered | None | SPEC-E01 | B | Billy | Carol | — | task/x | — | — | 2026-11-25 |\n",
             encoding="utf-8",
         )
         meta = resolve_task_metadata(self.tasks_file, "TASK-E01-021")
         self.assertEqual(meta["status"], "BLOCKED")
         self.assertEqual(meta["repo_column"], "Frontend")
-        self.assertEqual(meta["assignee"], "TanPhat")
+        self.assertEqual(meta["assignee"], "Carol")
         self.assertEqual(meta["existing_branch"], "task/x")
 
 
     def test_a_missing_current_md_is_reported_and_does_not_fail_the_claim(self):
         """CURRENT.md is local-only state and absent in most clones; sync_main must say so instead of skipping silently."""
         self.current_file.unlink()
-        res = setup_task_branch(self.ws, "TASK-E01-006", "tanphat")
+        res = setup_task_branch(self.ws, "TASK-E01-006", "carol")
         self.assertEqual(res["status"], "SUCCESS", res)
         self.assertTrue(any("CURRENT.md" in note for note in res.get("notices", [])), res)
         self.assertFalse(self.current_file.exists())
 
     def test_an_existing_current_md_produces_no_notice(self):
-        res = setup_task_branch(self.ws, "TASK-E01-006", "tanphat")
+        res = setup_task_branch(self.ws, "TASK-E01-006", "carol")
         self.assertEqual(res.get("notices", []), [])
 
     def test_the_cli_prints_the_notice(self):
         self.current_file.unlink()
         out = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "skills" / "pick-task" / "scripts" / "sync_main.py"), "--workspace", str(self.ws), "--repos", "smart5-backend", "--task-id", "TASK-E01-006", "--member-id", "tanphat"],
+            [sys.executable, str(REPO_ROOT / "core-skills" / "pick-task" / "scripts" / "sync_main.py"), "--workspace", str(self.ws), "--repos", "acme-backend", "--task-id", "TASK-E01-006", "--member-id", "carol"],
             capture_output=True, text=True, check=False,
         )
         self.assertIn("CURRENT.md", out.stdout)

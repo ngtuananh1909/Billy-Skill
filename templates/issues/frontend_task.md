@@ -2,9 +2,9 @@
 <!-- Specific goal for page, view, or reusable component implementation -->
 
 ## Design System References
-- Canonical Design Reference: `smart5-docs/DESIGN.md`
-- Approved Stitch Screen: `smart5-docs/design/stitch/screens/<slug>/` (`code.html`, `screen.png`/`screen.jpg`); find `<slug>` for this task in the "Screen map" of `smart5-docs/design/stitch/README.md`, and read its "Known deviations"
-- Stitch Frontend Handoff Revision: `smart5-docs/design/stitch/revisions/2026-11-15-v2/FRONTEND_HANDOFF.md`
+- Canonical Design Reference: `<docs-repo>/DESIGN.md`
+- Approved Stitch Screen: `<docs-repo>/design/stitch/screens/<slug>/` (`code.html`, `screen.png`/`screen.jpg`); find `<slug>` for this task in the "Screen map" of `<docs-repo>/design/stitch/README.md`, and read its "Known deviations"
+- Stitch Frontend Handoff Revision: `<docs-repo>/design/stitch/revisions/2026-11-15-v2/FRONTEND_HANDOFF.md`
 
 ## Required UI States
 - [ ] Loading state (skeleton or spinner matching design tokens)

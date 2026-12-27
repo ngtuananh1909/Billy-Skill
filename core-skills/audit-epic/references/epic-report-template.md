@@ -17,7 +17,7 @@
 
 > **AUTHORITY GOVERNANCE NOTICE**:
 > The audit verdict of `PASS` or `PASS_WITH_WARNINGS` proposes `EPIC_READY`.
-> In accordance with Smart5 Governance Gate D, **only the human Project Lead (Billy)** has the authority to transition this Epic to `status: DONE` in `smart5-docs/agent-work/TASKS.md`.
+> In accordance with Governance Gate D, **only the human Project Lead (`<project-lead>`)** has the authority to transition this Epic to `status: DONE` in `<docs-repo>/agent-work/TASKS.md`.
 
 {{ verdict_rationale }}
 
@@ -79,7 +79,7 @@
 | **4. Error Handling & States** | Standard error envelopes & Frontend 5 UI states | {{ craftsmanship.error_handling.status }} | {{ craftsmanship.error_handling.notes }} |
 | **5. Type Safety & Validation** | Strict types, ConfigDict extra=forbid, zero `any` | {{ craftsmanship.type_safety.status }} | {{ craftsmanship.type_safety.notes }} |
 | **6. Test Oracle Quality** | Real assertions, edge-case & failure path coverage | {{ craftsmanship.test_quality.status }} | {{ craftsmanship.test_quality.notes }} |
-| **7. Spec & KB Sync** | SPEC AC alignment, smart5-kb sync, no docs drift | {{ craftsmanship.docs_sync.status }} | {{ craftsmanship.docs_sync.notes }} |
+| **7. Spec & KB Sync** | SPEC AC alignment, <kb-repo> sync, no docs drift | {{ craftsmanship.docs_sync.status }} | {{ craftsmanship.docs_sync.notes }} |
 | **8. Security & Privacy** | Auth guards, zero secrets, zero banned AI attribution | {{ craftsmanship.security.status }} | {{ craftsmanship.security.notes }} |
 
 ---

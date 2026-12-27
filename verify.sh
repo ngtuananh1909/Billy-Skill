@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smart5 Agent Skills Verification Script (Linux / macOS / Git Bash / WSL)
+# Billy-Skill Verification Script (Linux / macOS / Git Bash / WSL)
 # Verifies installation health, SKILL.md integrity, rule sync, and multi-agent readiness.
 set -euo pipefail
 
@@ -45,11 +45,11 @@ if [[ -n "${USERPROFILE:-}" && "${OSTYPE:-}" == "msys" ]]; then
   USER_HOME="$(cygpath -u "$USERPROFILE" 2>/dev/null || echo "$HOME")"
 fi
 
-STATE_DIR="$USER_HOME/.local/state/smart5-skills"
+STATE_DIR="$USER_HOME/.local/state/billy-skill"
 STATE_FILE="$STATE_DIR/install-state.json"
 
 echo "=========================================================="
-echo "   Smart5 Multi-Agent Skills Verification                 "
+echo "   Billy-Skill Multi-Agent Skills Verification            "
 echo "=========================================================="
 
 DESTINATIONS=()

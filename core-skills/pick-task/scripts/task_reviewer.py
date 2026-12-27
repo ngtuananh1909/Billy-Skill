@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task-scoped developer review for the Smart5 pick-task pre-commit gate.
+"""Task-scoped developer review for the pick-task pre-commit gate.
 
 What it does:
 1. Reads the whole task diff (commits since the merge base plus uncommitted work) across the affected
@@ -9,7 +9,7 @@ What it does:
    exit 2 and write nothing. A HEAVY or CRITICAL task cannot be approved without an independent semantic review.
 4. Writes an immutable attempt: review-attempt-NNN.md (human report) and review-attempt-NNN.json (sidecar with the
    plan digest, per-repository head, merge base and content fingerprints), at
-   smart5-docs/agent-work/reviews/<TASK-ID>/.
+   <docs_root>/agent-work/reviews/<TASK-ID>/.
 
 Exit codes: 0 APPROVED_TO_COMMIT, 1 REMEDIATION_REQUIRED, 2 invalid input or nothing to review.
 Python 3.10+, standard library only.
@@ -30,6 +30,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from classify_change import (  # noqa: E402
+    _role_map_from_workspace,
     CLASS_ORDER,
     audit_depth_for,
     classify,
@@ -39,8 +40,6 @@ from classify_change import (  # noqa: E402
     effective_classification,
 )
 from workspace_state import (  # noqa: E402
-    REPO_DOCS,
-    REPO_KB,
     Change,
     config_repos_for,
     content_fingerprint,
@@ -116,7 +115,7 @@ def repos_from_ledger(workspace_root: Path, task_id: str) -> list[str]:
 def plan_header(workspace_root: Path, task_id: str):
     """One header for the main plan and every remediation plan of the task."""
     cfg = load_project_config(workspace_root)
-    docs = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / REPO_DOCS)
+    docs = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "docs")
     plans = docs / "agent-work" / "plans"
     files = [plans / f"{task_id}.md", *sorted(plans.glob(f"{task_id}-remediation-*.md"))]
     return merge_plan_headers([read_plan_header(path.read_text(encoding="utf-8")) for path in files if path.is_file()])
@@ -137,7 +136,7 @@ def collect_review_changes(workspace_root: Path, repos: list[str]) -> tuple[list
     QUESTIONS) are reviewed, but no fingerprint covers them: see files_by_repo and ledger_files_by_repo.
     """
     cfg = load_project_config(workspace_root)
-    docs_repo = cfg.docs_repo if cfg.source != "missing" else REPO_DOCS
+    docs_repo = cfg.docs_repo if cfg.source != "missing" else "docs"
     docs_subpath = cfg.docs_subpath if cfg.source != "missing" else ""
     changes, lines, warnings = collect_changes(workspace_root, repos, include_worktree=True)
     changes = [c for c in changes if not is_generated_record(c.repo, c.path, docs_repo=docs_repo, docs_subpath=docs_subpath)]
@@ -153,15 +152,21 @@ def _paths_by_repo(changes: list[Change], keep: Callable[[Change], bool]) -> dic
     return {repo: sorted(set(paths)) for repo, paths in files.items()}
 
 
-def files_by_repo(changes: list[Change]) -> dict[str, list[str]]:
+def files_by_repo(changes: list[Change], docs_repo: str = "docs", docs_subpath: str = "") -> dict[str, list[str]]:
     """The changed files the review fingerprints bind. Governance ledgers are left out: TASKS.md changes again
     at the checkpoint, after the review. A repository whose only changes are ledgers is absent."""
-    return _paths_by_repo(changes, lambda change: not is_governance_ledger(change.repo, change.path))
+    return _paths_by_repo(
+        changes,
+        lambda change: not is_governance_ledger(change.repo, change.path, docs_repo=docs_repo, docs_subpath=docs_subpath),
+    )
 
 
-def ledger_files_by_repo(changes: list[Change]) -> dict[str, list[str]]:
+def ledger_files_by_repo(changes: list[Change], docs_repo: str = "docs", docs_subpath: str = "") -> dict[str, list[str]]:
     """The changed governance ledgers: listed and reviewed, never fingerprinted."""
-    return _paths_by_repo(changes, lambda change: is_governance_ledger(change.repo, change.path))
+    return _paths_by_repo(
+        changes,
+        lambda change: is_governance_ledger(change.repo, change.path, docs_repo=docs_repo, docs_subpath=docs_subpath),
+    )
 
 
 def _git_text(repo: Path, *args: str) -> str:
@@ -189,9 +194,12 @@ def _untracked_diff(repo: Path, wanted: set[str]) -> list[str]:
 def get_affected_files_and_diff(workspace_root: Path, repos: list[str]) -> tuple[dict[str, list[str]], str]:
     """(fingerprinted files per repository, unified diff text). Committed, staged, unstaged and untracked work are
     all included, and so is the diff of every changed governance ledger."""
+    cfg = load_project_config(workspace_root)
+    docs_repo = cfg.docs_repo if cfg.source != "missing" else "docs"
+    docs_subpath = cfg.docs_subpath if cfg.source != "missing" else ""
     changes, _lines, _warnings = collect_review_changes(workspace_root, repos)
-    files = files_by_repo(changes)
-    ledgers = ledger_files_by_repo(changes)
+    files = files_by_repo(changes, docs_repo=docs_repo, docs_subpath=docs_subpath)
+    ledgers = ledger_files_by_repo(changes, docs_repo=docs_repo, docs_subpath=docs_subpath)
     sections = []
     for repo_name in dict.fromkeys([*files, *ledgers]):
         repo = workspace_root / repo_name
@@ -276,9 +284,6 @@ def scan_craftsmanship_violations(workspace_root: Path, affected_files: dict[str
     cfg = load_project_config(workspace_root)
     backend_repos = {r.name for r in cfg.repos_for_role("backend") + cfg.repos_for_role("ai") + cfg.repos_for_role("fullstack")}
     frontend_repos = {r.name for r in cfg.repos_for_role("frontend") + cfg.repos_for_role("fullstack")}
-    if cfg.source in ("missing", "on_disk_smart5"):
-        backend_repos |= {"smart5-backend", "smart5-AI"}
-        frontend_repos |= {"smart5-frontend"}
     for repo_name, files in affected_files.items():
         repo_dir = workspace_root if repo_name in ("", ".") else (workspace_root / repo_name)
         is_python_repo = repo_name in backend_repos or (cfg.topology == "monorepo" and repo_name == ".")
@@ -461,11 +466,15 @@ def determine_verdict(findings: list[dict]) -> tuple[str, bool]:
 
 
 def domain_treatments(
-    changes: list[Change], lines: dict, semantic: dict | None, related: list[Change] | None = None
+    changes: list[Change],
+    lines: dict,
+    semantic: dict | None,
+    related: list[Change] | None = None,
+    role_map: dict[str, str] | None = None,
 ) -> list[dict]:
     reviewed = set(semantic["domains_reviewed"]) if semantic else set()
     result = []
-    for entry in domain_applicability(changes, lines, related=related):
+    for entry in domain_applicability(changes, lines, related=related, role_map=role_map):
         if not entry["applies"]:
             treatment = "NOT_APPLICABLE"
         elif entry["domain"] in reviewed:
@@ -541,7 +550,7 @@ def render_report(ctx: dict, number: int) -> str:
         f"| **Classification** | `{ctx['classification']}` (declared `{ctx['declared']}`, computed `{ctx['computed']}`), audit depth `{ctx['audit_depth']}` |",
         f"| **Plan SHA-256** | `{(ctx['plan_sha256'] or 'not recorded')[:12]}` |",
         f"| **Content fingerprint** | `{ctx['fingerprint'][:12]}` |",
-        f"| **Affected Repositories** | `{', '.join(ctx['repositories']) or REPO_DOCS}` |",
+        f"| **Affected Repositories** | `{', '.join(ctx['repositories']) or 'docs'}` |",
         f"| **Pre-Commit Verdict** | **`{verdict}`** |",
         f"| **Commit Permission** | **{'PERMITTED' if clean else 'BLOCKED (Must resolve P0-P2 findings)'}** |",
         "",
@@ -720,14 +729,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task-id", required=True, help="Task ID (e.g. TASK-E00-006)")
     parser.add_argument("--workspace", default=None, help="Workspace root directory")
-    parser.add_argument("--reviews-dir", default=None, help="Reviews directory in smart5-docs")
-    parser.add_argument("--reviewer", default="Billy (Tech Lead developer review)", help="Reviewer identifier")
+    parser.add_argument("--reviews-dir", default=None, help="Reviews directory under <docs_root>/agent-work/reviews")
+    parser.add_argument("--reviewer", default="Tech Lead developer review", help="Reviewer identifier")
     parser.add_argument("--repos", nargs="*", default=None, help="Affected repositories (default: read from the task's ledger row)")
     parser.add_argument("--findings-json", default=None, help="Extra findings: JSON file path or inline JSON list")
     parser.add_argument("--micro-reviews-json", default=None, help="TDD micro-review log: JSON file path or inline JSON list")
     parser.add_argument("--classification-json", default=None, help="classify_change.py output (required for evaluate)")
     parser.add_argument("--semantic-review-json", default=None, help="Independent semantic review (required for HEAVY and CRITICAL)")
-    parser.add_argument("--plan-sha256", default=None, help="SHA-256 of the approved plan (default: read from smart5-docs)")
+    parser.add_argument("--plan-sha256", default=None, help="SHA-256 of the approved plan (default: read from <docs_root>)")
     parser.add_argument("--action", choices=["diff", "preflight", "evaluate"], default="evaluate", help="Action to perform")
     args = parser.parse_args()
 
@@ -737,9 +746,12 @@ def main() -> int:
     except ReviewInputError as error:
         return fail(str(error))
 
+    cfg = load_project_config(workspace_root)
+    docs_repo = cfg.docs_repo if cfg.source != "missing" else "docs"
+    docs_subpath = cfg.docs_subpath if cfg.source != "missing" else ""
     changes, lines, warnings = collect_review_changes(workspace_root, repos)
-    files = files_by_repo(changes)
-    ledgers = ledger_files_by_repo(changes)
+    files = files_by_repo(changes, docs_repo=docs_repo, docs_subpath=docs_subpath)
+    ledgers = ledger_files_by_repo(changes, docs_repo=docs_repo, docs_subpath=docs_subpath)
 
     if args.action == "diff":
         _files, combined_diff = get_affected_files_and_diff(workspace_root, repos)
@@ -775,7 +787,8 @@ def main() -> int:
         if warnings:
             raise ReviewInputError("the task diff could not be read completely: " + "; ".join(warnings))
         declared = effective_classification(plan_header(workspace_root, args.task_id).classification, declared)
-        computed_result = classify(changes, lines)
+        role_map = _role_map_from_workspace(workspace_root)
+        computed_result = classify(changes, lines, role_map=role_map)
         effective = effective_classification(declared, computed_result.classification)
         fingerprint = combined_fingerprint(workspace_root, files)
         semantic = None
@@ -805,7 +818,7 @@ def main() -> int:
             "content_fingerprint": content_fingerprint(repo_path, paths, rev=None),
         }
     cfg = load_project_config(workspace_root)
-    docs = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / REPO_DOCS)
+    docs = cfg.docs_path(workspace_root) if cfg.source != "missing" else (workspace_root / "docs")
     plan_sha = args.plan_sha256 or sha256_file(docs / "agent-work" / "plans" / f"{args.task_id}.md")
     ctx = {
         "task_id": args.task_id,
@@ -823,7 +836,7 @@ def main() -> int:
         "repositories": repositories,
         "semantic": semantic,
         "micro_reviews": micro,
-        "domains": domain_treatments(changes, lines, semantic, related),
+        "domains": domain_treatments(changes, lines, semantic, related, role_map=role_map),
         "findings": all_findings,
         "verdict": verdict,
     }

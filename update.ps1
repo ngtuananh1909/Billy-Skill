@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Smart5 Multi-Agent Skills Updater for Windows (PowerShell 5.1+)
+  Billy-Skill Multi-Agent Skills Updater for Windows (PowerShell 5.1+)
   Never contacts Git or alters checkout history. Updates strictly from current checkout.
   Refuses modified installed files unless explicitly approved with -Force.
 #>
@@ -28,8 +28,16 @@ $BmadSrc = Join-Path $ScriptDir "bmad-skills"
 $UserHome = [System.Environment]::GetFolderPath('UserProfile')
 if (-not $UserHome) { $UserHome = $env:USERPROFILE }
 
-$StateDir = Join-Path $UserHome ".local\state\smart5-skills"
+$StateDir = Join-Path $UserHome ".local\state\billy-skill"
 $StateFile = Join-Path $StateDir "install-state.json"
+$LegacyStateDir = Join-Path $UserHome ".local\state\smart5-skills"
+$LegacyStateFile = Join-Path $LegacyStateDir "install-state.json"
+
+if (-not (Test-Path $StateFile) -and (Test-Path $LegacyStateFile)) {
+    Write-Host "[INFO] No state found at $StateFile; falling back to legacy state: $LegacyStateFile" -ForegroundColor Yellow
+    $StateDir = $LegacyStateDir
+    $StateFile = $LegacyStateFile
+}
 
 if (-not (Test-Path $StateFile)) {
     Write-Error "No install-state.json found at $StateFile. Please run .\install.ps1 first."
@@ -40,7 +48,7 @@ $State = Get-Content -Path $StateFile -Raw | ConvertFrom-Json
 $Destinations = $State.installed_destinations
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   Smart5 Multi-Agent Skills Updater (Windows)            " -ForegroundColor Cyan
+Write-Host "   Billy-Skill Multi-Agent Skills Updater (Windows)       " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Dry Run: $(if ($DryRun) { 'YES (zero writes)' } else { 'NO' })"
 Write-Host "Source:  $ScriptDir (Offline local checkout only)"

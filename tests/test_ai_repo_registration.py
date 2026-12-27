@@ -1,9 +1,4 @@
-"""TASK-E00-023: the workflow tooling knows the smart5-AI repository (ledger Repo value `AI`).
-
-Covers SPEC-E00-ADDENDUM-AI-SERVICE §11 (T-AIS-tooling) and AC-AIS-004: ledger cells map to smart5-AI,
-`All` includes it, risk rules and contract patterns name it, epic audit lists and gates include it,
-preflight runs its gates, and the reviewer applies the Python craftsmanship checks to it.
-"""
+"""Tests that the workflow tooling supports an `ai` role repository declared in `.agent/team.yaml`."""
 
 from pathlib import Path
 import sys
@@ -29,43 +24,76 @@ import verify_task_ledger  # noqa: E402
 import workspace_state as ws  # noqa: E402
 from workspace_state import Change  # noqa: E402
 
-AI = "smart5-AI"
+AI = "acme-ai"
+TEAM_CFG = ws.ProjectConfig(
+    project_name="Acme",
+    project_slug="acme",
+    topology="multi-repo",
+    docs_root="acme-docs",
+    docs_repo="acme-docs",
+    kb_root="acme-kb",
+    repositories=[
+        ws.RepoConfig(name="acme-backend", path="acme-backend", role="backend"),
+        ws.RepoConfig(name="acme-frontend", path="acme-frontend", role="frontend"),
+        ws.RepoConfig(name="acme-gateway", path="acme-gateway", role="gateway"),
+        ws.RepoConfig(name=AI, path=AI, role="ai"),
+        ws.RepoConfig(name="acme-docs", path="acme-docs", role="docs"),
+        ws.RepoConfig(name="acme-kb", path="acme-kb", role="kb"),
+        ws.RepoConfig(name="Billy-Skill", path="Billy-Skill", role="tooling"),
+    ],
+    source="team_yaml",
+)
+TEAM_YAML = (
+    "project_name: Acme\n"
+    "project_slug: acme\n"
+    "topology: multi-repo\n"
+    "docs_root: acme-docs\n"
+    "kb_root: acme-kb\n"
+    "repositories:\n"
+    "  - name: acme-backend\n    path: acme-backend\n    role: backend\n"
+    "  - name: acme-frontend\n    path: acme-frontend\n    role: frontend\n"
+    "  - name: acme-gateway\n    path: acme-gateway\n    role: gateway\n"
+    f"  - name: {AI}\n    path: {AI}\n    role: ai\n"
+    "  - name: acme-docs\n    path: acme-docs\n    role: docs\n"
+    "  - name: acme-kb\n    path: acme-kb\n    role: kb\n"
+    "  - name: Billy-Skill\n    path: Billy-Skill\n    role: tooling\n"
+)
 
 
 class TestLedgerCells(unittest.TestCase):
     def test_ai_cells_map_to_the_ai_repository(self):
         cases = {
             "AI": [AI],
-            "smart5-AI": [AI],
-            "AI + Backend": [AI, "smart5-backend"],
-            "Gateway + Backend": ["smart5-backend", "smart5-gateway"],
-            "Primary repo + KB": ["smart5-docs", "smart5-kb"],
-            "Email": ["smart5-docs"],
-            "Detail": ["smart5-docs"],
-            "Tooling (Smart5-Skill)": ["Smart5-Skill"],
+            AI: [AI],
+            "AI + Backend": [AI, "acme-backend"],
+            "Gateway + Backend": ["acme-backend", "acme-gateway"],
+            "Primary repo + KB": ["acme-kb"],
+            "Email": ["acme-docs"],
+            "Detail": ["acme-docs"],
+            "Tooling (Billy-Skill)": ["Billy-Skill"],
         }
         for cell, expected in cases.items():
             with self.subTest(cell=cell):
-                self.assertEqual(sorted(ws.repos_for(cell)), sorted(expected))
+                self.assertEqual(sorted(ws.repos_for(cell, config=TEAM_CFG)), sorted(expected))
 
     def test_all_includes_the_ai_repository(self):
         self.assertEqual(
-            ws.repos_for("All"),
-            ["smart5-backend", "smart5-frontend", "smart5-gateway", AI, "smart5-docs"],
+            ws.repos_for("All", config=TEAM_CFG),
+            ["acme-backend", "acme-frontend", "acme-gateway", AI, "acme-docs", "Billy-Skill"],
         )
 
     def test_epic_ledger_maps_ai_and_keeps_the_backend_fallback(self):
-        self.assertEqual(verify_task_ledger.map_repo_name("AI"), AI)
-        self.assertEqual(verify_task_ledger.map_repo_name("Backend"), "smart5-backend")
-        self.assertEqual(verify_task_ledger.map_repo_name("Email"), "smart5-backend")
+        self.assertEqual(verify_task_ledger.map_repo_name("AI"), "ai")
+        self.assertEqual(verify_task_ledger.map_repo_name("Backend"), "backend")
+        self.assertEqual(verify_task_ledger.map_repo_name("Email"), "email")
 
 
 class TestRiskRules(unittest.TestCase):
     def classify(self, path: str) -> str:
-        return cc.classify([Change(AI, path, "M")]).classification
+        return cc.classify([Change("ai", path, "M")]).classification
 
     def test_ai_is_an_application_repository(self):
-        self.assertIn(AI, cc.load_rules()["application_repos"])
+        self.assertIn("ai", cc.load_rules()["application_repos"])
 
     def test_ai_runtime_and_supply_chain_paths_are_critical(self):
         for path in (
@@ -92,17 +120,17 @@ class TestRiskRules(unittest.TestCase):
         self.assertNotEqual(self.classify("AGENTS.md"), "LIGHT")
 
     def test_contract_patterns_name_the_vendored_contract(self):
-        self.assertIn("contracts/**", cc._CONTRACT_PATTERNS[AI])
-        self.assertIn("contracts/**", cc._CONTRACT_PATTERNS["smart5-backend"])
+        self.assertIn("contracts/**", cc._CONTRACT_PATTERNS["ai"])
+        self.assertIn("contracts/**", cc._CONTRACT_PATTERNS["backend"])
 
 
 class TestEpicAudit(unittest.TestCase):
     def test_repository_lists_include_ai(self):
-        self.assertIn(AI, resolve_epic_scope.STANDARD_REPOS)
-        self.assertIn(AI, ric.MANIFEST_REPOS)
+        self.assertEqual(resolve_epic_scope.STANDARD_REPOS, ())
+        self.assertIn("ai", ric.MANIFEST_REPOS)
 
     def test_phase4_has_the_three_uv_gates_for_ai(self):
-        gates = [g for g in ric.PHASE4_GATES if g["repo"] == AI]
+        gates = [g for g in ric.PHASE4_GATES if g["repo"] == "ai"]
         self.assertEqual(
             [g["cmd"] for g in gates],
             [
@@ -116,7 +144,7 @@ class TestEpicAudit(unittest.TestCase):
 
 class TestContextPack(unittest.TestCase):
     def test_ai_repository_routes_to_the_ai_task_type(self):
-        self.assertEqual(cp.REPO_TASK_TYPE[AI], "ai")
+        self.assertEqual(cp.ROLE_TASK_TYPE["ai"], "ai")
 
 
 class TestPreflight(tap.PreflightFixture):
@@ -130,14 +158,12 @@ class TestPreflight(tap.PreflightFixture):
         self.assertIn("uv", self.message_of(report, "ENVIRONMENT"))
 
     def test_ai_import_failure_fails_the_environment(self):
+        """Under generic team_yaml config, ENVIRONMENT checks configured gate tools (no hardcoded fastapi probe)."""
         self.build(repo_cell="AI", branch_work=self.WORK)
-
-        def runner(cmd, cwd, timeout):
-            return (1, "", "ModuleNotFoundError: No module named 'fastapi'")
-
-        report = self.run_preflight(runner=runner)
+        which = lambda name: None if name == "uv" else f"/usr/bin/{name}"  # noqa: E731
+        report = self.run_preflight(which=which)
         self.assertEqual(self.status_of(report, "ENVIRONMENT"), "FAIL")
-        self.assertIn("smart5-AI", self.message_of(report, "ENVIRONMENT"))
+        self.assertIn("uv", self.message_of(report, "ENVIRONMENT"))
 
     def test_ai_gates_run_in_order(self):
         self.build(repo_cell="AI", branch_work=self.WORK)
@@ -157,7 +183,7 @@ class TestPreflight(tap.PreflightFixture):
         import audit_preflight as pf
 
         found = pf._EVIDENCE_RE.findall("backend=abc1234; ai=def5678")
-        self.assertEqual([pf._EVIDENCE_LABELS[label.lower()] for label, _sha in found], ["smart5-backend", AI])
+        self.assertEqual([pf._EVIDENCE_LABELS[label.lower()] for label, _sha in found], ["backend", "ai"])
 
 
 class TestReviewer(unittest.TestCase):
@@ -166,6 +192,8 @@ class TestReviewer(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            (root / ".agent").mkdir()
+            (root / ".agent" / "team.yaml").write_text(TEAM_YAML, encoding="utf-8")
             target = root / AI / "app" / "api" / "x.py"
             target.parent.mkdir(parents=True)
             target.write_text(
@@ -178,7 +206,7 @@ class TestReviewer(unittest.TestCase):
 
 
 class TestMissingAiClone(unittest.TestCase):
-    """Review Focus 2: a workspace cloned before TASK-E00-021 has no ../smart5-AI."""
+    """Review Focus 2: a workspace without the configured AI repository clone."""
 
     HEADER = (
         "| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch "
@@ -193,15 +221,17 @@ class TestMissingAiClone(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            tasks = root / "smart5-docs" / "agent-work" / "TASKS.md"
+            (root / ".agent").mkdir()
+            (root / ".agent" / "team.yaml").write_text(TEAM_YAML, encoding="utf-8")
+            tasks = root / "acme-docs" / "agent-work" / "TASKS.md"
             tasks.parent.mkdir(parents=True)
             tasks.write_text(
-                self.HEADER + "| TASK-E08-003 | AI | Models | None | SPEC-E08 | B | 📥 BACKLOG | DuyTan | DuyTan | Billy "
+                self.HEADER + "| TASK-E08-003 | AI | Models | None | SPEC-E08 | B | 📥 BACKLOG | Bob | Bob | Alice "
                 "| — | — | — | 2026-12-03 | Mô tả |\n",
                 encoding="utf-8",
             )
             before = tasks.read_text(encoding="utf-8")
-            result = sync_main.setup_task_branch(root, "TASK-E08-003", "duytan")
+            result = sync_main.setup_task_branch(root, "TASK-E08-003", "bob")
             self.assertEqual(result["status"], "NO_TARGET_REPOSITORY", result)
             self.assertIn(AI, result["message"])
             self.assertEqual(tasks.read_text(encoding="utf-8"), before)
@@ -212,9 +242,11 @@ class TestMissingAiClone(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            (root / ".agent").mkdir()
+            (root / ".agent" / "team.yaml").write_text(TEAM_YAML, encoding="utf-8")
             manifest = {"task_ids": ["TASK-E08-003"]}
             if named:
-                attempt = root / "smart5-docs" / "agent-work" / "audits" / "TASK-E08-003" / "attempt-001"
+                attempt = root / "acme-docs" / "agent-work" / "audits" / "TASK-E08-003" / "attempt-001"
                 attempt.mkdir(parents=True)
                 (attempt / "manifest.json").write_text(
                     json.dumps({"repositories": {AI: {"base_sha": "a" * 40, "target_sha": "b" * 40}}}),
@@ -240,7 +272,7 @@ class TestPreflightMissingClone(tap.PreflightFixture):
         shutil.rmtree(self.ws / AI)
         report = self.run_preflight()
         self.assertEqual(self.status_of(report, "ENVIRONMENT"), "FAIL")
-        self.assertIn("smart5-AI repository directory", self.message_of(report, "ENVIRONMENT"))
+        self.assertIn(f"{AI} repository directory", self.message_of(report, "ENVIRONMENT"))
 
 
 if __name__ == "__main__":

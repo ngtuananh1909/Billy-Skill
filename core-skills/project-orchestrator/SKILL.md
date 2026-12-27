@@ -12,7 +12,7 @@ Execute one engineering goal from verified requirements to tested results while 
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill project-orchestrator --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill project-orchestrator --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) (technical docs in English; chat updates in plain Vietnamese with 3 parts; questions use **Vấn đề → 3 hướng A/B/C → Đề xuất**).
@@ -31,10 +31,10 @@ Use the user's language for questions and reports. Keep code, APIs, identifiers,
 
 ## Non-negotiable rules
 
-1. Treat the latest explicit user decision as highest priority. Treat `smart5-docs/requirements/` as the authoritative product baseline unless a recorded decision supersedes it. Treat repository source and local agent instructions as the technical baseline, verified against actual code. Treat `smart5-kb/` as the curated cross-project knowledge and routing layer (never overriding `smart5-docs` or verified code).
-2. Read `smart5-kb/START_HERE.md`, the Core Pack, relevant domain pack(s) from `smart5-kb/KNOWLEDGE_MAP.json`, and every relevant Markdown file under `smart5-docs/requirements/` before planning implementation. Emit `KB_READ_RECEIPT` before drafting a SPEC or plan, pass bounded context packs to read-only subagents (subagents never write `smart5-kb` or task state), and verify `KB Impact` (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`) before completion.
+1. Treat the latest explicit user decision as highest priority. Treat `<docs-repo>/requirements/` as the authoritative product baseline unless a recorded decision supersedes it. Treat repository source and local agent instructions as the technical baseline, verified against actual code. Treat `<kb-repo>/` as the curated cross-project knowledge and routing layer (never overriding `<docs-repo>` or verified code).
+2. Read `<kb-repo>/START_HERE.md`, the Core Pack, relevant domain pack(s) from `<kb-repo>/KNOWLEDGE_MAP.json`, and every relevant Markdown file under `<docs-repo>/requirements/` before planning implementation. Emit `KB_READ_RECEIPT` before drafting a SPEC or plan, pass bounded context packs to read-only subagents (subagents never write `<kb-repo>` or task state), and verify `KB Impact` (`NONE` | `VERIFY_ONLY` | `UPDATE_REQUIRED`) before completion.
 3. Reach at least 95 percent confidence in scope, acceptance criteria, affected repositories, security impact, and test strategy before implementation. Ask blocking questions when below this threshold.
-4. Do not implement an epic or feature until its `smart5-docs/specs/SPEC-*.md` is explicitly approved by the user. An approval for one spec does not approve another.
+4. Do not implement an epic or feature until its `<docs-repo>/specs/SPEC-*.md` is explicitly approved by the user. An approval for one spec does not approve another.
 5. Persist all useful state in the repository. Do not make chat history the only record of tasks, decisions, tests, questions, or next steps.
 6. Never claim a skill, test, build, audit, review, migration, deployment, push, or PR ran unless its actual result was observed.
 7. Inspect scripts before running them. Local tests, lint, type checks, and builds are allowed only when safe and isolated. Dependency installation, data migration, deployment, production access, destructive operations, and external side effects require fresh explicit approval.
@@ -44,10 +44,10 @@ Use the user's language for questions and reports. Keep code, APIs, identifiers,
 
 ## Canonical repository layout
 
-Use these shared paths (or canonical `smart5-docs` when declared in `workspace.yaml`) so coding agents can resume the same work:
+Use these shared paths (or canonical `<docs-repo>` when declared in `workspace.yaml`) so coding agents can resume the same work:
 
 ```text
-smart5-docs/ (or docs/)
+<docs-repo>/ (or docs/)
 ├── requirements/               # Authoritative approved requirements; read all relevant files
 ├── specs/                      # SPEC-E00.md, SPEC-E01.md, or feature specs
 └── agent-work/
@@ -64,7 +64,7 @@ smart5-docs/ (or docs/)
     └── HANDOFF.md              # Append-only session handoffs
 ```
 
-Create missing state files non-destructively. When `smart5-docs` exists as a sibling repository via `workspace.yaml`, treat it as the authoritative documentation root. Do not duplicate ledgers into individual code checkouts.
+Create missing state files non-destructively. When `<docs-repo>` exists as a sibling repository via `workspace.yaml`, treat it as the authoritative documentation root. Do not duplicate ledgers into individual code checkouts.
 
 ## State contract
 
@@ -101,7 +101,7 @@ Allow only one owner for an active task. Before claiming a task owned by another
 
 Never manually number `DEC-AW-<n>` or `DEC-###`. Generate a conflict-free decision ID (`DEC-AW-YYYYMMDD-<hex4>`) using:
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/new_decision_id.py --decisions-file <docs_root>/agent-work/DECISIONS.md
+python3 <skill-repo>/resources/scripts/new_decision_id.py --decisions-file <docs_root>/agent-work/DECISIONS.md
 ```
 Record date, question, considered options, decision, reason, affected requirements/specs/tasks, approver, digest (`spec_content_sha256` / `plan_content_sha256`), and superseded decision. Never rewrite an old legacy `DEC-AW-001`.. decision to hide a change.
 
@@ -138,7 +138,7 @@ At the beginning of a new goal, inventory available skills and commands without 
 | Repetitive project workflow | `project-skill-creator` | Discover and propose project-local skills; enforce candidate security review; stop for explicit approval before creating or installing any. |
 | Pre-completion proof and audit | `audit-task <TASK-ID>` | Manually audit exact local commit SHA against 22 domains; evaluate P0-P3 severity, output immutable attempt report. |
 | Change review | `code-review` | Review the exact diff plus affected contracts after each implementation batch; keep it read-only. |
-| Commit, push, and PR | `safe-git-pr` | Use only when the user explicitly requests publishing; enforce team publishing policy (Billy direct-main vs DuyTan/TanPhat PR). |
+| Commit, push, and PR | `safe-git-pr` | Use only when the user explicitly requests publishing; enforce team publishing policy configured in `.agent/team.yaml` and repository branch rules. |
 
 If BMAD or a Superpowers skill is unavailable, perform the equivalent disciplined workflow manually and record `FALLBACK_USED`; do not pretend the skill ran. If commands differ by installed version, discover the local names and map by capability instead of guessing command names.
 
@@ -177,15 +177,15 @@ Do not ask questions that can be answered safely from the repository. Non-blocki
 ### Phase 3 — specification gate
 
 1. Select the next eligible task from `TASKS.md` and invoke `pick-task <TASK-ID>`.
-2. `pick-task` resolves local member identity from `.agent/member.local.yaml` (Billy, DuyTan, or TanPhat) and checks concurrency claims in `smart5-docs/agent-work/claims/`.
+2. `pick-task` resolves local member identity from `.agent/member.local.yaml` (matching `.agent/team.yaml`) and checks concurrency claims in `<docs-repo>/agent-work/claims/`.
 3. If the governing `SPEC-<EPIC>.md` is missing or requires amendment, draft/update it.
 4. Present the spec summary and content hash in chat, and **STOP for explicit human approval** (recorded with approver member ID, timestamp, and hash).
 
 ### Phase 4 — plan, implement, and local commit
 
-1. `pick-task <TASK-ID>` drafts an implementation plan at `smart5-docs/agent-work/plans/<TASK-ID>.md`.
+1. `pick-task <TASK-ID>` drafts an implementation plan at `<docs-repo>/agent-work/plans/<TASK-ID>.md`.
 2. Present the plan in chat and **STOP for explicit human assignee approval**.
-3. Any new third-party dependency requires explicit approval from Billy (Tech Lead) before manifest edits.
+3. Any new third-party dependency requires explicit approval from the Tech Lead (`<tech-lead>`) before manifest edits.
 4. Execute test-driven implementation (Red, Green, Refactor) and satisfy sub-repository quality gates.
 5. Create a local commit mentioning `[TASK-ID]`, transition status to `IMPLEMENTED_AWAITING_AUDIT`, and stop without pushing.
 
@@ -197,7 +197,7 @@ Do not ask questions that can be answered safely from the repository. Non-blocki
 4. Verdict determination:
    - Any task-related P0, P1, or P2 finding triggers `AUDIT_FAIL`, returning the task to `pick-task` for remediation.
    - Zero P0-P2 findings and full coverage yield `PASS` (or `PASS_WITH_LIMITED_COVERAGE` if low-risk exclusions are enumerated), transitioning the task to `READY_TO_PUBLISH`.
-5. An immutable report is written to `smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>.md`.
+5. An immutable report is written to `<docs-repo>/agent-work/audits/<TASK-ID>/attempt-<NNN>.md`.
 6. `code-review` may be run on the diff for supplemental static analysis. Do not mark `DONE` without audited evidence.
 
 ### Phase 6 — report, hand off, and continue

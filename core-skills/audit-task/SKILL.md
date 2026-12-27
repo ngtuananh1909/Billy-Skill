@@ -39,14 +39,14 @@ The command `audit-task <TASK-ID>` executes an independent, fail-closed, evidenc
 ### Step 0: Skill Version Gate (Mandatory)
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill audit-task --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill audit-task --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and note it in the summary.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) (evidence artifacts in English; chat summary/questions in plain Vietnamese with 3 parts and A/B/C options).
 - **Selective BMAD Pairing**: Consult [`resources/references/bmad-pairing.md`](../../resources/references/bmad-pairing.md) — for `MEDIUM`+ tasks, optionally pair with `bmad-code-review`, `bmad-review`, and `bmad-testarch-nfr` (never replacing `audit_runner.py` or `verdict.json`).
 
 ### Pre-Flight: Project Config Check (`.agent/team.yaml`)
-If `<workspace-root>/.agent/team.yaml` is missing, **do NOT silently fall back to Smart5**. Run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user for `project_name`, `docs_root`, `kb_root` (optional), `repositories` (with `gates`), and `members`, and write `.agent/team.yaml` before running Phase 0.
+If `<workspace-root>/.agent/team.yaml` is missing, **do NOT silently fall back to hardcoded project defaults**. Run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user for `project_name`, `docs_root`, `kb_root` (optional), `repositories` (with `gates`), and `members`, and write `.agent/team.yaml` before running Phase 0.
 
 ### Phase 0: Task Eligibility & Workspace Preflight
 Run the preflight script before reading any code. It performs every Phase 0 check in one command:
@@ -58,16 +58,16 @@ python3 <skill-root>/scripts/audit_preflight.py --workspace <workspace-root> --t
 | `TASK_ROW` | the Task cell is missing from `TASKS.md`, or its status is not `IMPLEMENTED_AWAITING_AUDIT` |
 | `PLAN_BOUND` | the plan, or any `<TASK-ID>-remediation-*` plan, is missing or its SHA-256 is not recorded as `plan_content_sha256` in `DECISIONS.md` |
 | `SPEC_BOUND` | a named SPEC file is missing, has no Gate A entry, or changed after approval (a SPEC approved before digest binding only warns) |
-| `CLEAN_TREES` | a target repository, or `smart5-docs`, has uncommitted changes (atomic claim files are ignored) |
+| `CLEAN_TREES` | a target repository, or `<docs-repo>`, has uncommitted changes (atomic claim files are ignored) |
 | `TARGET_SHAS` | the SHA recorded in the ledger `Test evidence` cell is not the HEAD of a code repository |
 | `ENVIRONMENT` | `git`, `uv` with fastapi and sqlalchemy, `node`/`npm` with `node_modules`, or `docker compose` is missing for a repository the task touches |
 | `CLASSIFICATION` | warns when the class computed from the real diff is above the class in the plan header (`LIGHT`, `MEDIUM`, `HEAVY`, `CRITICAL`); the audit depth follows the higher class |
 | `PLAN_SCOPE` | production code changed outside the plan's `declared_files` (tests and documents only warn; a `LIGHT` task only warns; `--accept-undeclared repo:path` records an agreed exception) |
-| `KB_VALID` | `smart5-kb/scripts/validate_kb.py` exits non-zero |
-| `KB_PINS` | a KB entry pins a changed file and the plan says `KB Impact: NONE`, or says `UPDATE_REQUIRED` but a pin is stale or `smart5-kb` has no commit (`VERIFY_ONLY` warns) |
+| `KB_VALID` | `<kb-repo>/scripts/validate_kb.py` exits non-zero |
+| `KB_PINS` | a KB entry pins a changed file and the plan says `KB Impact: NONE`, or says `UPDATE_REQUIRED` but a pin is stale or `<kb-repo>` has no commit (`VERIFY_ONLY` warns) |
 | `REVIEW_PRESENT` | no pre-commit review exists, it is not `APPROVED_TO_COMMIT`, or the content fingerprints in its JSON sidecar no longer match HEAD (a review without a sidecar only warns) |
 | `SEMANTIC_REVIEW` | the class computed from the diff is `HEAVY` or `CRITICAL` and the review has no independent semantic review (`DEGRADED_VERIFICATION` warns) |
-| `GATES_AT_COMMIT` | with `--run-gates`: a repository gate fails when run one command at a time at HEAD (a failing full Smart5-Skill suite only warns) |
+| `GATES_AT_COMMIT` | with `--run-gates`: a repository gate fails when run one command at a time at HEAD (a failing full Billy-Skill suite only warns) |
 | `PG_EVIDENCE` | the diff touches PostgreSQL-only code and no PostgreSQL is available, or, with `--run-gates`, the PostgreSQL run skipped, failed or errored a test |
 
 - **Exit 0** (PASS, or WARN only): continue to Phase 1 and mention each WARN in the audit summary.
@@ -183,7 +183,7 @@ python3 <skill-root>/scripts/capture_command_evidence.py \
 
 **PostgreSQL evidence.** When the diff touches PostgreSQL-only code (the manifest says `requires_pg_evidence`), a run on SQLite proves nothing: about 40 backend tests skip without PostgreSQL, and four of the five test files skip on any exception. Run the suite with:
 ```bash
-python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-backend --start-container
+python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/<backend-repo> --start-container
 ```
 - Uses `MIGRATION_DATABASE_URL` when it is set; otherwise `--start-container` starts a throwaway `postgres:16-alpine` on `127.0.0.1` with a random password and removes it afterwards (`DEC-AW-047` R6).
 - The run is evidence only when pytest exits 0 **and** its summary shows zero skipped, failed and errored tests.
@@ -218,7 +218,7 @@ python3 <skill-root>/scripts/pg_test_run.py --backend <workspace-root>/smart5-ba
    python3 <skill-root>/scripts/audit_runner.py \
      --task-id <TASK-ID> \
      --workspace <workspace-root> \
-     --audits-dir <workspace-root>/smart5-docs/agent-work/audits \
+     --audits-dir <workspace-root>/<docs-repo>/agent-work/audits \
      --manifest-file manifest.json \
      --evidence-file evidence.jsonl \
      --findings-file findings.json
@@ -255,7 +255,7 @@ A finding that existed before the task and is not exposed by it is `PRE_EXISTING
 
 All evidence is written to:
 ```text
-smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
+<docs-repo>/agent-work/audits/<TASK-ID>/attempt-<NNN>/
 ├── manifest.json
 ├── evidence.jsonl
 ├── findings.json
@@ -267,7 +267,7 @@ smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
 ### Legacy Compatibility
 - Historical `attempt-001.md` files are preserved untouched and registered in `LEGACY_AUDITS_REGISTRY.md`.
 - Attempt resolver increments sequentially: If `attempt-001.md` exists, next is `attempt-002/`.
-- Summary table in `smart5-docs/agent-work/TASKS.md` links to `audits/<TASK-ID>/attempt-<NNN>/report.md` for v2 attempts.
+- Summary table in `<docs-repo>/agent-work/TASKS.md` links to `audits/<TASK-ID>/attempt-<NNN>/report.md` for v2 attempts.
 
 ---
 

@@ -20,7 +20,7 @@ SHARED_SCRIPTS = [
     "ledger_merge_guard.py",
 ]
 
-TREES = ("core-skills", "skills")
+TREES = ("core-skills",)
 CANONICAL = ("audit-task", "scripts")
 COPIES = (("pick-task", "scripts"),)
 

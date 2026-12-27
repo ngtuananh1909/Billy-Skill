@@ -21,7 +21,7 @@ description: "Comprehensive read-only audit of ONE named repository, or ALL Git 
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill code-audit --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill code-audit --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
@@ -50,7 +50,7 @@ Investigate the highest-risk paths first using the 22 expanded audit domains (se
 11. **API & Contract Compatibility**: Traefik prefix preservation, `SPEC-E00` error envelope (`correlation_id` + `X-Correlation-ID`), OpenAPI drift.
 12. **Database & Migrations**: Alembic forward/downgrade migration tests, constraints, optimistic locking.
 13. **Frontend UI States**: Loading, Empty, Error (with correlation ID), Permission Denied, Stale Version states; zero `any`.
-14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, Academic Trust palette (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`), no emoji clutter.
+14. **Accessibility (WCAG 2.1 AA) & UX**: Keyboard navigation, ARIA attributes, Project design tokens (`<docs-repo>/DESIGN.md`), no emoji clutter.
 15. **Performance & Resilience**: N+1 queries, list pagination, memory management, p95 < 2s target for 300 users (`NFR-PERF-001`).
 16. **Observability & Audit Log**: Correlation ID propagation (`X-Correlation-ID`), structured logging, immutable audit trail.
 17. **Infrastructure & Containers**: Network boundaries (`gateway_net` vs `internal_net`), internal ports unpublished.
@@ -80,7 +80,7 @@ Read `references/report-template.md` for the required output and `references/aud
 
 ## v4 project intelligence and deeper discovery
 
-- Consult `./smart5-kb/START_HERE.md` and `KNOWLEDGE_MAP.json` first as the curated KB entrypoint (never override `smart5-docs` or verified source code). When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current**.
+- Consult `./<kb-repo>/START_HERE.md` and `KNOWLEDGE_MAP.json` first as the curated KB entrypoint (never override `<docs-repo>` or verified source code). When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current**.
 - `repo_scope.py` now discovers independent Git repositories up to 12 directory levels by default and reports `discovery_warnings`. Increase `--depth` when necessary and transparently report any limit.
 - For relevant project-specific checks, consult approved `.agents/skills/` instructions but **do not run their commands without inspecting actual side effects**. The global audit/review skill remains read-only; report optional validation separately.
 - Evidence ledger should distinguish `DOCUMENTED`, `CODE_VERIFIED`, `TEST_EXECUTED`, `UNKNOWN` and `CONTRADICTED`; never conflate documentation intent with implementation.

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Audit runner and report orchestrator for Smart5 audit-task workflow v2.
+"""Audit runner and report orchestrator for audit-task workflow v2.
 
 Orchestrates scope resolution, automated evidence collection, fail-closed
 validation, verdict derivation, and human-readable report rendering into
 immutable attempt directories:
-  smart5-docs/agent-work/audits/<TASK-ID>/attempt-<NNN>/
+  <docs_root>/agent-work/audits/<TASK-ID>/attempt-<NNN>/
     ├── manifest.json
     ├── evidence.jsonl
     ├── findings.json
@@ -71,7 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task-id", type=str, required=True, help="Task ID being audited")
     parser.add_argument("--commit-sha", type=str, default="", help="Exact commit SHA being audited")
-    parser.add_argument("--audits-dir", type=Path, required=True, help="Path to smart5-docs/agent-work/audits")
+    parser.add_argument("--audits-dir", type=Path, required=True, help="Path to <docs_root>/agent-work/audits")
     parser.add_argument("--workspace", type=Path, default=None, help="Path to workspace root")
     parser.add_argument("--manifest-file", type=Path, default=None, help="Pre-generated manifest.json path")
     parser.add_argument("--evidence-file", type=Path, default=None, help="Pre-generated evidence.jsonl path")

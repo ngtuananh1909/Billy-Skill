@@ -25,20 +25,13 @@ from typing import Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from classify_change import CLASS_ORDER, ClassificationResult, classify, collect_changes, glob_match, load_rules, plan_template_for  # noqa: E402
+from classify_change import CLASS_ORDER, ClassificationResult, _role_map_from_workspace, classify, collect_changes, glob_match, load_rules, plan_template_for  # noqa: E402
 from ledger_merge_guard import DEFAULT_FILE as DECISIONS_FILE, LedgerGuardError, read_ledger, removed_records  # noqa: E402
 from pg_test_run import PgRunResult, PostgresUnavailable, redact_url, run_pg_tests, throwaway_postgres  # noqa: E402
 from workspace_state import (  # noqa: E402
     Change,
     PlanHeader,
     ProjectConfig,
-    REPO_BACKEND,
-    REPO_DOCS,
-    REPO_FRONTEND,
-    REPO_AI,
-    REPO_GATEWAY,
-    REPO_KB,
-    REPO_SKILL,
     config_repos_for,
     content_fingerprint,
     dirty_paths,
@@ -74,7 +67,7 @@ FRONTEND_GATES = [
     ("npm run build", ["npm", "run", "build"]),
 ]
 GATEWAY_GATES = [("docker compose config", ["docker", "compose", "config", "--quiet"])]
-# smart5-AI uses the same uv/ruff/pytest gates as the backend (SPEC-E00-ADDENDUM-AI-SERVICE §11).
+# AI service repositories use the same uv/ruff/pytest gates as the backend by default.
 AI_GATES = BACKEND_GATES
 
 # Test modules that cover each skill. The shared core modules always run. The full suite runs
@@ -109,15 +102,13 @@ SKILL_PATH_MODULES = [
 # This module reads the installed ~/.gemini rules, so most of it fails on a machine without them (TASK-E00-014).
 # It runs in the advisory full suite only.
 SKILL_FULL_SUITE_ONLY = ["test_swarm_model_routing"]
-# Tests that read ~/.gemini or the live smart5-docs ledger, so they fail on a clean clone (TASK-E00-014).
-# A targeted module whose only failures are in this list warns instead of failing. Remove the list
-# when TASK-E00-014 makes those tests hermetic.
+# Tests that read ~/.gemini or a live docs ledger, so they fail on a clean clone.
+# A targeted module whose only failures are in this list warns instead of failing.
 KNOWN_LIVE_DATA_TESTS = frozenset({
     "test_03_agents_md_integration_section",
     "test_04_gemini_md_preservation_and_standalone_summary",
     "test_live_workspace_e01_dry_run",
     "test_production_dry_run_isolates_sync_test_issues",
-    "test_real_smart5_docs_fixture_parsing",
 })
 _FAILED_TEST_RE = re.compile(r"^(?:FAIL|ERROR): (\w+) \(", re.MULTILINE)
 _SKILL_PATH_RE = re.compile(r"^(?:core-skills|skills)/([^/]+)/")
@@ -127,14 +118,14 @@ Runner = Callable[[list[str], Path, int], tuple[int, str, str]]
 Which = Callable[[str], "str | None"]
 
 _EVIDENCE_LABELS = {
-    "backend": REPO_BACKEND,
-    "frontend": REPO_FRONTEND,
-    "gateway": REPO_GATEWAY,
-    "ai": REPO_AI,
-    "docs": REPO_DOCS,
-    "kb": REPO_KB,
-    "skill": REPO_SKILL,
-    "skills": REPO_SKILL,
+    "backend": "backend",
+    "frontend": "frontend",
+    "gateway": "gateway",
+    "ai": "ai",
+    "docs": "docs",
+    "kb": "kb",
+    "skill": "tooling",
+    "skills": "tooling",
 }
 _EVIDENCE_RE = re.compile(r"\b([A-Za-z0-9._-]+)=([0-9a-f]{7,40})\b")
 
@@ -265,7 +256,7 @@ def check_spec_bound(row, docs: Path, decisions: str) -> CheckResult:
 def check_clean_trees(
     workspace: Path,
     repo_names: list[str],
-    docs_repo: str = REPO_DOCS,
+    docs_repo: str = "docs",
     docs_subpath: str = "",
 ) -> CheckResult:
     problems = []
@@ -289,7 +280,7 @@ def check_target_shas(
     workspace: Path,
     row,
     repo_names: list[str],
-    docs_repo: str = REPO_DOCS,
+    docs_repo: str = "docs",
     config: ProjectConfig | None = None,
 ) -> CheckResult:
     recorded = {}
@@ -367,13 +358,13 @@ def check_environment(
         notes.append("git, python " + f"{sys.version_info.major}.{sys.version_info.minor}")
         return CheckResult("ENVIRONMENT", "PASS", "tools available for " + (", ".join(repo_names) or "docs") + f" ({'; '.join(notes)})")
 
-    uv_repos = [repo for repo in (REPO_BACKEND, REPO_AI) if repo in repo_names]
+    uv_repos = [repo for repo in ("backend", "ai") if repo in repo_names]
     if uv_repos and not which("uv"):
         missing.append("uv")
     elif uv_repos:
         for repo in uv_repos:
             if not (workspace / repo).is_dir():
-                missing.append(f"{repo} repository directory (clone it next to smart5-docs)")
+                missing.append(f"{repo} repository directory (configure in .agent/team.yaml)")
                 continue
             code, _out, err = runner(
                 ["uv", "run", "--no-sync", "python", "-c", "import fastapi, sqlalchemy"],
@@ -381,19 +372,19 @@ def check_environment(
                 180,
             )
             if code != 0:
-                label = "backend" if repo == REPO_BACKEND else repo
+                label = "backend" if repo == "backend" else repo
                 missing.append(f"{label} environment cannot import fastapi and sqlalchemy ({_last_line(err) or 'exit ' + str(code)})")
-    if REPO_FRONTEND in repo_names:
+    if "frontend" in repo_names:
         for tool in ("node", "npm"):
             if not which(tool):
                 missing.append(tool)
-        if not (workspace / REPO_FRONTEND / "node_modules").is_dir():
-            missing.append("smart5-frontend/node_modules (run npm ci)")
-    if REPO_GATEWAY in repo_names:
+        if not (workspace / "frontend" / "node_modules").is_dir():
+            missing.append("frontend/node_modules (run npm ci)")
+    if "gateway" in repo_names:
         if not which("docker"):
             missing.append("docker")
         else:
-            code, _out, err = runner(["docker", "compose", "version"], workspace / REPO_GATEWAY, 60)
+            code, _out, err = runner(["docker", "compose", "version"], workspace / "gateway", 60)
             if code != 0:
                 missing.append(f"docker compose ({_last_line(err) or 'exit ' + str(code)})")
     if missing:
@@ -416,7 +407,7 @@ def read_task_diff(
     workspace: Path,
     header: PlanHeader,
     repo_names: list[str],
-    docs_repo: str = REPO_DOCS,
+    docs_repo: str = "docs",
     docs_subpath: str = "",
 ) -> TaskDiff:
     changes, lines, warnings = collect_changes(workspace, repo_names)
@@ -430,7 +421,8 @@ def read_task_diff(
         for key, value in lines.items()
         if not is_generated_record(*key, docs_repo=docs_repo, docs_subpath=docs_subpath)
     }
-    result = classify(changes, lines) if changes and not warnings else None
+    role_map = _role_map_from_workspace(workspace)
+    result = classify(changes, lines, role_map=role_map) if changes and not warnings else None
     return TaskDiff(header=header, changes=changes, result=result, warnings=warnings)
 
 
@@ -501,7 +493,7 @@ def _shown(paths: list[str]) -> str:
 def check_plan_scope(
     diff: TaskDiff,
     accept_undeclared: list[str],
-    docs_repo: str = REPO_DOCS,
+    docs_repo: str = "docs",
     docs_subpath: str = "",
 ) -> CheckResult:
     """Every changed file must be one the approved plan declared; production code outside it fails."""
@@ -545,7 +537,7 @@ def check_plan_scope(
     return CheckResult("PLAN_SCOPE", "PASS", f"all {len(diff.changes)} changed file(s) are declared by the plan")
 
 
-def check_kb_valid(workspace: Path, repo_names: list[str], runner: Runner, kb_repo: str = REPO_KB) -> CheckResult:
+def check_kb_valid(workspace: Path, repo_names: list[str], runner: Runner, kb_repo: str = "") -> CheckResult:
     if not kb_repo or kb_repo not in repo_names:
         return CheckResult("KB_VALID", "SKIP", "knowledge-base is not part of the task")
     kb = workspace / kb_repo
@@ -567,9 +559,9 @@ def _pin_hits(knowledge_map: dict, changes: list[Change]) -> list[dict]:
     return hits
 
 
-def _decisions_only_appended(workspace: Path) -> bool:
+def _decisions_only_appended(workspace: Path, docs_repo: str = "docs") -> bool:
     """True when the task's DECISIONS.md change, merge base to HEAD, removes or edits no DEC-AW record."""
-    docs = workspace / REPO_DOCS
+    docs = workspace / docs_repo
     base = merge_base(docs, "origin/main", "main")
     if not base:
         return False
@@ -583,8 +575,8 @@ def check_kb_pins(
     workspace: Path,
     repo_names: list[str],
     diff: TaskDiff,
-    kb_repo: str = REPO_KB,
-    docs_repo: str = REPO_DOCS,
+    kb_repo: str = "",
+    docs_repo: str = "docs",
 ) -> CheckResult:
     """KB entries pin the files they summarise; changing a pinned file needs a declared, completed KB update.
 
@@ -606,9 +598,9 @@ def check_kb_pins(
     if not hits:
         return CheckResult("KB_PINS", "PASS", "no KB source pin points at a file this task changed")
     on_decisions = [h for h in hits if (h["repo"], h["path"]) == (docs_repo, DECISIONS_FILE)]
-    appended = on_decisions if on_decisions and _decisions_only_appended(workspace) else []
+    appended = on_decisions if on_decisions and _decisions_only_appended(workspace, docs_repo=docs_repo) else []
     if not appended:
-        return _check_pinned_changes(workspace, diff, hits)
+        return _check_pinned_changes(workspace, diff, hits, kb_repo=kb_repo)
     note = (
         f"{len(appended)} KB pin(s) point at {docs_repo}:{DECISIONS_FILE}, to which this task only appended records; "
         f"verify each statement still holds, no re-pin needed: {_shown([h['kb_id'] for h in appended])}"
@@ -617,12 +609,12 @@ def check_kb_pins(
     others = [h for h in hits if h not in appended]
     if not others:
         return CheckResult("KB_PINS", "WARN", note, details=details)
-    result = _check_pinned_changes(workspace, diff, others)
+    result = _check_pinned_changes(workspace, diff, others, kb_repo=kb_repo)
     status = "FAIL" if result.status == "FAIL" else "WARN"
     return CheckResult("KB_PINS", status, f"{result.message}; {note}", details=result.details + details)
 
 
-def _check_pinned_changes(workspace: Path, diff: TaskDiff, hits: list[dict]) -> CheckResult:
+def _check_pinned_changes(workspace: Path, diff: TaskDiff, hits: list[dict], kb_repo: str = "") -> CheckResult:
     """The KB Impact rules for changed files that KB entries pin."""
     listing = _shown([f"{h['kb_id']} -> {h['repo']}:{h['path']}" for h in hits])
     impact = diff.header.kb_impact
@@ -642,9 +634,9 @@ def _check_pinned_changes(workspace: Path, diff: TaskDiff, hits: list[dict]) -> 
             problems.append(f"{hit['kb_id']} {hit['repo']}:{hit['path']} (stale)")
     if problems:
         return CheckResult("KB_PINS", "FAIL", f"KB Impact: UPDATE_REQUIRED but {len(problems)} pin(s) are stale: {_shown(problems)}; re-pin them in KNOWLEDGE_MAP.json", details=problems)
-    if not any(c.repo == REPO_KB for c in diff.changes):
-        return CheckResult("KB_PINS", "FAIL", "KB Impact: UPDATE_REQUIRED but smart5-kb has no commit on this branch")
-    return CheckResult("KB_PINS", "PASS", f"{len(hits)} KB pin(s) re-pinned and smart5-kb has commits", details=details)
+    if not any(c.repo == kb_repo for c in diff.changes):
+        return CheckResult("KB_PINS", "FAIL", f"KB Impact: UPDATE_REQUIRED but {kb_repo or 'KB repo'} has no commit on this branch")
+    return CheckResult("KB_PINS", "PASS", f"{len(hits)} KB pin(s) re-pinned and {kb_repo or 'KB repo'} has commits", details=details)
 
 
 @dataclass
@@ -680,7 +672,14 @@ def load_latest_review(docs: Path, task_id: str) -> ReviewState:
     return state
 
 
-def check_review_present(workspace: Path, review: ReviewState, diff: TaskDiff, task_id: str) -> CheckResult:
+def check_review_present(
+    workspace: Path,
+    review: ReviewState,
+    diff: TaskDiff,
+    task_id: str,
+    docs_repo: str = "docs",
+    docs_subpath: str = "",
+) -> CheckResult:
     """A pre-commit review must exist, approve the work, and cover exactly the content now at HEAD."""
     if diff.warnings or not diff.changes:
         return CheckResult("REVIEW_PRESENT", "SKIP", "no changed files to review")
@@ -699,7 +698,7 @@ def check_review_present(workspace: Path, review: ReviewState, diff: TaskDiff, t
     by_repo: dict[str, list[str]] = {}
     for change in diff.changes:
         # Governance ledgers change again after the review (the checkpoint), and older sidecars never listed them.
-        if not is_governance_ledger(change.repo, change.path):
+        if not is_governance_ledger(change.repo, change.path, docs_repo=docs_repo, docs_subpath=docs_subpath):
             by_repo.setdefault(change.repo, []).append(change.path)
     for repo, paths in sorted(by_repo.items()):
         info = reviewed.get(repo)
@@ -764,10 +763,10 @@ def check_plan_size(docs: Path, task_id: str, diff: TaskDiff) -> CheckResult:
     return CheckResult("PLAN_SIZE", "PASS", f"plan is {size} bytes, within the {effective} budget of {budget} bytes")
 
 
-def _skill_test_modules(changes: list[Change]) -> list[str]:
+def _skill_test_modules(changes: list[Change], tooling_repo: str = "tooling") -> list[str]:
     modules = list(SKILL_CORE_MODULES)
     for change in changes:
-        if change.repo != REPO_SKILL:
+        if tooling_repo and change.repo != tooling_repo:
             continue
         skill = _SKILL_PATH_RE.match(change.path)
         if skill:
@@ -781,9 +780,9 @@ def _skill_test_modules(changes: list[Change]) -> list[str]:
     return sorted({f"tests.{name}" for name in modules})
 
 
-def _only_known_live_data_failures(repo: str, output: str) -> list[str]:
+def _only_known_live_data_failures(repo: str, output: str, tooling_repo: str = "tooling") -> list[str]:
     """The failing test names when every failure is a known live-data test, else an empty list."""
-    if repo != REPO_SKILL:
+    if tooling_repo and repo != tooling_repo:
         return []
     failed = sorted(set(_FAILED_TEST_RE.findall(output)))
     return failed if failed and all(name in KNOWN_LIVE_DATA_TESTS for name in failed) else []
@@ -799,17 +798,21 @@ def _gates_for(
         rcfg = config.repo_by_name(repo)
         if rcfg and rcfg.gates:
             return [(cmd, shlex.split(cmd)) for cmd in rcfg.gates if shlex.split(cmd)], []
+        if rcfg and rcfg.role == "tooling":
+            targeted = ("targeted tests", ["python3", "-m", "unittest", *_skill_test_modules(changes, tooling_repo=repo)])
+            full = ("full suite", ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "tests"])
+            return [targeted], [full]
         return [], []
-    if repo == REPO_BACKEND:
+    if repo == "backend":
         return BACKEND_GATES, []
-    if repo == REPO_FRONTEND:
+    if repo == "frontend":
         return FRONTEND_GATES, []
-    if repo == REPO_GATEWAY:
+    if repo == "gateway":
         return GATEWAY_GATES, []
-    if repo == REPO_AI:
+    if repo == "ai":
         return AI_GATES, []
-    if repo == REPO_SKILL:
-        targeted = ("targeted tests", ["python3", "-m", "unittest", *_skill_test_modules(changes)])
+    if repo == "tooling":
+        targeted = ("targeted tests", ["python3", "-m", "unittest", *_skill_test_modules(changes, tooling_repo=repo)])
         full = ("full suite", ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "tests"])
         return [targeted], [full]
     return [], []
@@ -838,7 +841,9 @@ def check_gates(
             if code == 0:
                 passed.append(f"{repo}: {label}")
                 continue
-            known = _only_known_live_data_failures(repo, out + "\n" + err)
+            rcfg = config.repo_by_name(repo) if config is not None else None
+            tooling_repo = repo if (rcfg is not None and rcfg.role == "tooling") else "tooling"
+            known = _only_known_live_data_failures(repo, out + "\n" + err, tooling_repo=tooling_repo)
             if known:
                 warnings.append(f"{repo}: {label} failed only in tests that read live data ({', '.join(known)}); see TASK-E00-014")
             else:
@@ -883,7 +888,10 @@ def check_pg_evidence(
     pg_runner: Callable[[Path], PgRunResult],
 ) -> CheckResult:
     """The diff touches PostgreSQL-only code, so a run on a real PostgreSQL with zero skips is required."""
-    if REPO_BACKEND not in repo_names or diff.result is None or not diff.result.requires_pg_evidence:
+    cfg = load_project_config(workspace)
+    backend_names = [r.name for r in cfg.repos_for_role("backend")] or (["backend"] if "backend" in repo_names else [])
+    backend_repo = next((r for r in backend_names if r in repo_names), "")
+    if not backend_repo or diff.result is None or not diff.result.requires_pg_evidence:
         return CheckResult("PG_EVIDENCE", "SKIP", "the diff has no PostgreSQL-only code")
     supplied = environ.get("MIGRATION_DATABASE_URL", "").strip()
     if not run_gates:
@@ -904,7 +912,7 @@ def check_pg_evidence(
     if not clean_ok:
         return CheckResult("PG_EVIDENCE", "SKIP", "working tree is not clean; PostgreSQL tests only count at a committed state")
     try:
-        result = pg_runner(workspace / REPO_BACKEND)
+        result = pg_runner(cfg.repo_dir(workspace, backend_repo) if cfg.source != "missing" else (workspace / backend_repo))
     except PostgresUnavailable as error:
         return CheckResult("PG_EVIDENCE", "FAIL", f"PostgreSQL unavailable: {error}")
     if result.ok:
@@ -990,7 +998,7 @@ def run_preflight(
     report.checks.append(check_kb_valid(workspace, repo_names, runner, kb_repo=kb_repo))
     report.checks.append(check_kb_pins(workspace, repo_names, diff, kb_repo=kb_repo, docs_repo=docs_repo))
     review = load_latest_review(docs, task_id)
-    report.checks.append(check_review_present(workspace, review, diff, task_id))
+    report.checks.append(check_review_present(workspace, review, diff, task_id, docs_repo=docs_repo, docs_subpath=docs_subpath))
     report.checks.append(check_semantic_review(review, diff))
     clean_ok = clean.status == "PASS"
     report.checks.append(check_gates(workspace, code_repos, diff.changes, run_gates, clean_ok, runner, config=config))
@@ -1011,7 +1019,7 @@ def format_report(report: PreflightReport) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--workspace", type=Path, default=Path("."), help="Workspace root (contains smart5-docs)")
+    parser.add_argument("--workspace", type=Path, default=Path("."), help="Workspace root (contains .agent/team.yaml)")
     parser.add_argument("--task-id", required=True, help="Task ID, e.g. TASK-E00-013")
     parser.add_argument(
         "--run-gates", action="store_true",

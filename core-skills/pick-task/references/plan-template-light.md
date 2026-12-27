@@ -26,4 +26,4 @@ For documentation-only changes (budget 3 KB). Any code, migration or governance 
 `KB Impact: [NONE | VERIFY_ONLY | UPDATE_REQUIRED]`
 
 ## Approval
-Recorded in `smart5-docs/agent-work/DECISIONS.md` as `plan_content_sha256` after "Duyệt plan [TASK-ID]".
+Recorded in `<docs-repo>/agent-work/DECISIONS.md` as `plan_content_sha256` after "Duyệt plan [TASK-ID]".

@@ -14,7 +14,7 @@ compatibility: "Cross-platform. Vendor-neutral."
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill find-skill --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill find-skill --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese trade-off summaries and 3-option questions.
@@ -47,7 +47,7 @@ find-skill <query> [--domain <domain>]
 
 ## Workflow
 
-1. **Identify Requirement**: Determine whether the required capability is covered by bundled skills (`Smart5-Skill`).
+1. **Identify Requirement**: Determine whether the required capability is covered by bundled skills (`Billy-Skill`).
 2. **Search Catalogs**: Inspect official registries (e.g. Agent Marketplace or `skills.sh`) using read-only search tools.
 3. **Apply 10-Point Gate**: Screen candidate skills against the 10 criteria.
 4. **Report Findings**: Present candidate analysis in chat with clear trade-offs.

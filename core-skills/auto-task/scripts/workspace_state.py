@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared workspace helpers for the Smart5 pick-task and audit-task skills.
+"""Shared workspace helpers for the Billy-Skill pick-task and audit-task skills.
 
 One reader for the ledger (TASKS.md), the Repo and Spec cells, the approval
 digests recorded in DECISIONS.md, plan front matter, git change sets and the
@@ -190,47 +190,19 @@ def find_task_row(source: str | Path, task_id: str) -> TaskRow | None:
 
 # Repo and Spec cells -----------------------------------------------------------
 
-REPO_BACKEND = "smart5-backend"
-REPO_FRONTEND = "smart5-frontend"
-REPO_GATEWAY = "smart5-gateway"
-REPO_DOCS = "smart5-docs"
-REPO_KB = "smart5-kb"
-REPO_SKILL = "Smart5-Skill"
-# Internal AI service repository (DEC-AW-068); ledger Repo value `AI`.
-REPO_AI = "smart5-AI"
 
-
-def repos_for(repo_cell: str | None) -> list[str]:
-    """Map a ledger Repo cell to repository directory names. Every keyword counts, not the first."""
-    low = (repo_cell or "").lower()
-    if re.search(r"\ball\b", low):
-        return [REPO_BACKEND, REPO_FRONTEND, REPO_GATEWAY, REPO_AI, REPO_DOCS]
-    found: list[str] = []
-    if "backend" in low:
-        found.append(REPO_BACKEND)
-    if "frontend" in low:
-        found.append(REPO_FRONTEND)
-    if "gateway" in low:
-        found.append(REPO_GATEWAY)
-    # Word match only: "ai" also occurs inside words such as "email" or "detail".
-    if re.search(r"\bai\b", low):
-        found.append(REPO_AI)
-    if "docs" in low or "primary repo" in low:
-        found.append(REPO_DOCS)
-    if re.search(r"\bkb\b", low) or "smart5-kb" in low:
-        found.append(REPO_KB)
-    if "tooling" in low or "skill" in low:
-        found.append(REPO_SKILL)
-    return found or [REPO_DOCS]
+def repos_for(repo_cell: str | None, config: ProjectConfig | None = None) -> list[str]:
+    """Map a ledger Repo cell using ProjectConfig (.agent/team.yaml). Fails closed (returns []) when unconfigured."""
+    return config_repos_for(repo_cell, config)
 
 
 _NO_SPEC_VALUES = {"", "—", "–", "-", "none", "null", "n/a", "na"}
 _SPEC_ID_RE = re.compile(r"SPEC-E\d{2}(?:-[A-Z0-9]+)*")
 
 
-# Task records under smart5-docs/agent-work. Generated records (plans, audits, reviews, evidence) are written
+# Task records under <docs_root>/agent-work. Generated records (plans, audits, reviews, evidence) are written
 # around a task and are never its reviewed content. The governance ledgers are content: a task that changes
-# them is reviewed and its KB pins are checked (TASK-E00-015). Every other agent-work file is an ordinary file.
+# them is reviewed and its KB pins are checked. Every other agent-work file is an ordinary file.
 GENERATED_RECORD_DIRS = ("audits", "reviews", "plans", "epic-audits", "evidence")
 GOVERNANCE_LEDGERS = ("DECISIONS.md", "TASKS.md", "TRACEABILITY.md", "QUESTIONS.md")
 
@@ -238,7 +210,7 @@ GOVERNANCE_LEDGERS = ("DECISIONS.md", "TASKS.md", "TRACEABILITY.md", "QUESTIONS.
 def is_generated_record(
     repo: str,
     path: str,
-    docs_repo: str = REPO_DOCS,
+    docs_repo: str = "docs",
     docs_subpath: str = "",
 ) -> bool:
     """True for <docs_root>/agent-work/{audits,reviews,plans,epic-audits,evidence}/ files."""
@@ -251,7 +223,7 @@ def is_generated_record(
 def is_governance_ledger(
     repo: str,
     path: str,
-    docs_repo: str = REPO_DOCS,
+    docs_repo: str = "docs",
     docs_subpath: str = "",
 ) -> bool:
     """True for <docs_root>/agent-work/{DECISIONS,TASKS,TRACEABILITY,QUESTIONS}.md."""
@@ -466,7 +438,7 @@ def probe_workspace_project(workspace_root: Path) -> dict:
 
     docs_candidates = [
         rel
-        for rel in ("docs/ba", "docs", "smart5-docs")
+        for rel in ("docs/ba", "docs")
         if (root / rel).is_dir()
     ]
     team_file = root / ".agent" / "team.yaml"
@@ -543,30 +515,6 @@ def load_project_config(workspace_root: Path) -> ProjectConfig:
                 notice="Missing .agent/team.yaml — scan workspace, ask user, and write .agent/team.yaml.",
             )
 
-    # On-disk Smart5 workspace (only when smart5-docs directory physically exists on disk)
-    if (root / "smart5-docs").is_dir():
-        repos = [
-            RepoConfig(name=REPO_BACKEND, path=REPO_BACKEND, role="backend", gates=["uv run ruff check .", "uv run pytest"]),
-            RepoConfig(name=REPO_FRONTEND, path=REPO_FRONTEND, role="frontend", gates=["npm run lint", "npm run typecheck", "npm test"]),
-            RepoConfig(name=REPO_GATEWAY, path=REPO_GATEWAY, role="gateway", gates=["docker compose config --quiet"]),
-            RepoConfig(name=REPO_AI, path=REPO_AI, role="ai", gates=["uv run ruff check .", "uv run pytest"]),
-            RepoConfig(name=REPO_DOCS, path=REPO_DOCS, role="docs"),
-            RepoConfig(name=REPO_KB, path=REPO_KB, role="kb"),
-            RepoConfig(name=REPO_SKILL, path=REPO_SKILL, role="tooling", gates=["python3 -m unittest discover -s tests -q"]),
-        ]
-        return ProjectConfig(
-            project_name="Smart5",
-            project_slug="smart5",
-            docs_root=REPO_DOCS,
-            docs_repo=REPO_DOCS,
-            docs_subpath="",
-            kb_root=REPO_KB if (root / REPO_KB).is_dir() else "",
-            topology="multi-repo",
-            repositories=repos,
-            source="on_disk_smart5",
-            notice="Missing .agent/team.yaml — scan workspace, ask user, and write .agent/team.yaml.",
-        )
-
     return ProjectConfig(
         project_name="",
         project_slug="",
@@ -579,7 +527,7 @@ def load_project_config(workspace_root: Path) -> ProjectConfig:
 
 
 def find_workspace_root(start_dir: Path | None = None) -> Path:
-    """Locate workspace root by .agent/team.yaml, docs/ba ledger, or on-disk smart5-docs."""
+    """Locate workspace root by .agent/team.yaml or on-disk docs/ba ledger."""
     current = (start_dir or Path.cwd()).resolve()
     for candidate in [current, *current.parents]:
         if (candidate / ".agent" / "team.yaml").is_file():
@@ -587,16 +535,13 @@ def find_workspace_root(start_dir: Path | None = None) -> Path:
     for candidate in [current, *current.parents]:
         if (candidate / "docs" / "ba" / "agent-work" / "TASKS.md").is_file():
             return candidate
-    for candidate in [current, *current.parents]:
-        if (candidate / "smart5-docs").is_dir():
-            return candidate
     return current
 
 
 def config_repos_for(repo_cell: str | None, config: ProjectConfig | None = None) -> list[str]:
-    """Map a ledger Repo cell using ProjectConfig when present, else legacy Smart5 mapping."""
-    if config is None or config.source in ("missing", "on_disk_smart5"):
-        return repos_for(repo_cell)
+    """Map a ledger Repo cell using ProjectConfig (.agent/team.yaml). Returns [] when unconfigured."""
+    if config is None or config.source == "missing":
+        return []
 
     low = (repo_cell or "").strip().lower()
     if not low or low in {"—", "–", "-", "none", "n/a"}:

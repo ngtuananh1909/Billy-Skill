@@ -42,7 +42,7 @@ When posting GitHub review comments (Phase 2), prefix each comment with the Sect
 - **Local repo matched:** `<yes|no>` (`<local_repo_path or —>`)
 - **Local branch / HEAD:** `<local_branch or —>` / `<local_head_sha or —>`
 - **Matches PR `head_sha`:** `<true|false|N/A>`
-- **Docs / specs consulted:** `<AGENTS.md, smart5-kb domain pack, SPEC path, or none>`
+- **Docs / specs consulted:** `<AGENTS.md, <kb-repo> domain pack, SPEC path, or none>`
 - **Context caveat:** `<none, or explain that local checkout is on a different SHA and review relies on diff.patch>`
 
 ---

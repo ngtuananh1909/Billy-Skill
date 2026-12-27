@@ -16,7 +16,7 @@ Usage:
 
 Exit codes: 0 pass, 1 a record was dropped and not restored, 2 usage or git error.
 Python 3.10+, standard library only. Byte-identical copies live in audit-task, pick-task and safe-git-pr,
-and smart5-docs vendors one under .github/scripts/ for its CI.
+and the docs repo may vendor one under .github/scripts/ for its CI.
 """
 
 from __future__ import annotations
@@ -316,7 +316,7 @@ def format_report(report: GuardReport) -> str:
     if not report.ok:
         lines.append(
             "Restore each DROPPED record on main with an append-only commit (a new id, the original lines verbatim, "
-            "notes as new lines) and tell Billy."
+            "notes as new lines) and tell the Project Lead."
         )
     lines.append(f"LEDGER_GUARD: {'PASS' if report.ok else 'FAIL'}")
     return "\n".join(lines)

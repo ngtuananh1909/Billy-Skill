@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two-tier SemVer version check and repository parity validator for Smart5-Skill.
+"""Two-tier SemVer version check and repository parity validator for Billy-Skill.
 
 Modes:
   1. Repository validation (--check-repo):
@@ -407,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         "--repo",
         type=Path,
         default=None,
-        help="Path to Smart5-Skill repository root (default: auto-detected)",
+        help="Path to Billy-Skill repository root (default: auto-detected)",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(

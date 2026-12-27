@@ -22,7 +22,7 @@ description: "Read-only high-signal code review of ONE named repository or ALL r
 
 Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
 ```bash
-python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill code-review --installed-skill-md <skill-root>/SKILL.md
+python3 <skill-repo>/resources/scripts/check_skill_version.py --skill code-review --installed-skill-md <skill-root>/SKILL.md
 ```
 On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
 - **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
@@ -46,7 +46,7 @@ On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` 
 
 ## v4 project intelligence and deeper discovery
 
-- Consult `./smart5-kb/START_HERE.md` and `KNOWLEDGE_MAP.json` first for cross-repo conventions and contracts. When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current** or prioritize it over `smart5-kb/` or `smart5-docs/`.
+- Consult `./<kb-repo>/START_HERE.md` and `KNOWLEDGE_MAP.json` first for cross-repo conventions and contracts. When `.agent-context/` exists, treat it strictly as a secondary historical snapshot from 2026-11-13 and **do not assume it is current** or prioritize it over `<kb-repo>/` or `<docs-repo>/`.
 - `repo_scope.py` now discovers independent Git repositories up to 12 directory levels by default and reports `discovery_warnings`. Increase `--depth` when necessary and transparently report any limit.
 - For relevant project-specific checks, consult approved `.agents/skills/` instructions but **do not run their commands without inspecting actual side effects**. The global audit/review skill remains read-only; report optional validation separately.
 - Evidence ledger should distinguish `DOCUMENTED`, `CODE_VERIFIED`, `TEST_EXECUTED`, `UNKNOWN` and `CONTRADICTED`; never conflate documentation intent with implementation.

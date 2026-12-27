@@ -76,13 +76,13 @@ Remediation loop: developer fixes reported blocking issues → executes affected
 
 **State semantics:** `IMPLEMENTING`, `AUDIT_PENDING`, `CHANGES_REQUESTED`, `TASK_AUDIT_PASS`, `DEGRADED_VERIFICATION`, `BLOCKED` are logical reporting labels unless the project maps them to its own workflow. `TASK_AUDIT_PASS` requires required approvals, applicable executed tests, evidence and qualified independent audit; it does *not* authorize release or Epic closure.
 
-## 6. Approval, security, and Smart5 coexistence invariants
+## 6. Approval, security, and docs-first coexistence invariants
 
 - Follow all applicable global/project specs, plans, `pick-task`, `audit-task`, `code-review`, `code-audit`, `safe-git-pr`, `ba-forge`, and `safe-git-policy.md` requirements. Stronger approval gates always win; model fallback never relaxes them.
 - **Spec approval and plan approval are separate gates** unless the user explicitly approves a clearly bounded batch covering both. Unapproved changes, destructive actions or scope expansion require a fresh approval.
 - Coding workers never self-approve; auditors never modify source. Never commit, push, merge, create PR, deploy, delete data, expose secrets or update external trackers without corresponding explicit authorization and the existing publishing policy.
 - Keep evidence: user approval references, task/Epic and repository IDs, actual snapshot/commit SHAs, diff, actual worker models, tests/CI output, findings/fixes, unresolved issues. Leave Codex `/audit-epic` independent from Antigravity `/audit-task`.
-- `smart5-docs` (or project `docs/ba/` + `agent-work/`) remains the authoritative source of truth for task IDs, hierarchy, specs, and evidence; `jira-sync` remains a strictly downstream `docs -> Jira` mirror.
+- The configured project docs root (declared in `.agent/team.yaml`, e.g. `docs/ba/` + `agent-work/`) remains the authoritative source of truth for task IDs, hierarchy, specs, and evidence; `jira-sync` remains a strictly downstream `docs -> Jira` mirror.
 
 ## 7. Verification checklist
 

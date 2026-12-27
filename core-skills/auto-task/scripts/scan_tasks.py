@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Member-scoped task scanner and fail-closed dependency evaluator for auto-task.
 
-Reads .agent/member.local.yaml, smart5-docs/agent-work/TASKS.md, QUESTIONS.md,
+Reads .agent/member.local.yaml, <docs_root>/agent-work/TASKS.md, QUESTIONS.md,
 and claims/*.json to rank actionable tasks for the current team member.
 Python 3.10+, standard library only.
 """
@@ -458,9 +458,9 @@ def render_markdown(report: dict) -> str:
 
     s = report["summary"]
     lines = [
-        f"## Smart5 Task Scan (`member_id`: `{report['member_id']}`)",
+        f"## Task Scan (`member_id`: `{report['member_id']}`)",
         "",
-        f"- **smart5-docs Git:** branch `{report['git'].get('branch')}` | clean `{report['git'].get('clean')}`",
+        f"- **Docs Git:** branch `{report['git'].get('branch')}` | clean `{report['git'].get('clean')}`",
         f"- **Summary:** {s['mid_flight']} mid-flight | {s['eligible']} eligible | {s['needs_check']} needs-check | {s['blocked']} blocked | {s['owned_done']} done | {s.get('merged', 0)} merged",
         "",
     ]
@@ -499,7 +499,7 @@ def render_markdown(report: dict) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workspace", type=Path, default=None, help="Workspace root containing smart5-docs")
+    parser.add_argument("--workspace", type=Path, default=None, help="Workspace root containing .agent/team.yaml")
     parser.add_argument("--member", type=str, default=None, help="Override member_id from .agent/member.local.yaml")
     parser.add_argument("--epic", type=str, default=None, help="Filter tasks to a single Epic (e.g. E07)")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")

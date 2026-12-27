@@ -132,8 +132,8 @@ Validates that documentation accurately reflects the integrated state of the cod
 ### Evaluation Criteria
 - **SPEC Alignment**:
   - All acceptance criteria defined in `specs/SPEC-E??.md` are accounted for in code and tests.
-- **Knowledge Base (`smart5-kb`)**:
-  - If new architectural patterns, external dependencies, or security practices were introduced, corresponding entries in `smart5-kb` are verified or updated.
+- **Knowledge Base (`<kb-repo>`)**:
+  - If new architectural patterns, external dependencies, or security practices were introduced, corresponding entries in `<kb-repo>` are verified or updated.
 - **No Stale Documentation**:
   - Obsolete comments, outdated README instructions, or inaccurate schema docs are updated.
 

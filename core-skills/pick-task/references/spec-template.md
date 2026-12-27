@@ -4,7 +4,7 @@
 |---|---|
 | **Spec ID** | SPEC-E[XX] |
 | **Epic** | E[XX] — [Epic Title] |
-| **Domain Lead** | [Billy \| DuyTan \| TanPhat] |
+| **Domain Lead** | [<lead>] |
 | **Current Assignee** | [member_id] |
 | **Status** | [DRAFT \| AWAITING_APPROVAL \| APPROVED] |
 | **Dependencies** | [e.g. SPEC-E00, SPEC-E01] |
@@ -36,11 +36,11 @@
 
 | Repository | Baseline Status & Key Modules |
 |---|---|
-| `smart5-backend` | [FastAPI routers, models, migrations affected] |
-| `smart5-frontend` | [React features, pages, components affected] |
-| `smart5-gateway` | [Traefik routes or compose services affected] |
-| `smart5-AI` | [AI service modules, schema `ai` migrations, contract `ai-service/v1` changes affected] |
-| `smart5-docs` | [Requirements, specs, task records affected] |
+| `<backend-repo>` | [FastAPI routers, models, migrations affected] |
+| `<frontend-repo>` | [React features, pages, components affected] |
+| `<gateway-repo>` | [Traefik routes or compose services affected] |
+| `<ai-repo>` | [AI service modules, schema `ai` migrations, contract `ai-service/v1` changes affected] |
+| `<docs-repo>` | [Requirements, specs, task records affected] |
 
 ---
 
@@ -66,7 +66,7 @@
 
 ### 4.3 UI States & Accessibility (if Frontend affected)
 - States covered: Loading, Empty, Error (with `correlationId`), Permission Denied, Stale Version (`ViewState`).
-- Palette: Academic Trust (`smart5-docs/DESIGN.md` v2.0.0: `#003870`, `#10BCD4`).
+- Palette: follow project design tokens (`<docs-repo>/DESIGN.md`).
 - A11y: WCAG 2.1 AA, keyboard Tab/Enter/Space navigation, aria-label, focus traps.
 
 ### 4.4 AI / RAG Pipeline (if AI affected)
@@ -113,7 +113,7 @@ Evidence required: <tests, approved decision, source commit, audit result>
 ```yaml
 approval_record:
   spec_id: SPEC-E[XX]
-  approver_member_id: [billy | duytan | tanphat]
+  approver_member_id: <lead-member-id>
   approver_role: [Tech Lead | AI Engineer | Frontend]
   approval_timestamp: [UTC ISO-8601, e.g. 2026-11-14T12:00:00Z]
   spec_content_sha256: [SHA-256 hash of this document at approval time]

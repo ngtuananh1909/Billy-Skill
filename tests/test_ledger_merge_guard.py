@@ -1,6 +1,6 @@
 """Tests for the governance-ledger merge guard (TASK-E00-015).
 
-Merges on smart5-docs main silently dropped `### DEC-AW-*` records of agent-work/DECISIONS.md (E03 Gate D,
+Merges on acme-docs main silently dropped `### DEC-AW-*` records of agent-work/DECISIONS.md (E03 Gate D,
 EPIC-E03-F13): two branches appended records under one id and a conflict resolution kept only one side. The
 guard compares each merge with its parents and its merge base; sync_main.py and safe_push.py run it.
 
@@ -105,7 +105,7 @@ class GuardFixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
-        self.repo = self.root / "smart5-docs"
+        self.repo = self.root / "acme-docs"
         init_repo(self.repo)
         self.base = commit_ledger(self.repo, ledger(BASE_RECORD), "base ledger")
 
@@ -350,7 +350,7 @@ class TestSyncMainGuard(unittest.TestCase):
         git(root, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.ws = root / "workspace"
         self.ws.mkdir()
-        self.local = self.ws / "smart5-docs"
+        self.local = self.ws / "acme-docs"
         git(root, "clone", "-q", str(self.origin), str(self.local))
         configure(self.local)
         git(self.local, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -374,7 +374,7 @@ class TestSyncMainGuard(unittest.TestCase):
         self.assertIn("append-only", result["message"])
         self.assertEqual(git(self.local, "rev-parse", "refs/heads/main"), self.local_main)
         cli = subprocess.run(
-            [sys.executable, str(SYNC_SCRIPT), "--workspace", str(self.ws), "--repos", "smart5-docs", "--task-id", "TASK-E00-099"],
+            [sys.executable, str(SYNC_SCRIPT), "--workspace", str(self.ws), "--repos", "acme-docs", "--task-id", "TASK-E00-099"],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(cli.returncode, 1, cli.stdout + cli.stderr)
@@ -383,7 +383,7 @@ class TestSyncMainGuard(unittest.TestCase):
         self.assertEqual(git(self.local, "rev-parse", "refs/heads/main"), self.local_main)
 
     def test_sync_stops_when_a_merge_deletes_the_ledger(self):
-        other = self.ws / "smart5-docs-del"
+        other = self.ws / "acme-docs-del"
         git(self.ws, "clone", "-q", str(self.origin), str(other))
         configure(other)
         git(other, "switch", "-q", "-c", "gamma")
@@ -420,7 +420,7 @@ class TestSafePushGuard(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.origin = self.root / "origin.git"
         git(self.root, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        self.repo = self.root / "smart5-docs"
+        self.repo = self.root / "acme-docs"
         git(self.root, "clone", "-q", str(self.origin), str(self.repo))
         configure(self.repo)
         git(self.repo, "symbolic-ref", "HEAD", "refs/heads/main")

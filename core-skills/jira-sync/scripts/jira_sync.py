@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Smart5 Docs-First Jira Mirror and Synchronization Engine.
+"""Docs-First Jira Mirror and Synchronization Engine.
 
 Enforces:
-1. smart5-docs is the single canonical source of truth for task state, hierarchy, and evidence.
-2. Direction is strictly smart5-docs -> Jira.
+1. The configured docs repository is the single canonical source of truth for task state, hierarchy, and evidence.
+2. Direction is strictly docs -> Jira.
 3. Dry-run by default; write requires explicit 'apply <approved-run-id>'.
 4. Capability-based Atlassian contract with zero 3rd-party dependencies.
 5. Strict read-after-write verification, stop-on-first-error, and append-only audit logging.
@@ -39,8 +39,7 @@ except ImportError:
 
 EXPIRATION_SECONDS = 3600  # Plans expire in 1 hour
 
-BILLY_ACCOUNT_ID = "712020:a9b5a34d-ab45-4173-9bde-b3d1c51f380d"
-BILLY_DISPLAY_NAME = "Nguyễn Tuấn Anh"
+DEFAULT_LEAD = "Unassigned"
 
 MAIN_LIFECYCLE = [
     "Backlog",
@@ -55,7 +54,7 @@ MAIN_LIFECYCLE = [
 
 
 def get_ordered_transition_path(start: str, target: str) -> List[str]:
-    """Calculate the ordered transition path between start and target status in SMART5 Docs Mirror Workflow v1."""
+    """Calculate the ordered transition path between start and target status in Docs Mirror Workflow v1."""
     if not start or not target or start == target:
         return []
     # If standard progression along main lifecycle
@@ -123,7 +122,7 @@ class JiraSyncEngine:
         if self.config_path and self.config_path.is_file():
             pass
 
-        # Paths in smart5-docs
+        # Paths in docs repository
         self.agent_work_dir = self.docs_dir / "agent-work"
         self.tasks_file = self.agent_work_dir / "TASKS.md"
         self.current_file = self.agent_work_dir / "CURRENT.md"
@@ -155,7 +154,7 @@ class JiraSyncEngine:
         with open(self.fixture_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         tasks = []
-        default_labels = data.get("labels", ["sync-test", "source-smart5-docs", "test-only"])
+        default_labels = data.get("labels", ["sync-test", "docs-source", "test-only"])
         for item in data.get("tasks", []):
             task_dict = {
                 "task_id": item["task_id"],
@@ -163,9 +162,9 @@ class JiraSyncEngine:
                 "parent_id": item.get("parent_id"),
                 "summary": item.get("summary", f"[SYNC TEST] {item['task_id']}"),
                 "status": item.get("status", "BACKLOG"),
-                "lead": item.get("lead", "Billy"),
-                "assignee": item.get("assignee", "Billy"),
-                "repo_scope": item.get("repo_scope", "smart5-docs"),
+                "lead": item.get("lead", "Unassigned"),
+                "assignee": item.get("assignee", "Unassigned"),
+                "repo_scope": item.get("repo_scope", "docs"),
                 "spec": item.get("spec", "SPEC-SYNC-TEST"),
                 "gate": item.get("gate", "AWAITING_APPROVAL"),
                 "audit_status": item.get("audit_status", "PENDING"),
@@ -215,15 +214,15 @@ class JiraSyncEngine:
                     "parent_id": None,
                     "summary": f"[{epic_code}] {epic_title}",
                     "status": "BACKLOG",
-                    "lead": "Billy",
+                    "lead": "Unassigned",
                     "assignee": "Nguyễn Tuấn Anh",
-                    "repo_scope": "smart5-docs",
+                    "repo_scope": "docs",
                     "spec": f"SPEC-{epic_code}",
                     "gate": "AWAITING_APPROVAL",
                     "audit_status": "PENDING",
                     "test_evidence": "none",
                     "description": f"Epic {epic_code}: {epic_title}",
-                    "labels": ["smart5-epic", "source-smart5-docs"],
+                    "labels": ["project-epic", "docs-source"],
                     "line_num": line_num,
                     "is_fixture": False,
                 })
@@ -311,14 +310,11 @@ class JiraSyncEngine:
                 lead_raw = get_col("lead")
                 historical_actor = None
                 if lead_raw.startswith("HISTORICAL:") or "claude" in lead_raw.lower() or "worker" in lead_raw.lower():
-                    task_lead = "Billy"
-                    task_assignee = BILLY_DISPLAY_NAME
+                    task_lead = DEFAULT_LEAD
+                    task_assignee = get_col("assignee") or DEFAULT_LEAD
                     historical_actor = lead_raw
-                elif "billy" in lead_raw.lower():
-                    task_lead = "Billy"
-                    task_assignee = BILLY_DISPLAY_NAME
                 else:
-                    task_lead = lead_raw
+                    task_lead = lead_raw or DEFAULT_LEAD
                     task_assignee = get_col("assignee")
 
                 task_dict = {
@@ -342,7 +338,7 @@ class JiraSyncEngine:
                     "test_evidence": get_col("test evidence"),
                     "updated": get_col("updated"),
                     "summary": f"[{canonical_task_id}] {get_col('description')}",
-                    "labels": ["smart5-task", "source-smart5-docs", f"epic-{row_epic_code.lower()}"],
+                    "labels": ["project-task", "docs-source", f"epic-{row_epic_code.lower()}"],
                     "line_num": line_num,
                     "is_fixture": False,
                 }
@@ -351,7 +347,7 @@ class JiraSyncEngine:
         return epics + tasks, skipped_items
 
     def load_existing_mapping(self) -> Dict[str, Any]:
-        """Load smart5-docs/agent-work/jira-mapping.json if present."""
+        """Load <docs_root>/agent-work/jira-mapping.json if present."""
         if self.mapping_file.is_file():
             try:
                 with open(self.mapping_file, "r", encoding="utf-8") as f:
@@ -367,7 +363,7 @@ class JiraSyncEngine:
             return mappings
         with open(self.traceability_file, "r", encoding="utf-8") as f:
             content = f.read()
-        for match in re.finditer(r"(TASK-E[0-9]{2}-[0-9]{3}).*?(SMART5-[0-9]+)", content):
+        for match in re.finditer(rf"(TASK-E[0-9]{{2}}-[0-9]{{3}}).*?({re.escape(self.status_map_data.get('project', 'PROJECT'))}-[0-9]+)", content):
             mappings[match.group(1).upper()] = match.group(2).upper()
         return mappings
 
@@ -375,54 +371,49 @@ class JiraSyncEngine:
         planned_owner = lead if lead and lead != "—" else "Unassigned"
         lead_lower = lead.lower() if lead else ""
         if lead.startswith("HISTORICAL:") or "claude" in lead_lower or "worker" in lead_lower:
-            planned_owner = "Billy"
-            verified_assignee = BILLY_DISPLAY_NAME
-        elif "billy" in lead_lower:
-            planned_owner = "Billy"
-            verified_assignee = BILLY_DISPLAY_NAME
-        elif "duytan" in lead_lower or "tanphat" in lead_lower:
+            planned_owner = DEFAULT_LEAD
             verified_assignee = None
         else:
-            verified_assignee = None
+            verified_assignee = assignee if assignee and assignee != "—" else None
         return planned_owner, verified_assignee
 
     def generate_managed_description(self, task: Dict[str, Any]) -> str:
         """Generate structured Description owned and managed by jira-sync."""
         if task.get("is_fixture"):
             return (
-                f"<!-- smart5-jira-sync:test-fixture:start -->\n"
+                f"<!-- jira-sync:test-fixture:start -->\n"
                 f"### Isolated Sync Test Reference\n"
                 f"- **Task ID**: `{task['task_id']}`\n"
                 f"- **Issue Type**: `{task.get('issue_type')}`\n"
                 f"- **Parent ID**: `{task.get('parent_id') or 'None (Root Epic)'}`\n"
                 f"- **Specification**: `{task.get('spec', 'N/A')}`\n"
                 f"- **Approval Gate**: `{task.get('gate', 'N/A')}`\n"
-                f"- **Planned Owner**: `{task.get('lead', 'Billy')}`\n"
+                f"- **Planned Owner**: `{task.get('lead', 'Unassigned')}`\n"
                 f"- **Purpose**: Live Jira synchronization hierarchy verification\n"
                 f"\n"
                 f"> **IMPORTANT**: This is an isolated non-production test task created for live Jira sync validation. "
                 f"Do not treat as a production task.\n"
-                f"<!-- smart5-jira-sync:test-fixture:end -->"
+                f"<!-- jira-sync:test-fixture:end -->"
             )
 
         if task.get("issue_type") == "Epic":
             return (
-                f"<!-- smart5-jira-sync:managed:start -->\n"
+                f"<!-- jira-sync:managed:start -->\n"
                 f"### Canonical Epic Reference\n"
                 f"- **Epic Code**: `{task['epic_code']}`\n"
                 f"- **Epic Title**: {task.get('epic_title', '')}\n"
-                f"- **Planned Owner**: `{task.get('lead', 'Billy')}`\n"
+                f"- **Planned Owner**: `{task.get('lead', 'Unassigned')}`\n"
                 f"- **Specification**: `{task.get('spec', 'Canonical documentation')}`\n"
-                f"- **Repository Scope**: `{task.get('repo_scope', 'smart5-docs')}`\n"
+                f"- **Repository Scope**: `{task.get('repo_scope', 'docs')}`\n"
                 f"\n"
-                f"> *Note: This Epic is automatically mirrored from `smart5-docs` by `jira-sync`.* "
-                f"*All child tasks are managed in `smart5-docs/agent-work/TASKS.md`.*\n"
-                f"<!-- smart5-jira-sync:managed:end -->"
+                f"> *Note: This Epic is automatically mirrored from the docs repository by `jira-sync`.* "
+                f"*All child tasks are managed in `<docs_root>/agent-work/TASKS.md`.*\n"
+                f"<!-- jira-sync:managed:end -->"
             )
 
         hist_line = f"- **Original Historical Actor**: `{task['historical_actor']}`\n" if task.get("historical_actor") else ""
         return (
-            f"<!-- smart5-jira-sync:managed:start -->\n"
+            f"<!-- jira-sync:managed:start -->\n"
             f"### Canonical Task Reference\n"
             f"- **Task ID**: `{task['task_id']}`\n"
             f"- **Epic**: `{task['epic_code']}` ({task.get('epic_title', '')})\n"
@@ -435,9 +426,9 @@ class JiraSyncEngine:
             f"- **Audit Status**: `{task['audit_status']}`\n"
             f"- **Test Evidence**: {task['test_evidence']}\n"
             f"\n"
-            f"> *Note: This description is automatically mirrored from `smart5-docs` by `jira-sync`.* "
+            f"> *Note: This description is automatically mirrored from the docs repository by `jira-sync`.* "
             f"*Do not edit directly in Jira; add discussions and notes in Jira Comments.*\n"
-            f"<!-- smart5-jira-sync:managed:end -->"
+            f"<!-- jira-sync:managed:end -->"
         )
 
     def query_jira_state(self) -> Dict[str, Any]:
@@ -465,7 +456,7 @@ class JiraSyncEngine:
                 while True:
                     cmd = [
                         twg_path, "jira", "workitem", "query",
-                        "--jql", f"project = {self.status_map_data.get('project', 'SMART5')} ORDER BY created ASC",
+                        "--jql", f"project = {self.status_map_data.get('project', 'PROJECT')} ORDER BY created ASC",
                         "--limit", "100",
                         "--fields", "key,summary,status,labels,assignee",
                         "-o", "json"
@@ -484,9 +475,9 @@ class JiraSyncEngine:
                             labels = item.get("labels") or []
                             is_test = any(lbl in ("sync-test", "test-only") for lbl in labels) or item.get("summary", "").startswith("[SYNC TEST]")
                             mapped_task_id = task_by_key.get(k)
-                            planned_owner = "Billy"
+                            planned_owner = DEFAULT_LEAD
                             if mapped_task_id and mapped_task_id in task_mapping:
-                                planned_owner = task_mapping[mapped_task_id].get("planned_owner", "Billy")
+                                planned_owner = task_mapping[mapped_task_id].get("planned_owner", DEFAULT_LEAD)
                             issues_dict[k] = {
                                 "key": k,
                                 "status": st,
@@ -607,7 +598,7 @@ class JiraSyncEngine:
                         "task_id": t_id,
                         "jira_key": None,
                         "drift_type": "MISSING_IN_JIRA",
-                        "details": f"Task {t_id} exists in smart5-docs ({docs_status}) but has no Jira issue.",
+                        "details": f"Task {t_id} exists in docs ({docs_status}) but has no Jira issue.",
                         "expected_before_state": None,
                         "proposed_after_state": {"status": target_jira_status, "planned_owner": planned_owner}
                     })
@@ -635,7 +626,7 @@ class JiraSyncEngine:
                             "op_type": "NO_OP",
                             "task_id": t_id,
                             "jira_key": active_jira_key,
-                            "details": "Jira and smart5-docs are in full agreement.",
+                            "details": "Jira and docs are in full agreement.",
                             "expected_before_state": {"status": curr_status, "planned_owner": curr_owner},
                             "proposed_after_state": {"status": curr_status, "planned_owner": curr_owner}
                         })
@@ -646,7 +637,7 @@ class JiraSyncEngine:
                 issue_type = task.get("issue_type", "Task")
                 parent_key = task.get("parent_id")
                 summary = task.get("summary") or f"[{t_id}] {task.get('description', '')}"
-                labels = task.get("labels") or ["smart5-task", "source-smart5-docs", f"epic-{task.get('epic_code', '').lower()}"]
+                labels = task.get("labels") or ["project-task", "docs-source", f"epic-{task.get('epic_code', '').lower()}"]
 
                 create_op: Dict[str, Any] = {
                     "op_type": "CREATE",
@@ -662,7 +653,7 @@ class JiraSyncEngine:
                         "status": target_jira_status,
                         "planned_owner": planned_owner,
                         "assignee": verified_assignee,
-                        "assignee_account_id": BILLY_ACCOUNT_ID if planned_owner == "Billy" else None,
+                        "assignee_account_id": None,
                     }
                 }
                 if task.get("historical_actor"):
@@ -722,7 +713,7 @@ class JiraSyncEngine:
                         "jira_key": active_jira_key,
                         "expected_before_state": {"status": curr_status, "planned_owner": curr_owner},
                         "proposed_after_state": {"status": curr_status, "planned_owner": curr_owner},
-                        "details": "Jira matches smart5-docs; no write required."
+                        "details": "Jira matches docs; no write required."
                     })
 
         plan = {
@@ -732,7 +723,7 @@ class JiraSyncEngine:
             "docs_source_fingerprint": docs_fingerprint,
             "connector_type": jira_state.get("connector_type", "NONE"),
             "connector_available": jira_state.get("connector_available", False),
-            "project_key": "SMART5",
+            "project_key": self.status_map_data.get("project", "PROJECT"),
             "mode": mode,
             "target_task_id": target_task_id,
             "is_fixture_mode": bool(self.fixture_path),
@@ -761,7 +752,7 @@ class JiraSyncEngine:
         return plan
 
     def write_last_report(self, plan: Dict[str, Any]) -> None:
-        """Write human-readable report to smart5-docs/agent-work/jira-sync/last-report.md."""
+        """Write human-readable report to <docs_root>/agent-work/jira-sync/last-report.md."""
         counts = plan["summary_counts"]
         lines = [
             "# Jira Synchronization Report",
@@ -811,7 +802,7 @@ class JiraSyncEngine:
             f.write("\n".join(lines))
 
     def append_audit_log(self, run_id: str, action: str, details: Dict[str, Any]) -> None:
-        """Append an immutable audit entry to smart5-docs/agent-work/jira-sync/audit.log."""
+        """Append an immutable audit entry to <docs_root>/agent-work/jira-sync/audit.log."""
         entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "run_id": run_id,
@@ -856,7 +847,7 @@ class JiraSyncEngine:
             live_proc = subprocess.run(
                 [
                     twg_cmd, "jira", "workitem", "query",
-                    "--jql", f"project = {self.status_map_data.get('project', 'SMART5')} ORDER BY created ASC",
+                    "--jql", f"project = {self.status_map_data.get('project', 'PROJECT')} ORDER BY created ASC",
                     "--limit", "250",
                     "--fields", "key,summary,status,labels",
                     "-o", "json"
@@ -878,7 +869,7 @@ class JiraSyncEngine:
                             prod_issues.append(iss)
 
                     if len(test_issues) != 3:
-                        msg = f"Preflight failed: expected exactly 3 sync-test issues in SMART5, found {len(test_issues)}."
+                        msg = f"Preflight failed: expected exactly 3 sync-test issues in configured Jira project, found {len(test_issues)}."
                         self.append_audit_log(run_id, "PREFLIGHT_TEST_ISSUE_COUNT_ABORT", {"found_count": len(test_issues)})
                         raise RuntimeError(msg)
 
@@ -888,7 +879,7 @@ class JiraSyncEngine:
                     for p_iss in prod_issues:
                         p_key = p_iss.get("key")
                         if p_key not in mapped_jira_keys:
-                            msg = f"Preflight failed: untracked production issue {p_key} found in SMART5. Aborting before write."
+                            msg = f"Preflight failed: untracked production issue {p_key} found in configured Jira project. Aborting before write."
                             self.append_audit_log(run_id, "PREFLIGHT_UNTRACKED_PROD_ISSUE_ABORT", {"key": p_key})
                             raise RuntimeError(msg)
                 except json.JSONDecodeError:
@@ -949,7 +940,7 @@ class JiraSyncEngine:
             new_key = jira_key
             if op_type == "CREATE":
                 if self.mock_jira_state is not None:
-                    new_key = f"SMART5-{len(jira_issues) + 101}"
+                    new_key = f"{self.status_map_data.get('project', 'PROJECT')}-{len(jira_issues) + 101}"
                     jira_issues[new_key] = {
                         "key": new_key,
                         "status": op["proposed_after_state"]["status"],
@@ -964,12 +955,12 @@ class JiraSyncEngine:
                         parent_jira_key = (
                             created_key_by_task_id.get(parent_ref)
                             or existing_mapping.get("tasks", {}).get(parent_ref, {}).get("jira_key")
-                            or (parent_ref if str(parent_ref).startswith("SMART5-") else None)
+                            or (parent_ref if str(parent_ref).startswith(f"{self.status_map_data.get('project', 'PROJECT')}-") else None)
                         )
 
                     cmd = [
                         "twg", "jira", "workitem", "create",
-                        "--space", "SMART5",
+                        "--space", self.status_map_data.get("project", "PROJECT"),
                         "--type", op.get("issue_type", "Task"),
                         "--summary", op["summary"],
                         "--description", op["description"],
@@ -1016,7 +1007,7 @@ class JiraSyncEngine:
                         new_key = None
 
                     if not new_key:
-                        match = re.search(r"SMART5-[0-9]+", proc.stdout)
+                        match = re.search(rf"{re.escape(self.status_map_data.get('project', 'PROJECT'))}-[0-9]+", proc.stdout)
                         new_key = match.group(0) if match else None
 
                     if not new_key:
@@ -1220,9 +1211,9 @@ class JiraSyncEngine:
                 p_ref = t.get("parent_id")
                 p_key = tasks_map.get(p_ref, {}).get("jira_key") or (p_ref or "None (Root)")
                 st = mapped_info.get("status") or self.docs_to_jira.get(t.get("status"), t.get("status"))
-                owner = mapped_info.get("planned_owner") or t.get("lead", "Billy")
-                assignee = BILLY_DISPLAY_NAME if owner == "Billy" else "Unassigned"
-                v_status = "Verified (read-after-write)" if j_key.startswith("SMART5-") else "Pending"
+                owner = mapped_info.get("planned_owner") or t.get("lead", DEFAULT_LEAD)
+                assignee = owner if owner else "Unassigned"
+                v_status = "Verified (read-after-write)" if j_key.startswith(f"{self.status_map_data.get('project', 'PROJECT')}-") else "Pending"
                 prod_section.append(
                     f"| {t_id} | {j_key} | {t.get('issue_type')} | {p_key} | {st} | {owner} | {assignee} | {v_status} |"
                 )
@@ -1256,28 +1247,28 @@ class JiraSyncEngine:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Smart5 Docs-First Jira Synchronization Engine")
+    parser = argparse.ArgumentParser(description="Docs-First Jira Synchronization Engine")
     parser.add_argument("command", nargs="?", default="all", help="all | <TASK-ID> | reconcile | apply | sync-test")
     parser.add_argument("arg", nargs="?", help="Task ID or Approved Run ID for apply")
-    parser.add_argument("--docs-dir", default="smart5-docs", help="Path to smart5-docs repository")
-    parser.add_argument("--status-map", default="config/smart5-docs-jira-status-map.json", help="Path to status map JSON")
-    parser.add_argument("--config", default="config/smart5-jira.example.yaml", help="Path to Jira config")
+    parser.add_argument("--docs-dir", default="docs", help="Path to docs repository")
+    parser.add_argument("--status-map", default="config/docs-jira-status-map.json", help="Path to status map JSON")
+    parser.add_argument("--config", default="config/jira-sync.example.yaml", help="Path to Jira config")
     parser.add_argument("--fixture", default=None, help="Path to isolated test fixture JSON")
 
     args = parser.parse_args()
 
     cwd = Path.cwd()
     docs_dir = Path(args.docs_dir)
-    if not docs_dir.is_dir() and (cwd.parent / "smart5-docs").is_dir():
-        docs_dir = cwd.parent / "smart5-docs"
-    elif not docs_dir.is_dir() and (cwd / "smart5-docs").is_dir():
-        docs_dir = cwd / "smart5-docs"
+    if not docs_dir.is_dir() and (cwd.parent / "docs").is_dir():
+        docs_dir = cwd.parent / "docs"
+    elif not docs_dir.is_dir() and (cwd / "docs").is_dir():
+        docs_dir = cwd / "docs"
 
     status_map = Path(args.status_map)
-    if not status_map.is_file() and (cwd / "config/smart5-docs-jira-status-map.json").is_file():
-        status_map = cwd / "config/smart5-docs-jira-status-map.json"
-    elif not status_map.is_file() and (cwd / "Smart5-Skill/config/smart5-docs-jira-status-map.json").is_file():
-        status_map = cwd / "Smart5-Skill/config/smart5-docs-jira-status-map.json"
+    if not status_map.is_file() and (cwd / "config/docs-jira-status-map.json").is_file():
+        status_map = cwd / "config/docs-jira-status-map.json"
+    elif not status_map.is_file() and (cwd / "Billy-Skill/config/docs-jira-status-map.json").is_file():
+        status_map = cwd / "Billy-Skill/config/docs-jira-status-map.json"
 
     fixture_path = None
     if args.fixture:

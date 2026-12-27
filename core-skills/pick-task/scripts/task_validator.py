@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task validation helper for Smart5 task lifecycle.
+"""Task validation helper for project task lifecycle.
 
 Validates:
 1. Existence of task ID in canonical task ledger (markdown table or CSV/JSON).

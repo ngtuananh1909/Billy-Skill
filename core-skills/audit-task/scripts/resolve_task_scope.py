@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from classify_change import (  # noqa: E402
+    _role_map_from_workspace,
     audit_depth_for,
     classify,
     collect_changes,
@@ -24,7 +25,6 @@ from classify_change import (  # noqa: E402
 )
 from workspace_state import (  # noqa: E402
     Change,
-    REPO_DOCS,
     config_repos_for,
     find_task_row,
     is_generated_record,
@@ -181,15 +181,22 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
     now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     # Classification and domain applicability come from the real task diff, never from the plan alone.
-    # Generated task records under smart5-docs/agent-work (plans, audits, reviews, epic audits, evidence) are
+    # Generated task records under <docs_root>/agent-work (plans, audits, reviews, epic audits, evidence) are
     # not the change; the governance ledgers are (the same filter as task_reviewer.py and audit_preflight.py).
     header = read_plan_header(plan_path.read_text(encoding="utf-8") if plan_path.is_file() else "")
     diff_changes, diff_lines, diff_warnings = collect_changes(workspace_root, list(repos_manifest))
-    diff_changes = [c for c in diff_changes if not is_generated_record(c.repo, c.path)]
-    diff_lines = {k: v for k, v in diff_lines.items() if not is_generated_record(*k)}
+    docs_repo = cfg.docs_repo if cfg.source != "missing" else "docs"
+    docs_subpath = cfg.docs_subpath if cfg.source != "missing" else ""
+    diff_changes = [
+        c for c in diff_changes if not is_generated_record(c.repo, c.path, docs_repo=docs_repo, docs_subpath=docs_subpath)
+    ]
+    diff_lines = {
+        k: v for k, v in diff_lines.items() if not is_generated_record(*k, docs_repo=docs_repo, docs_subpath=docs_subpath)
+    }
+    role_map = _role_map_from_workspace(workspace_root)
     cone = dependency_cone(workspace_root, diff_changes)
     related = [_change_from_label(label) for label in cone["consumers"]]
-    applicability = domain_applicability(diff_changes, diff_lines, related=related)
+    applicability = domain_applicability(diff_changes, diff_lines, related=related, role_map=role_map)
     if diff_warnings:
         # An unreadable diff proves nothing, so it must neither lower the class nor seed any N/A record.
         ineligibility_reasons.append("The task diff cannot be read: " + "; ".join(diff_warnings))
@@ -199,12 +206,12 @@ def resolve_scope(workspace_root: Path, task_id: str) -> dict:
             {**item, "applies": True, "reason": "the task diff cannot be read, so every domain is treated as applicable"} for item in applicability
         ]
     else:
-        computed = classify(diff_changes, diff_lines)
+        computed = classify(diff_changes, diff_lines, role_map=role_map)
         computed_class, requires_pg, risk_signals = computed.classification, computed.requires_pg_evidence, computed.risk_signals
         effective = effective_classification(header.classification, computed_class)
 
     manifest = {
-        "$schema": "https://smart5.ethostech.edu.vn/schemas/audit-manifest.schema.json",
+        "$schema": "https://example.invalid/schemas/audit-manifest.schema.json",
         "schema_version": 2,
         "task_id": task_id,
         "spec_id": ", ".join(spec_ids(spec_cell)),
