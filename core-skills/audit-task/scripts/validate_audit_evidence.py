@@ -85,7 +85,7 @@ def validate_evidence(
         return False, ["Manifest is empty or missing"]
 
     task_id = manifest_data.get("task_id", "")
-    if not re.match(r"^TASK-(?:E\d{2}|TEST|[A-Za-z0-9]+)-\d+$", task_id):
+    if not re.match(r"^TASK-(?:(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}|(?:E\d{2}|TEST|[A-Za-z0-9]+)-\d+)$", task_id):
         errors.append(f"Invalid task_id format in manifest: '{task_id}'")
 
     repos_manifest = manifest_data.get("repositories", {})

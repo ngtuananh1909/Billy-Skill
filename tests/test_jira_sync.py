@@ -382,6 +382,48 @@ class TestJiraSyncEngine(unittest.TestCase):
         self.assertNotIn("SMART5-2", op_keys)
         self.assertNotIn("SMART5-3", op_keys)
 
+    def test_sprint_and_pres1_sections_infer_epic_on_demand(self):
+        sprint_tasks = """# TASKS.md
+
+## Sprint 1 (21/12–27/12/2026) — E05 + E01
+
+| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TASK-E01-012 | Backend | Reload session | [TASK-E01-002](#pre-s1-done) | [SPEC-E01](../specs/SPEC-E01.md) | B | BACKLOG | Billy | Billy | — | — | — | — | 2026-12-20 |
+| TASK-E05-003 | Backend | CSV upload | [TASK-E05-002](#pre-s1-done) | [SPEC-E05](../specs/SPEC-E05.md) | B | BACKLOG | Billy | Billy | — | — | — | — | 2026-12-20 |
+
+## Hoàn thành trước Sprint 1 (Pre-S1 DONE)
+
+<details>
+<summary>Done</summary>
+
+| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TASK-E01-002 | Backend | Auth models | None | [SPEC-E01](../specs/SPEC-E01.md) | B | DONE | Billy | Billy | — | main | PASS | db75edd | 2026-11-17 |
+
+</details>
+
+## E02 — Explicit Epic Section
+
+| Task | Repo | Description | Depends on | Spec | Gate | Status | Lead | Assignee | Support | Branch | Audit Status | Test evidence | Updated |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| TASK-E99-001 | Backend | Wrong epic inside explicit E02 | None | SPEC-E02 | B | BACKLOG | Billy | Billy | — | — | — | — | 2026-12-20 |
+"""
+        (self.agent_work / "TASKS.md").write_text(sprint_tasks, encoding="utf-8")
+        engine = JiraSyncEngine(docs_dir=self.docs_dir, status_map_path=self.status_map_path)
+        items, skips = engine.parse_tasks_md()
+
+        epics = {i["epic_code"]: i for i in items if i["issue_type"] == "Epic"}
+        tasks = {i["task_id"]: i for i in items if i["issue_type"] == "Task"}
+        self.assertEqual(set(epics), {"E01", "E05", "E02"})
+        self.assertEqual(epics["E01"]["epic_title"], "Epic E01")
+        self.assertEqual(epics["E05"]["epic_title"], "Epic E05")
+        self.assertEqual(set(tasks), {"TASK-E01-012", "TASK-E05-003", "TASK-E01-002"})
+        self.assertEqual(tasks["TASK-E01-012"]["parent_id"], "E01")
+        self.assertEqual(tasks["TASK-E05-003"]["parent_id"], "E05")
+        self.assertEqual(tasks["TASK-E01-002"]["parent_id"], "E01")
+        self.assertEqual([(s["task_id"], s["reason"]) for s in skips], [("TASK-E99-001", "AMBIGUOUS_PARENT_MISMATCH")])
+
 
 if __name__ == "__main__":
     unittest.main()

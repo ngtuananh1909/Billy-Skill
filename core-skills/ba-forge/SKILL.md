@@ -1,5 +1,6 @@
 ---
 name: ba-forge
+version: "2.0.0"
 description: "End-to-end BA & Solution Architect orchestrator: ingests unstructured docs/ folders, interviews via /grill-me (product, scope, team roster, AI agents, repo topology), outputs 100% English PRD, FRD, Module/Page Specs, SPEC-E[XX], pick-task/auto-task-compatible TASKS.md, and DESIGN.md, verifies traceability, and generates Stitch UI screens via Stitch MCP after human approval."
 compatibility: "Portable across Antigravity, Cursor, Claude Code, Codex, and Gemini CLI. Python 3.10+ for deterministic validation. Optional Stitch MCP for UI generation."
 ---
@@ -15,6 +16,16 @@ compatibility: "Portable across Antigravity, Cursor, Claude Code, Codex, and Gem
 /ba-forge --phase <ingest|grill|author|verify|stitch>
 /ba-forge --no-stitch                    # Stop after verified specs, TASKS.md, and team config
 ```
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill ba-forge --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and mention it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) — deliverables stay in 100% technical English; `/grill-me` chat summaries use **Đã chốt gì?** / **Sắp làm gì tiếp theo?** / **Cần bạn duyệt / Rủi ro?** and every open question uses **Vấn đề → 3 hướng A/B/C → Đề xuất**.
+- **Selective BMAD Pairing**: Consult [`resources/references/bmad-pairing.md`](../../resources/references/bmad-pairing.md) — `bmad-prd`, `bmad-spec`, `bmad-architecture`, `bmad-create-epics-and-stories`, `bmad-ux` (load only the active phase's skill).
 
 ## Non-Negotiable Rules
 

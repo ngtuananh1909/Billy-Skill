@@ -20,7 +20,7 @@ AXIS_ROWS = (
     ("type_safety", "**5. Type Safety & Validation**", "Strict types, ConfigDict extra=forbid, zero `any`"),
     ("test_quality", "**6. Test Oracle Quality**", "Real assertions, edge-case & failure path coverage"),
     ("docs_sync", "**7. Spec & KB Sync**", "SPEC AC alignment, smart5-kb sync, no docs drift"),
-    ("security", "**8. Security & Privacy**", "Auth guards, zero secrets, zero AI attribution"),
+    ("security", "**8. Security & Privacy**", "Auth guards, zero secrets, zero banned AI attribution"),
 )
 
 

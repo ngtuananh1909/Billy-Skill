@@ -80,7 +80,7 @@
 | **5. Type Safety & Validation** | Strict types, ConfigDict extra=forbid, zero `any` | {{ craftsmanship.type_safety.status }} | {{ craftsmanship.type_safety.notes }} |
 | **6. Test Oracle Quality** | Real assertions, edge-case & failure path coverage | {{ craftsmanship.test_quality.status }} | {{ craftsmanship.test_quality.notes }} |
 | **7. Spec & KB Sync** | SPEC AC alignment, smart5-kb sync, no docs drift | {{ craftsmanship.docs_sync.status }} | {{ craftsmanship.docs_sync.notes }} |
-| **8. Security & Privacy** | Auth guards, zero secrets, zero AI attribution | {{ craftsmanship.security.status }} | {{ craftsmanship.security.notes }} |
+| **8. Security & Privacy** | Auth guards, zero secrets, zero banned AI attribution | {{ craftsmanship.security.status }} | {{ craftsmanship.security.notes }} |
 
 ---
 

@@ -36,7 +36,7 @@ KEPT_WITH_ADDITIONS = "KEPT_WITH_ADDITIONS"
 RESTORED = "RESTORED"
 
 _HEADING_RE = re.compile(r"^#{1,3}(?:\s|$)")
-_RECORD_RE = re.compile(r"^###\s+(DEC-AW-\d+)(?!\d)(.*)$")
+_RECORD_RE = re.compile(r"^###\s+(DEC-AW-(?:\d{8}-[0-9a-f]{4}|(?!\d{8}-[0-9a-f]{4})\d+))(?!\w)(.*)$")
 _TITLE_SEPARATORS = " \t—–-:"
 
 
@@ -85,7 +85,7 @@ class GuardReport:
 
 
 def _normalize(dec_id: str, raw_lines: list[str]) -> tuple[str, ...]:
-    own_id = re.compile(rf"{re.escape(dec_id)}(?!\d)")
+    own_id = re.compile(rf"{re.escape(dec_id)}(?!\w)")
     kept: list[str] = []
     for line in raw_lines:
         stripped = line.rstrip()

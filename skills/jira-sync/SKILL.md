@@ -1,5 +1,6 @@
 ---
 name: jira-sync
+version: "2.0.0"
 description: "Docs-first Jira mirror and synchronization. smart5-docs is the authoritative source for task ID, hierarchy, status, and evidence; Jira is an idempotent mirror. Direction is strictly smart5-docs -> Jira. Dry-run by default; write requires explicit 'apply <approved-run-id>'."
 compatibility: "Cross-platform. Operates via runtime Atlassian MCP or Antigravity TWG CLI. Does not block normal development skills when offline."
 ---
@@ -12,6 +13,15 @@ compatibility: "Cross-platform. Operates via runtime Atlassian MCP or Antigravit
 Direction is **strictly smart5-docs $\rightarrow$ Jira**. Jira edits are never imported into `smart5-docs`.
 
 ---
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill jira-sync --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese approval summaries before `apply <approved-run-id>`.
 
 ## Semantic Invocation Interface
 

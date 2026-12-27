@@ -22,6 +22,7 @@ STATUS_ICON_MAP: dict[str, str] = {
     "AUDIT_FAIL": "❌ AUDIT_FAIL",
     "READY_TO_PUBLISH": "🚀 READY_TO_PUBLISH",
     "DONE": "✅ DONE",
+    "MERGED": "⏭️ MERGED",
     "PAUSED": "⏸️ PAUSED",
 }
 
@@ -39,6 +40,8 @@ ICON_TO_CANONICAL: dict[str, str] = {
     "❌": "AUDIT_FAIL",
     "🚀": "READY_TO_PUBLISH",
     "✅": "DONE",
+    "⏭️": "MERGED",
+    "⏭": "MERGED",
     "⏸️": "PAUSED",
     "⏸": "PAUSED",
 }

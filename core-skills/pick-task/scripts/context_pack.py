@@ -68,7 +68,9 @@ REPO_TASK_TYPE = {
 }
 _AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+")
 _BLOCKING_RE = re.compile(r"Blocking\*{0,2}\s*:\s*\**\s*(yes|true)\b|Status\*{0,2}\s*:\s*\**\s*(BLOCKING|BLOCKED)\b", re.IGNORECASE)
-_TASK_ID_IN_TEXT = re.compile(r"TASK-[A-Z0-9]+-\d+")
+_TASK_ID_IN_TEXT = re.compile(
+    r"TASK-(?:(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4}|(?!(?:AD|BUG|HF|CH)-\d{8}-[0-9a-f]{4})[A-Z0-9]+-\d+)"
+)
 
 
 class PackError(Exception):
@@ -111,7 +113,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _mentions(task_id: str, text: str) -> bool:
-    return re.search(rf"(?<![A-Z0-9-]){re.escape(task_id)}(?![0-9])", text) is not None
+    return re.search(rf"(?<![A-Z0-9-]){re.escape(task_id)}(?!\w)", text) is not None
 
 
 # Parsing the ledgers ---------------------------------------------------------------------

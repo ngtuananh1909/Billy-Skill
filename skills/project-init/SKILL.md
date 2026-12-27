@@ -1,5 +1,6 @@
 ---
 name: project-init
+version: "2.0.0"
 description: "Initialize or refresh durable AI project context by inventorying all Git repositories in a workspace (or one selected repo), reading knowledge bases and actual source, mapping architecture and tests, and proposing project-specific Agent Skills. Usage: project-init [repo] [--refresh|--deep|--status]. Vendor-neutral alternative to Claude Code /init."
 compatibility: "Python 3.9+, Git. Requires read access to workspace; writes only approved context files."
 ---
@@ -15,6 +16,15 @@ compatibility: "Python 3.9+, Git. Requires read access to workspace; writes only
 - No install, network calls, migrations, deploy, code edits, pushes or PRs. Reading repository source and creating **project context files** is authorized by invocation. Inspect scripts before optionally running safe local checks; never execute code merely to map it.
 - Never read `.env`/credentials into reports, follow symlinks out of workspace, or write unverified architectural claims as fact.
 - Don't claim complete understanding from a file list. Report verified source coverage and areas unexamined.
+
+## Step 0: Skill Version Gate (Mandatory)
+
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill project-init --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose it.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
 
 ## Phase 0 — optional privacy-first personal context
 

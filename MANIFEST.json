@@ -1,74 +1,99 @@
 {
   "name": "Smart5-Skill",
-  "version": "1.0.0",
-  "description": "Standardized multi-agent skills package for Project Smart5 (NCKH-Ethostech), featuring docs-first Jira mirror workflow, quality gates, and cross-platform installation.",
+  "version": "2.0.0",
+  "description": "Standardized multi-agent skills package for Project Smart5 (NCKH-Ethostech), featuring docs-first Jira mirror workflow, quality gates, SemVer version checks, conflict-free hash IDs, selective BMAD pairing, and cross-platform installation.",
   "author": "Smart5 Team (NCKH-Ethostech)",
   "license": "MIT",
   "skills": [
     {
       "name": "pick-task",
+      "version": "2.1.0",
       "path": "core-skills/pick-task",
       "description": "Claim, specify, plan, implement or resume a Smart5 task with scoped reading and human approval gates."
     },
     {
       "name": "audit-task",
+      "version": "2.1.0",
       "path": "core-skills/audit-task",
       "description": "Manually audit the exact local task commit SHA across 22 domains before publishing."
     },
     {
       "name": "audit-epic",
+      "version": "2.1.0",
       "path": "core-skills/audit-epic",
       "description": "Comprehensive, independent, evidence-led cross-repository audit of an entire Epic snapshot."
     },
     {
       "name": "safe-git-pr",
+      "version": "2.1.0",
       "path": "core-skills/safe-git-pr",
       "description": "Safe two-phase Git publish with strict branch protection and separate approval gates for push and PR."
     },
     {
       "name": "jira-sync",
+      "version": "2.0.0",
       "path": "core-skills/jira-sync",
       "description": "Idempotent docs-first Jira synchronization and reconciliation mirror."
     },
     {
       "name": "find-skill",
+      "version": "2.0.0",
       "path": "core-skills/find-skill",
       "description": "Discover, evaluate and recommend agent skills using the 10-Point Candidate Gate."
     },
     {
       "name": "code-audit",
+      "version": "2.0.0",
       "path": "core-skills/code-audit",
       "description": "Comprehensive read-only audit of workspace repositories."
     },
     {
       "name": "code-review",
+      "version": "2.1.0",
       "path": "core-skills/code-review",
       "description": "Read-only high-signal code review against knowledge base and contracts."
     },
     {
       "name": "project-init",
+      "version": "2.0.0",
       "path": "core-skills/project-init",
       "description": "Initialize durable AI project context and map architecture."
     },
     {
       "name": "project-orchestrator",
+      "version": "2.0.0",
       "path": "core-skills/project-orchestrator",
       "description": "Orchestrate end-to-end engineering goals delegating to pick-task and audit-task."
     },
     {
       "name": "project-skill-creator",
+      "version": "2.0.0",
       "path": "core-skills/project-skill-creator",
       "description": "Propose and create project-specific Agent Skills after human approval."
     },
     {
       "name": "auto-task",
+      "version": "2.0.0",
       "path": "core-skills/auto-task",
       "description": "Scan member-owned tasks whose dependencies are DONE and orchestrate pick-task, independent audit-task, and safe-git-pr."
     },
     {
       "name": "ba-forge",
+      "version": "2.0.0",
       "path": "core-skills/ba-forge",
       "description": "Ingest unstructured docs/, clarify via /grill-me (including team & AI roster), output 100% English PRD/FRD/SPEC/TASKS.md/DESIGN.md, verify traceability, and generate Stitch UI via Stitch MCP."
+    },
+    {
+      "name": "create-task",
+      "version": "2.0.0",
+      "path": "core-skills/create-task",
+      "description": "Create collision-free ad-hoc tasks (bug, hotfix, backlog, chore) in agent-work/TASKS.md under the Ad-hoc section with 18-column schema."
+    },
+    {
+      "name": "review-pr",
+      "version": "2.1.0",
+      "path": "core-skills/review-pr",
+      "description": "Two-phase read-only GitHub PR review with risk-tiered BMAD pairing, cross-PR impact checks, and gated comment or request-changes posting."
     }
   ],
   "connectors": [
@@ -76,6 +101,10 @@
     "resources/connectors/ATLASSIAN_MCP.md",
     "resources/connectors/ANTIGRAVITY_TWG.md",
     "resources/connectors/NO_CONNECTOR_FALLBACK.md"
+  ],
+  "references": [
+    "resources/references/communication-and-questions.md",
+    "resources/references/bmad-pairing.md"
   ],
   "configuration": [
     "config/smart5-docs-jira-status-map.json",

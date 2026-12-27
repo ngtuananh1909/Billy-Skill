@@ -1,5 +1,6 @@
 ---
 name: audit-epic
+version: "2.1.0"
 description: "Comprehensive, independent, evidence-led cross-repository audit of an entire Epic snapshot on main (or pre-integration branch). Verifies task audit ledgers, bidirectional AC traceability, cross-repo contracts, and 8-axis Developer Craftsmanship before proposing EPIC_READY."
 ---
 
@@ -33,6 +34,15 @@ The command `/audit-epic <EPIC-ID>` executes an independent, cross-repository, e
 - Installing third-party packages, system tools, or external skills without explicit authorization.
 
 ---
+
+## Step 0: Skill Version Gate (Mandatory)
+Verify this skill matches `MANIFEST.json` (and `origin/main` when online):
+```bash
+python3 <smart5-skill-repo>/resources/scripts/check_skill_version.py --skill audit-epic --installed-skill-md <skill-root>/SKILL.md
+```
+On mismatch, **STOP** and ask the user in plain Vietnamese to run `./update.sh` (or `.\update.ps1` on Windows; `git pull && ./update.sh` when `origin/main` is newer). On `OFFLINE_WARNING` after Tier 1 passes, continue and disclose the warning.
+- **Communication & Questions**: Follow [`resources/references/communication-and-questions.md`](../../resources/references/communication-and-questions.md) for plain-Vietnamese summaries and 3-option questions.
+- **Selective BMAD Pairing**: Consult [`resources/references/bmad-pairing.md`](../../resources/references/bmad-pairing.md) — pair with `bmad-retrospective` and `bmad-testarch-trace` for Epic retrospective synthesis and AC traceability checks.
 
 ## Project Config Gate (Before Phase 0)
 Ensure `<workspace-root>/.agent/team.yaml` exists before running Epic audit scripts. If missing, **do NOT silently fall back to Smart5**: run `python3 <skill-root>/scripts/workspace_state.py --scan --workspace <workspace-root>`, ask the user to confirm project/repo/team metadata, and write `.agent/team.yaml` first.

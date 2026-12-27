@@ -418,7 +418,10 @@ def resolve_attribution_since(
 
 
 def check_ai_attribution(workspace_root: Path, since: str | None = None) -> dict:
-    """Verify zero banned AI attributions in git commit messages since the epic start date."""
+    """Verify zero banned AI attributions in git commit messages since the epic start date.
+
+    Note: trailing uppercase `[AI]` on commit/PR titles is permitted and required per KB-CORE-010.
+    """
     desc = "AI attribution policy audit"
     start_time = time.time()
 
